@@ -365,7 +365,14 @@ pub fn run() -> Result<()> {
     }
 
     match args.subcommand() {
-        None => run_app(false, init_app_logging()?),
+        None => {
+            // One terminal UI at a time (FP-17): a second copy, opened outside the at menu, says
+            // "spt is already open" and exits 1 before it logs, casts or takes the terminal. The
+            // CLI subcommands and the session run beside it.
+            #[cfg(feature = "tui")]
+            one_copy::claim_or_exit("spt");
+            run_app(false, init_app_logging()?)
+        }
         #[cfg(feature = "streaming")]
         Some(("session", args)) => {
             let log_buffer = init_app_logging()?;

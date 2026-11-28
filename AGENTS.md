@@ -269,7 +269,8 @@ Working on the fork:
   device's rate, so the 44.1 kHz stream is resampled to it on arrival (`cast/resample.rs`).
 - To see the UI without touching the desktop or the music, run a test instance as
   TESTING.md's isolated check does: its own `-c`/`-C` folders, `client_port` and
-  `session_file`, and `cast_server` pointing at this PC, on a throwaway tmux server.
+  `session_file`, `cast_server` pointing at this PC, and `ONE_COPY_SCOPE` set (spt's
+  terminal UI is one copy on a PC, FP-17), on a throwaway tmux server.
 - nelsonpc is the gaming PC: local builds and Rust checks (`ci-check` included) run at four
   jobs (`-j 4`). The session's Linux build comes only from CI's release build of the
   `spotify_player_session` package.

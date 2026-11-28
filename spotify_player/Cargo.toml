@@ -79,6 +79,8 @@ ratatui-image = { version = "11.0.8", optional = true, default-features = false,
 hyper = { version = "1.11.1", optional = true, features = ["server", "http1"] }
 hyper-util = { version = "0.1.20", optional = true, features = ["tokio"] }
 http-body-util = { version = "0.1.5", optional = true }
+# one terminal UI at a time (FP-17): a second copy says so and exits
+one-copy = { git = "https://forgejo.romaine.life/romaine-life/one-copy", tag = "v0.1.0", optional = true }
 
 [dev-dependencies]
 wiremock = "0.6.5"
@@ -112,7 +114,7 @@ optional = true
 streaming = ["librespot-playback", "librespot-connect", "librespot-protocol", "protobuf", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:rusqlite"]
 # the terminal UI: pages, popups, keys and the command palette. The session has no screen, so
 # its package leaves this out.
-tui = []
+tui = ["dep:one-copy"]
 # a PC attached to the session: plays its audio from Snapcast and draws the visualization
 cast = ["tui", "dep:cpal", "rustfft", "dep:gethostname", "windows", "dep:windows-core"]
 media-control = ["souvlaki", "winit", "windows"]

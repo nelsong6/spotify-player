@@ -69,13 +69,16 @@ $sptQaToml = Get-Content '\\NelsonNAS\spt-config\app.toml' | ForEach-Object {
 ```
 
 Start a throwaway server (from pwsh; from Git Bash `unset SHELL` first) with a
-`system` session, give it a session-set folder so `reopen-window` works there, and open
-spt the way the menu does. The program is the installed release run where it is
-installed, or a test build (Previewing, below); never copy a released binary.
+`system` session, give it a session-set folder so `reopen-window` works there and
+`ONE_COPY_SCOPE` so the test copy takes a lock of its own (his window holds `spt`'s, and
+a copy without it prints `spt is already open` and exits 1), and open spt the way the
+menu does. The program is the installed release run where it is installed, or a test
+build (Previewing, below); never copy a released binary.
 
 ```powershell
 tmux-throwaway start spt-qa -- -s system -x 160 -y 45
 tmux -L spt-qa set -g '@session-set-dir' ("$sptQa\sets" -replace '\\', '/')
+tmux -L spt-qa set-environment -g ONE_COPY_SCOPE spt-qa
 $sptQaExe = '"C:\Program Files\at-home\spt\current\spotify_player.exe"'
 tmux -L spt-qa new-window -d -M spotify -t system: -o remain-on-exit=relaunch $sptQaExe -c $sptQaConfig -C $sptQaCache
 tmux -L spt-qa list-windows -t system -F '#{window_index} #{window_name} #{@spotify-window} #{remain-on-exit}'
