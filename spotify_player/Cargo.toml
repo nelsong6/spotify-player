@@ -80,7 +80,7 @@ hyper = { version = "1.11.1", optional = true, features = ["server", "http1"] }
 hyper-util = { version = "0.1.20", optional = true, features = ["tokio"] }
 http-body-util = { version = "0.1.5", optional = true }
 # one terminal UI at a time (FP-17): a second copy says so and exits
-one-copy = { git = "https://forgejo.romaine.life/romaine-life/one-copy", tag = "v0.1.0", optional = true }
+one-copy = { git = "https://forgejo.romaine.life/romaine-life/one-copy", tag = "v0.1.1", optional = true }
 
 [dev-dependencies]
 wiremock = "0.6.5"
