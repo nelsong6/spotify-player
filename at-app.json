@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "apps": {
+    "spt": {
+      "assets": {
+        "spotify_player-windows-amd64.exe": "spotify_player.exe"
+      },
+      "entry": "spotify_player.exe"
+    }
+  }
+}
