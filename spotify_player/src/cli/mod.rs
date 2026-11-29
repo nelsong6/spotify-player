@@ -132,11 +132,19 @@ pub enum Command {
 pub enum Request {
     Get(GetRequest),
     Playback(Command),
-    Like { unlike: bool },
+    Like {
+        unlike: bool,
+    },
     Playlist(PlaylistCommand),
-    Search { query: String },
-    Lyrics { id_or_name: Option<IdOrName> },
+    Search {
+        query: String,
+    },
+    Lyrics {
+        id_or_name: Option<IdOrName>,
+    },
     Quit,
+    /// A new release is installed: the open copy restarts onto it when nothing plays
+    ReleaseReady,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -184,7 +192,8 @@ pub fn init_cli() -> anyhow::Result<clap::Command> {
         .subcommand(commands::init_search_command())
         .subcommand(commands::init_print_features_command())
         .subcommand(commands::init_lyrics_command())
-        .subcommand(commands::init_quit_command());
+        .subcommand(commands::init_quit_command())
+        .subcommand(commands::init_release_ready_command());
     #[cfg(feature = "streaming")]
     let cmd = cmd.subcommand(commands::init_session_command());
     let cmd = cmd

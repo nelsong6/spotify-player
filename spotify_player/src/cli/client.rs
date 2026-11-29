@@ -182,6 +182,13 @@ async fn handle_socket_request(
             }
             Ok(Vec::new())
         }
+        Request::ReleaseReady => {
+            // without a state this is a CLI command's own client, which nothing tells
+            if let Some(state) = state {
+                state.release_ready();
+            }
+            Ok(Vec::new())
+        }
     }
 }
 

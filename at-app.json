@@ -5,7 +5,21 @@
       "assets": {
         "spotify_player-windows-amd64.exe": "spotify_player.exe"
       },
-      "entry": "spotify_player.exe"
+      "entry": "spotify_player.exe",
+      "registers": {
+        "programs": [
+          {
+            "name": "spotify",
+            "entry": "spotify_player.exe",
+            "place": "system-window",
+            "whole": true,
+            "order": 0
+          }
+        ]
+      },
+      "handoff": {
+        "socket": ["release-ready"]
+      }
     }
   }
 }

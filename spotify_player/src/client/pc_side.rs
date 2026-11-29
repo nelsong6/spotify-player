@@ -61,6 +61,7 @@ impl AppClient {
             // control back
             state.player.write().buffered_playback = None;
         }
+        state.playback_set();
         if new_playback {
             self.handle_new_playback_event(state).await?;
         }

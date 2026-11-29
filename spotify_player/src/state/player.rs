@@ -53,6 +53,15 @@ impl PlayerState {
         Some(playback)
     }
 
+    /// Whether something plays now, as the playback bar shows it
+    pub fn is_playing(&self) -> bool {
+        self.playback.as_ref().is_some_and(|playback| {
+            self.buffered_playback
+                .as_ref()
+                .map_or(playback.is_playing, |buffered| buffered.is_playing)
+        })
+    }
+
     pub fn currently_playing(&self) -> Option<&rspotify::model::PlayableItem> {
         self.playback.as_ref().and_then(|p| p.item.as_ref())
     }

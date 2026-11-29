@@ -47,6 +47,9 @@ pub struct State {
     #[cfg(feature = "streaming")]
     pub follow: Mutex<crate::follow::Follow>,
 
+    /// On a PC, the new release this copy is to restart onto
+    pub release: crate::release::Release,
+
     pub logs: Arc<Mutex<VecDeque<String>>>,
 
     /// Text of the last frame drawn, for `get key app`
@@ -56,6 +59,25 @@ pub struct State {
 }
 
 impl State {
+    /// Called wherever this copy's playback is set, so a waiting release hears of a stop or pause
+    pub fn playback_set(&self) {
+        if !self.is_session {
+            let playing = self.player.read().is_playing();
+            self.release.playback(playing);
+        }
+    }
+
+    /// at-update's word that a release is installed (`release-ready`). The session ignores it:
+    /// its releases hand over between slots (`handover`).
+    pub fn release_ready(&self) {
+        if self.is_session {
+            tracing::info!("Ignoring release-ready: the session hands over between its slots");
+            return;
+        }
+        let playing = self.player.read().is_playing();
+        self.release.ready(playing);
+    }
+
     pub fn new(is_session: bool, log_buffer: Arc<Mutex<VecDeque<String>>>) -> Self {
         let mut ui = UIState::default();
         let configs = config::get_config();
@@ -82,6 +104,7 @@ impl State {
             #[cfg(feature = "streaming")]
             follow: Mutex::new(crate::follow::Follow::default()),
 
+            release: crate::release::Release::default(),
             logs: log_buffer,
             screen: Mutex::new(Vec::new()),
             requests: Mutex::new(requests::RequestTracker::default()),

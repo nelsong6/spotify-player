@@ -183,6 +183,16 @@ read; with neither, or `at` not answering, it leaves the pane on its old release
 reports it as pending. Nothing for you to run: wait for the release's delivery, then
 check it read-only.
 
+Under at-update (AHT-231, `at-app.json`) the open copy moves itself instead. at-update
+installs the release and runs `spotify_player release-ready` (the manifest's `handoff`),
+which reaches the open copy over the CLI's socket (`cli::Request::ReleaseReady`) and
+exits 0 whether or not one is open. The copy remembers it (`release.rs`) and, when its
+playback isn't playing (at once, or at the next stop or pause it hears of), ends its UI
+and exits 75, which at-tmux answers by starting the pane again on the new release. It
+says so in its log only. The session ignores the word: its releases hand over between
+slots. `at-app.json` also declares the `spotify` window of the system session
+(`registers.programs`, order 0: first).
+
 What the restart keeps and loses:
 
 - **The music doesn't stop.** It plays in the session, which the restart doesn't

@@ -576,6 +576,7 @@ impl AppClient {
                     state.session.lock().record_start(&started);
                 }
                 state.player.write().buffered_playback = playback;
+                state.playback_set();
                 self.update_playback_non_blocking(state);
             }
             ClientRequest::GetCurrentPlayback => {
@@ -2025,6 +2026,7 @@ impl AppClient {
         }
         let playback = self.current_playback2().await?;
         let new_playback = Self::apply_playback(state, playback, reset_buffered_playback);
+        state.playback_set();
         #[cfg(feature = "streaming")]
         if state.is_session {
             state.playback_changed.notify_one();

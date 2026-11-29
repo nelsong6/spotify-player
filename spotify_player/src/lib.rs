@@ -36,6 +36,7 @@ mod playlist_folders;
 mod problem;
 #[cfg(any(feature = "cast", feature = "streaming"))]
 mod relay;
+mod release;
 #[cfg(any(feature = "cast", feature = "streaming"))]
 mod screen;
 mod state;

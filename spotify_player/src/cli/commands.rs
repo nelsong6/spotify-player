@@ -87,6 +87,12 @@ pub fn init_quit_command() -> Command {
     Command::new("quit").about("Quit the running application")
 }
 
+pub fn init_release_ready_command() -> Command {
+    Command::new("release-ready").about(
+        "Tell the running application a new release is installed: it restarts onto it (exit 75) when nothing is playing",
+    )
+}
+
 #[cfg(feature = "streaming")]
 pub fn init_session_command() -> Command {
     Command::new("session")

@@ -49,9 +49,11 @@ pub fn run(state: &SharedState, mut terminal: Terminal) -> Result<()> {
     loop {
         {
             let mut ui = state.ui.lock();
-            if !ui.is_running {
+            // A restart for a release ends like a dropped connection, not like `q`: play here
+            // stays on, so the session doesn't pause (`listeners`).
+            if !ui.is_running || state.release.leaving() {
                 clean_up(terminal).context("clean up UI resources")?;
-                std::process::exit(0);
+                std::process::exit(state.release.exit_code());
             }
 
             if ui.takes_mouse() != mouse_captured {
