@@ -3,7 +3,9 @@
   "apps": {
     "spt": {
       "assets": {
-        "spotify_player-windows-amd64.exe": "spotify_player.exe"
+        "spotify_player-windows-amd64.exe": "spotify_player.exe",
+        "spt-app.toml": "config/app.toml",
+        "spt-menu.yaml": "config/menu.yaml"
       },
       "entry": "spotify_player.exe",
       "registers": {
@@ -21,6 +23,16 @@
             "app": "spt",
             "path": "%USERPROFILE%\\.cache\\spotify-player\\spotify-player-*.log",
             "thirdParty": "spotify-player's own log (a fork; upstream's tracing)"
+          }
+        ],
+        "files": [
+          {
+            "to": "%USERPROFILE%\\.config\\spotify-player\\app.toml",
+            "from": "config\\app.toml"
+          },
+          {
+            "to": "%USERPROFILE%\\.config\\spotify-player\\menu.yaml",
+            "from": "config\\menu.yaml"
           }
         ]
       },

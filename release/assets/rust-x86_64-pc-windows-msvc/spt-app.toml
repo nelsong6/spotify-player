@@ -1,0 +1,65 @@
+theme = "dracula"
+client_id = "ef314e67c1d6463cad275eb0ace58c2b"
+session_file = '\\NelsonNAS\spt\last_session.json'
+client_port = 8080
+login_redirect_uri = "http://127.0.0.1:8989/login"
+playback_format = """
+{status} {track} • {artists} {liked}
+{album} • {genres}
+{metadata}"""
+playback_metadata_fields = [
+    "repeat",
+    "shuffle",
+    "volume",
+    "device",
+]
+tracks_playback_limit = 50
+top_tracks_limit = 100
+app_refresh_duration_in_ms = 32
+playback_refresh_duration_in_ms = 5000
+page_size_in_rows = 20
+play_icon = "▶"
+pause_icon = "▌▌"
+liked_icon = "♥"
+explicit_icon = "(E)"
+border_type = "Plain"
+progress_bar_type = "Rectangle"
+progress_bar_position = "Bottom"
+genre_num = 2
+enable_media_control = false
+enable_audio_visualization = false
+enable_cover_image_cache = true
+seek_duration_secs = 5
+sort_artist_albums_by_type = false
+volume_scroll_step = 5
+enable_mouse_scroll_volume = false
+custom_queue = true
+enable_relative_line_number = false
+pause_on_startup = false
+
+[layout]
+playback_window_position = "Top"
+playback_window_height = 6
+
+[layout.library]
+playlist_percent = 40
+album_percent = 40
+
+[device]
+name = "Home"
+device_type = "speaker"
+volume = 70
+bitrate = 320
+audio_cache = false
+normalization = false
+autoplay = false
+
+# spotify_player keep (runs on the NAS): played songs are removed, so these always start where
+# you left off; spt radio is also refilled from random-song radios of ambient electronic.
+[[kept_playlists]]
+id = "7surudSXNGQsQLp3Fh7DtY" # spt radio
+radio_from = "0vg39Xm6TsRJNoie3g1JtP" # ambient electronic
+buffer = 200
+
+[[kept_playlists]]
+id = "44kbHrTDEDUHAtPn5OolDW" # Bike
