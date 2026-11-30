@@ -197,7 +197,7 @@ Both ExternalSecrets `SecretSynced`, the volume `Pending`, no pods.
   loads (the relay).
 - The next release CI makes reaches the pod by its pin PR with no restart: the stager logs
   `restarted the waiting slot`, and the new release takes the session over at the next song
-  change (`log-search --pc cluster --app spt-session handover`).
+  change (`search logs --pc cluster --app spt-session handover`).
 
 ## 4. Teardown
 

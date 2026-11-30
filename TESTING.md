@@ -218,7 +218,7 @@ Check it with read-only commands; send no keys to his pane:
 ```powershell
 (Get-Item 'C:\Program Files\at-home\spt\current').Target
 & 'C:\Program Files\at-home\spt\current\spotify_player.exe' --version
-log-search "restarted spt pane" --pc $env:COMPUTERNAME.ToLower() --since (Get-Date -Format yyyy-MM-dd)
+search logs "restarted spt pane" --pc $env:COMPUTERNAME.ToLower() --since (Get-Date -Format yyyy-MM-dd)
 tmux -L at list-panes -a -F '#{pane_id}|#{pane_current_command}|#{pane_pid}|#{pane_dead}' | Select-String '\|spotify_player\|'
 Get-CimInstance Win32_Process -Filter "Name='spotify_player.exe'" | Select-Object ProcessId, CreationDate, CommandLine
 ```
