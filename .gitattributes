@@ -1,0 +1,35 @@
+# Upstream code: what this fork took from aome510/spotify-player and from librespot, kept in
+# upstream's own style, so the shared conventions and lint checks hold only this fork's own files
+# (TESTING.md, at-app.json, docs/design.md, examples/menu.yaml, k8s/, release/ and
+# spotify-player-session/). A file of upstream's that this fork changes is still upstream's.
+
+# aome510/spotify-player
+/.dir-locals.el linguist-vendored
+/.dockerignore linguist-vendored
+/.github/** linguist-vendored
+/.gitignore linguist-vendored
+/.typos.toml linguist-vendored
+/.vscode/** linguist-vendored
+/AGENTS.md linguist-vendored
+/Cargo.lock linguist-vendored
+/Cargo.toml linguist-vendored
+/Cross.toml linguist-vendored
+/Dockerfile linguist-vendored
+/LICENSE linguist-vendored
+/README.md linguist-vendored
+/THEMES.md linguist-vendored
+/checklist.md linguist-vendored
+/ci/Dockerfile-cross linguist-vendored
+/default.nix linguist-vendored
+/docs/config.md linguist-vendored
+/examples/README.md linguist-vendored
+/examples/app.toml linguist-vendored
+/examples/theme.toml linguist-vendored
+/flake.lock linguist-vendored
+/flake.nix linguist-vendored
+/lyric_finder/** linguist-vendored
+/scripts/** linguist-vendored
+/spotify_player/** linguist-vendored
+
+# librespot-org/librespot's librespot-connect 0.8.0, patched (Cargo.toml's [patch.crates-io])
+/vendor/** linguist-vendored

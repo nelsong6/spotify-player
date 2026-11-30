@@ -1,5 +1,5 @@
 [workspace]
-members = ["spotify_player", "spotify_player_session"]
+members = ["spotify_player", "spotify-player-session"]
 # a plain `cargo build` is the client; `-p spotify_player_session` builds the session. Built
 # together, Cargo would give the client the session's features.
 default-members = ["spotify_player"]

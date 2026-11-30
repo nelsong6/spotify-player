@@ -174,7 +174,7 @@ home-sync (at-home-tools `internal/homesync/running_windows.go`) installs the re
 then looks in every live `at` server for panes whose program is `spotify_player`. When
 spt changed in that run, or the pane's process isn't the installed release, it runs
 
-```
+```text
 tmux respawn-pane -k -t <pane> "C:\Program Files\at-home\spt\current\spotify_player.exe" -c \\NelsonNAS\spt-config
 ```
 
