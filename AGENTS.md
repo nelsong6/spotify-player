@@ -91,7 +91,7 @@ Two programs, each its own workspace package built with plain defaults (as Snapc
 isolated instance on a throwaway tmux server), how to preview it for him, and how his
 open window gets a new release. Read it before running spt or touching its window.
 
-CI treats all warnings as errors. Before pushing, `ci-check` runs what CI runs. By hand, each
+CI treats all warnings as errors. Before pushing, `pull-request check` runs what CI runs. By hand, each
 package on its own, with its defaults:
 
 ```sh
@@ -272,6 +272,6 @@ Working on the fork:
   TESTING.md's isolated check does: its own `-c`/`-C` folders, `client_port` and
   `session_file`, `cast_server` pointing at this PC, and `ONE_COPY_SCOPE` set (spt's
   terminal UI is one copy on a PC, FP-17), on a throwaway tmux server.
-- nelsonpc is the gaming PC: local builds and Rust checks (`ci-check` included) run at four
+- nelsonpc is the gaming PC: local builds and Rust checks (`pull-request check` included) run at four
   jobs (`-j 4`). The session's Linux build comes only from CI's release build of the
   `spotify_player_session` package.

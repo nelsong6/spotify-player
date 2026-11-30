@@ -1,3 +1,7 @@
+[default]
+# Spotify ids (22 base-62 characters, quoted) are not words: spt-app.toml names playlists by id.
+extend-ignore-re = ['"[0-9A-Za-z]{22}"']
+
 [default.extend-words]
 # Don't correct these words
 iterm = "iterm"
