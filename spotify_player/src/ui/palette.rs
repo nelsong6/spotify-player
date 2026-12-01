@@ -4,10 +4,7 @@ use super::{
     utils::construct_and_render_block, Borders, Constraint, Frame, Layout, Line, Modifier,
     Paragraph, Rect, Span, Style, UIStateGuard, Wrap,
 };
-use crate::{
-    fzt,
-    state::{CommandPalette, PopupState},
-};
+use crate::state::{CommandPalette, PopupState};
 use ratatui::{layout::Flex, widgets::Clear};
 
 pub fn render(frame: &mut Frame, ui: &UIStateGuard, rect: Rect) {
@@ -59,7 +56,7 @@ fn render_open(frame: &mut Frame, ui: &UIStateGuard, fzt: &fzt::Frame, rect: Rec
     let name_width = fzt
         .rows
         .iter()
-        .map(|r| r.depth * 2 + 2 + r.name.chars().count())
+        .map(|r| depth(r) * 2 + 2 + r.name.chars().count())
         .max()
         .unwrap_or(0)
         + 2;
@@ -74,7 +71,7 @@ fn render_open(frame: &mut Frame, ui: &UIStateGuard, fzt: &fzt::Frame, rect: Rec
         .map(|row| {
             let mut spans = vec![Span::raw(format!(
                 "{}{}",
-                "  ".repeat(row.depth),
+                "  ".repeat(depth(row)),
                 if row.is_folder { "▸ " } else { "  " }
             ))];
             spans.extend(highlight(
@@ -82,7 +79,7 @@ fn render_open(frame: &mut Frame, ui: &UIStateGuard, fzt: &fzt::Frame, rect: Rec
                 row.name_match_indices.as_deref(),
                 match_style,
             ));
-            let used = row.depth * 2 + 2 + row.name.chars().count();
+            let used = depth(row) * 2 + 2 + row.name.chars().count();
             spans.push(Span::raw(" ".repeat(name_width.saturating_sub(used))));
             spans.extend(
                 highlight(
@@ -102,6 +99,11 @@ fn render_open(frame: &mut Frame, ui: &UIStateGuard, fzt: &fzt::Frame, rect: Rec
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), rows_rect);
+}
+
+/// How many folders deep `row` is
+fn depth(row: &fzt::VisibleRow) -> usize {
+    usize::try_from(row.depth).unwrap_or(0)
 }
 
 /// `text` as spans, with the characters at `indices` (fzt's matches) in `style`

@@ -15,8 +15,8 @@ clap = { version = "4.6.6", features = ["derive", "string"] }
 config_parser2 = "0.1.7"
 crossterm = "0.29.0"
 dirs-next = "2.0.0"
+fzt = { git = "https://forgejo.romaine.life/romaine-life/fzt", tag = "v0.2.124", optional = true }
 gethostname = { version = "1.1.0", optional = true }
-libloading = "0.8.9"
 librespot-connect = { version = "0.8.0", optional = true }
 librespot-core = { version = "0.8.0" }
 librespot-playback = {version = "0.8.0", optional = true, default-features = false, features = ["native-tls"]}
@@ -114,7 +114,7 @@ optional = true
 streaming = ["librespot-playback", "librespot-connect", "librespot-protocol", "protobuf", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:rusqlite"]
 # the terminal UI: pages, popups, keys and the command palette. The session has no screen, so
 # its package leaves this out.
-tui = ["dep:one-copy"]
+tui = ["dep:fzt", "dep:one-copy"]
 # a PC attached to the session: plays its audio from Snapcast and draws the visualization
 cast = ["tui", "dep:cpal", "rustfft", "dep:gethostname", "windows", "dep:windows-core"]
 media-control = ["souvlaki", "winit", "windows"]

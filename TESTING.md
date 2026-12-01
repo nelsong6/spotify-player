@@ -156,8 +156,7 @@ $sptQaExe = '"' + "$sptQa\build\spotify_player-windows-amd64.exe" + '"'
 It is `Valid`, `CN=at-terminal`. Never preview the build of a commit already
 released: it is the released binary, and a copy of that is never made. A local build
 (`cargo build -j 4 --release`, which builds the client package) is the fallback; it is
-unsigned. Every build loads fzt from home-sync's install
-(`C:\Program Files\at-home\fzt\current\fzt.dll`), so none needs a copy beside it.
+unsigned. Every build has fzt built in, so none needs an fzt install beside it.
 
 Put it in front of him with `tmux-throwaway show spt-qa -t system`, the bottom half of
 your own pane. Before telling him what it shows, read what he will see: list every pane

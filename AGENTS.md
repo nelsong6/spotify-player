@@ -29,12 +29,11 @@ This file guides coding agents when working in this repository.
 | `key.rs`                      | `Key` / `KeySequence` types; vim-style key parsing (`C-x`, `M-x`)           |
 | `event/mod.rs`                | crossterm input loop; routes events to page or popup handler                |
 | `event/{page,popup}.rs`       | Key event dispatch per page / popup overlay                                 |
-| `event/palette.rs`            | Command palette: opens fzt over `menu.yaml`, runs the picked entry          |
+| `event/palette.rs`            | Command palette: built-in fzt over `menu.yaml`; runs the picked entry       |
 | `ui/mod.rs`                   | ratatui render loop; main layout dispatch                                   |
 | `ui/{page,playback,popup}.rs` | Render functions for pages, playback bar, popups                            |
 | `ui/palette.rs`               | Draws the command palette over the page from fzt's rows                     |
 | `info.rs`, `ui/info.rs`       | The palette's info panel: CI's build stamps, this PC's install and checkout |
-| `fzt.rs`                      | Loads home-sync's fzt (`fzt.dll`, `cmd/fztlib`) and wraps its JSON calls    |
 | `keeper.rs`                   | The session's job of trimming played songs and refilling radio playlists    |
 | `problem.rs`                  | What's wrong now, reported by the session and each PC, for the screen       |
 | `ui/problems.rs`              | The red row at the top of the screen that says what's wrong                 |

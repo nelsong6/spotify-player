@@ -9,7 +9,6 @@
 //!   screen
 
 use super::*;
-use crate::fzt;
 use crate::state::CommandPalette;
 
 const MENU_FILE: &str = "menu.yaml";
@@ -60,9 +59,13 @@ pub fn open(ui: &mut UIStateGuard) {
                 commands: commands(),
             },
         )
+        .map_err(|err| anyhow::anyhow!("fzt: {err}"))
     });
     let palette = match opened {
-        Ok((session, frame)) => CommandPalette::Open { session, frame },
+        Ok((session, frame)) => CommandPalette::Open {
+            session: Box::new(session),
+            frame,
+        },
         Err(err) => {
             tracing::error!("Failed to open the command palette: {err:#}");
             CommandPalette::Failed(format!("{err:#}"))
@@ -75,25 +78,25 @@ fn fzt_key(key: Key) -> Option<fzt::KeyEvent> {
     let Key::None(code) = key else {
         return None;
     };
-    let (key, char) = match code {
-        KeyCode::Char(c) => ("char", c.to_string()),
-        KeyCode::Enter => ("enter", String::new()),
-        KeyCode::Esc => ("esc", String::new()),
-        KeyCode::Up => ("up", String::new()),
-        KeyCode::Down => ("down", String::new()),
-        KeyCode::Left => ("left", String::new()),
-        KeyCode::Right => ("right", String::new()),
-        KeyCode::Tab => ("tab", String::new()),
-        KeyCode::BackTab => ("backtab", String::new()),
-        KeyCode::Backspace => ("backspace", String::new()),
-        KeyCode::Delete => ("delete", String::new()),
-        KeyCode::Home => ("home", String::new()),
-        KeyCode::End => ("end", String::new()),
-        KeyCode::PageUp => ("pgup", String::new()),
-        KeyCode::PageDown => ("pgdn", String::new()),
+    let name = match code {
+        KeyCode::Char(c) => return Some(fzt::KeyEvent::char(c)),
+        KeyCode::Enter => "enter",
+        KeyCode::Esc => "esc",
+        KeyCode::Up => "up",
+        KeyCode::Down => "down",
+        KeyCode::Left => "left",
+        KeyCode::Right => "right",
+        KeyCode::Tab => "tab",
+        KeyCode::BackTab => "backtab",
+        KeyCode::Backspace => "backspace",
+        KeyCode::Delete => "delete",
+        KeyCode::Home => "home",
+        KeyCode::End => "end",
+        KeyCode::PageUp => "pgup",
+        KeyCode::PageDown => "pgdn",
         _ => return None,
     };
-    Some(fzt::KeyEvent { key, char })
+    Some(fzt::KeyEvent::named(name))
 }
 
 /// Hand a key press to the palette, and run what the user picks
@@ -131,7 +134,8 @@ pub fn handle_key_sequence(
                     mode: prompt.to_string(),
                     action: prompt.to_string(),
                     placeholder: placeholder.to_string(),
-                })?;
+                    ..Default::default()
+                });
                 return Ok(true);
             }
             ui.popup = None;
@@ -261,6 +265,45 @@ mod tests {
         assert_eq!(
             info.description,
             "Show this app's repo, build, install path and checkout"
+        );
+    }
+
+    /// Types `text` into the palette, then presses Enter, and returns what that picked
+    fn enter(session: &mut fzt::Session, text: &str) -> fzt::Pick {
+        let mut press = |code| {
+            let event = fzt_key(Key::None(code)).unwrap();
+            session.key(&event).unwrap().result
+        };
+        for c in text.chars() {
+            assert_eq!(press(KeyCode::Char(c)), None);
+        }
+        press(KeyCode::Enter).unwrap()
+    }
+
+    #[test]
+    fn the_default_menu_takes_a_spotify_search() {
+        let (mut session, _) = fzt::Session::open(
+            DEFAULT_MENU,
+            &fzt::Options {
+                height: 40,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let pick = enter(&mut session, "search");
+        assert_eq!(
+            (pick.kind.as_str(), pick.action.as_str()),
+            ("select", "prompt:search")
+        );
+        session.prompt(&fzt::Prompt {
+            mode: "search".to_string(),
+            action: "search".to_string(),
+            ..Default::default()
+        });
+        let pick = enter(&mut session, "abba");
+        assert_eq!(
+            (pick.kind.as_str(), pick.action.as_str(), pick.text.as_str()),
+            ("prompt", "search", "abba")
         );
     }
 

@@ -13,9 +13,6 @@ mod config;
 mod event;
 #[cfg(feature = "streaming")]
 mod follow;
-#[allow(unsafe_code)] // loads fzt's C library
-#[cfg(feature = "tui")]
-mod fzt;
 #[cfg(feature = "streaming")]
 mod handover;
 #[cfg(feature = "streaming")]

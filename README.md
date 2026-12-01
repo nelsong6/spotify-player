@@ -59,7 +59,7 @@ Every passing push to `master` cuts a release numbered on the upstream version i
 `spotify_player_session-linux-amd64` (the session, built for Linux from the `spotify_player_session` package)
 and `SHA256SUMS` (every file's SHA-256).
 Each package builds with its own default features. The Windows binary is signed. The client
-loads fzt from home-sync's install of fzt-terminal, so the release carries no copy of it.
+builds fzt in (its Rust crate), so it needs no fzt install beside it.
 GitHub is a push mirror with Actions disabled.
 
 CI publishes the complete release and starts home-sync on every PC, which installs
@@ -266,7 +266,7 @@ After changing the client ID, re-run `spotify_player authenticate` to get a toke
 
 Press `/` to open the command palette: type to search a menu of what you can do, and press Enter to run it. The menu is a tree in [fzt](https://github.com/romaine-life/fzt)'s format, read from `menu.yaml` in the config folder each time the palette opens; until that file exists, the palette uses [`examples/menu.yaml`](examples/menu.yaml), and "edit menu" under `:` writes it there and opens it. Each entry runs a command, an action on the playing track, a radio from a random song of a playlist, or takes a search term for Spotify or for the list on screen; see [config docs](docs/config.md#command-palette-menu).
 
-The palette is fzt itself, loaded from `fzt.dll` where home-sync installs [fzt-terminal](https://github.com/romaine-life/fzt-terminal) on the Windows home PCs (`C:\Program Files\at-home\fzt\current\fzt.dll`, under `%ProgramFiles%`). Without it, the palette says fzt isn't installed; once it is, the next `/` opens it without a restart.
+The palette is fzt itself, built into the client from fzt's Rust crate, so it works with no fzt install on the PC.
 
 "info" under `:` opens a panel naming the app's repo and its link, the version, when that build was made (in Pacific time, with how long ago), the path the running executable is installed at, and its checkout under `D:\repos`, or that this PC has none. CI stamps the repo, link, version and build time when it builds; a local build says `development build, not from CI` on those lines. The panel stays on the PC that opened it, leaves the mouse to the terminal so its text can be selected the usual way, and closes on any key.
 

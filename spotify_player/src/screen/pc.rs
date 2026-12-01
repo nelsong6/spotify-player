@@ -474,9 +474,8 @@ mod tests {
                 state: None,
             },
         ];
-        let palette = PopupState::CommandPalette(Box::new(CommandPalette::Shown(
-            crate::fzt::Frame::default(),
-        )));
+        let palette =
+            PopupState::CommandPalette(Box::new(CommandPalette::Shown(fzt::Frame::default())));
         let json = serde_json::to_value(Screen {
             history: &history,
             popup: Some(&palette),

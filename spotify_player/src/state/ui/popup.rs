@@ -59,11 +59,11 @@ pub enum PopupState {
 pub enum CommandPalette {
     #[serde(skip)]
     Open {
-        session: crate::fzt::Session,
-        frame: crate::fzt::Frame,
+        session: Box<fzt::Session>,
+        frame: fzt::Frame,
     },
     /// Another PC's palette, as it draws it
-    Shown(crate::fzt::Frame),
+    Shown(fzt::Frame),
     Failed(String),
 }
 
