@@ -9,8 +9,8 @@ serve: true
 # pod without restarting it; a new image restarts it.
 image: forgejo.romaine.life/ordos/spotify-player:v0.25.2@sha256:90a503115cba8ab0bef84f03dc7b0f4b3fd86c183fe90adfc185dc0185317621
 release:
-  tag: v0.25.3
-  commit: dddfb7eeba42b468af25f7df6bd81162e985460b
+  tag: v0.25.4
+  commit: 9c8385c2cf5d7052f30ef376c5319ac741f9a6de
 
 # The PCs' `cast_server`: Snapcast on 1704, the shared screen on 1706, the relay on 1707.
 host: spt.home.romaine.life
