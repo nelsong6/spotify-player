@@ -19,12 +19,19 @@ struct Stamps {
     built: Option<&'static str>,
 }
 
-const STAMPS: Stamps = Stamps {
-    repo: option_env!("GITHUB_REPOSITORY"),
-    server: option_env!("GITHUB_SERVER_URL"),
-    version: option_env!("VERSION"),
-    built: option_env!("BUILD_TIME"),
-};
+/// This build's stamp, from buildinfo: the one ordos gave this role when it started (its
+/// component's own release), or the one compiled into a build made on its own. Read at run
+/// time, so ordos's build passes no per-release value to this crate's compile, which
+/// recompiled it on every release (ORD-23).
+fn stamps() -> Stamps {
+    let given = |value: &'static str| (!value.is_empty()).then_some(value);
+    Stamps {
+        repo: given(buildinfo::repo()),
+        server: given(buildinfo::server()),
+        version: given(buildinfo::tag()),
+        built: given(buildinfo::built()),
+    }
+}
 
 /// Read at startup: once an update moves the `current` junction, resolving the path again would
 /// name the new release while the old one is still running.
@@ -38,7 +45,7 @@ pub fn read_installed_path() {
 
 /// This build's version, as the info panel's "Version" line gives it
 pub fn version() -> String {
-    STAMPS
+    stamps()
         .version
         .filter(|s| !s.is_empty())
         .unwrap_or(NOT_FROM_CI)
@@ -47,7 +54,7 @@ pub fn version() -> String {
 
 /// The panel's lines, as label and value
 pub fn lines() -> Vec<(&'static str, String)> {
-    lines_from(STAMPS, &INSTALLED, Utc::now(), &|path| path.try_exists())
+    lines_from(stamps(), &INSTALLED, Utc::now(), &|path| path.try_exists())
 }
 
 fn lines_from(
