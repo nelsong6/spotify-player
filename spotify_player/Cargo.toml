@@ -12,7 +12,7 @@ readme = "../README.md"
 [dependencies]
 anyhow = "1.0.104"
 # Its stamp (version, repo, build time), from ordos when it runs inside ordos (ORD-23).
-buildinfo = { git = "https://forgejo.romaine.life/ordos/buildinfo", tag = "v0.1.10" }
+buildinfo = { git = "https://forgejo.romaine.life/ordos/buildinfo", tag = "v0.1.12" }
 # The world's language, for the move (`world`). LOCAL ONLY: at-protocol's ord-23-names
 # worktree beside this one; at the cutover this is a git dependency at the language's tag.
 at-language = { git = "https://forgejo.romaine.life/ordos/language", tag = "v0.1.0" }
@@ -20,7 +20,7 @@ clap = { version = "4.6.6", features = ["derive", "string"] }
 config_parser2 = "0.1.7"
 crossterm = "0.29.0"
 dirs-next = "2.0.0"
-fzt = { git = "https://forgejo.romaine.life/ordos/fzt", tag = "v0.2.134", optional = true }
+fzt = { git = "https://forgejo.romaine.life/ordos/fzt", tag = "v0.2.135", optional = true }
 gethostname = { version = "1.1.0", optional = true }
 librespot-connect = { version = "0.8.0", optional = true }
 librespot-core = { version = "0.8.0" }
