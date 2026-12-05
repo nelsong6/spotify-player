@@ -140,42 +140,6 @@ fn handle_playback_subcommand(args: &ArgMatches) -> Result<Request> {
     Ok(Request::Playback(command))
 }
 
-/// How long `release-ready` waits for the open copy's answer
-const RELEASE_READY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// What became of `release-ready`
-#[derive(Debug, PartialEq, Eq)]
-enum Told {
-    /// The open copy has the word
-    Heard,
-    /// No copy is open
-    NotRunning,
-    /// Something holds the port and didn't answer: a copy from before this command, which
-    /// drops a request it can't read
-    NoAnswer,
-}
-
-/// Tell the copy open on `port` that a new release is installed. Unlike the other commands this
-/// never starts a client of its own: with no copy open there is nobody to tell.
-fn tell_release_ready(port: u16, wait: std::time::Duration) -> Result<Told> {
-    let socket = UdpSocket::bind("127.0.0.1:0")?;
-    socket.connect(("127.0.0.1", port))?;
-    socket.set_read_timeout(Some(wait))?;
-
-    // The same empty hello as `try_connect_to_client`. Nothing listening refuses it (Windows
-    // says reset), and a port that swallows it is no copy of ours either.
-    socket.send(&[])?;
-    if socket.recv(&mut [0; 1]).is_err() {
-        return Ok(Told::NotRunning);
-    }
-
-    socket.send(&serde_json::to_vec(&Request::ReleaseReady)?)?;
-    Ok(match receive_response(&socket) {
-        Ok(_) => Told::Heard,
-        Err(_) => Told::NoAnswer,
-    })
-}
-
 /// Tries to connect to a running client, if exists, by sending a connection request
 /// to the client via a UDP socket.
 /// If no running client found, create a new client running in a separate thread to
@@ -250,17 +214,6 @@ pub fn handle_cli_subcommand(cmd: &str, args: &ArgMatches) -> Result<()> {
         }
         "features" => {
             print_features();
-            std::process::exit(0);
-        }
-        "release-ready" => {
-            // at-update runs this after every install, so it succeeds with no copy open too
-            match tell_release_ready(configs.app_config.client_port, RELEASE_READY_WAIT)? {
-                Told::Heard => println!("spt will restart onto the new release when nothing plays"),
-                Told::NotRunning => println!("spt isn't open: nothing to tell"),
-                Told::NoAnswer => println!(
-                    "the open spt didn't answer release-ready (a release from before it): it stays as it is"
-                ),
-            }
             std::process::exit(0);
         }
         _ => {}
@@ -442,70 +395,4 @@ fn print_features() {
     print_feature!("pixelate");
     print_feature!("notify");
     print_feature!("fzf");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    /// A stand-in for the open copy's socket: answers the hello, then `answer`s the request it
-    /// returns
-    fn fake_copy(answer: bool) -> (u16, std::thread::JoinHandle<Request>) {
-        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let port = socket.local_addr().unwrap().port();
-        let copy = std::thread::spawn(move || {
-            let mut buf = [0; MAX_REQUEST_SIZE];
-            let (n, from) = socket.recv_from(&mut buf).unwrap();
-            assert_eq!(n, 0, "the hello is empty");
-            socket.send_to(&[], from).unwrap();
-            let (n, from) = socket.recv_from(&mut buf).unwrap();
-            if answer {
-                let response = serde_json::to_vec(&Response::Ok(Vec::new())).unwrap();
-                socket.send_to(&response, from).unwrap();
-                socket.send_to(&[], from).unwrap();
-            }
-            serde_json::from_slice(&buf[..n]).unwrap()
-        });
-        (port, copy)
-    }
-
-    #[test]
-    fn release_ready_reaches_the_open_copy() {
-        let (port, copy) = fake_copy(true);
-        let told = tell_release_ready(port, Duration::from_secs(5)).unwrap();
-        assert_eq!(told, Told::Heard);
-        assert!(matches!(copy.join().unwrap(), Request::ReleaseReady));
-    }
-
-    #[test]
-    fn release_ready_with_no_copy_open_tells_nobody() {
-        // a port nothing listens on: bound, read, then closed
-        let port = {
-            let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-            socket.local_addr().unwrap().port()
-        };
-        let told = tell_release_ready(port, Duration::from_millis(200)).unwrap();
-        assert_eq!(told, Told::NotRunning);
-    }
-
-    #[test]
-    fn release_ready_to_a_copy_from_before_it_gives_up() {
-        let (port, copy) = fake_copy(false);
-        let told = tell_release_ready(port, Duration::from_millis(200)).unwrap();
-        assert_eq!(told, Told::NoAnswer);
-        copy.join().unwrap();
-    }
-
-    #[test]
-    fn release_ready_is_a_command() {
-        let args = init_release_ready_matches();
-        assert_eq!(args.subcommand_name(), Some("release-ready"));
-    }
-
-    fn init_release_ready_matches() -> ArgMatches {
-        clap::Command::new("spotify_player")
-            .subcommand(super::super::commands::init_release_ready_command())
-            .get_matches_from(["spotify_player", "release-ready"])
-    }
 }

@@ -331,7 +331,7 @@ Omitted fields use terminal defaults. Values can be color names or hex codes. Se
 
 ## Command palette menu
 
-`menu.yaml` in the config folder is the command palette's menu (`/` opens it), a tree in [fzt](https://github.com/romaine-life/fzt)'s format; [`examples/menu.yaml`](../examples/menu.yaml) is the default. Each entry has a `name`, a `description`, and either `children` or an `action`:
+`menu.yaml` in the config folder is the command palette's menu (`/` opens it), a tree in [fzt](https://forgejo.romaine.life/ordos/fzt)'s format; [`examples/menu.yaml`](../examples/menu.yaml) is the default. Each entry has a `name`, a `description`, and either `children` or an `action`:
 
 | Action                  | Runs                                                                                    |
 | ----------------------- | --------------------------------------------------------------------------------------- |

@@ -220,7 +220,10 @@ fn get_oauth_access_token(client_id: &str, redirect_uri: &str, scopes: &[&str]) 
 /// If `redirect_uri` is an HTTP loopback address with a port, a local server collects the code
 /// automatically; otherwise the user is prompted to paste the redirect URL on stdin.
 fn obtain_auth_code(auth_url: &str, redirect_uri: &str) -> Result<String> {
-    open::that_in_background(auth_url);
+    // Handed to the PC by the world (OpenOutside); the address is printed either way.
+    if let Err(err) = crate::world::open_outside(auth_url) {
+        tracing::warn!("couldn't open the authorization page: {err:#}");
+    }
     println!("Browse to: {auth_url}");
 
     match redirect_socket_address(redirect_uri) {

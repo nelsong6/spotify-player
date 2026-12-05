@@ -43,6 +43,7 @@ mod token;
 #[cfg(feature = "tui")]
 mod ui;
 mod utils;
+mod world;
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
@@ -273,6 +274,11 @@ fn start_tui(
             }
         })?;
 
+    // the world's move, which this copy follows (`world`)
+    if !state.is_session {
+        world::follow_moves(state.clone());
+    }
+
     // application UI task
     std::thread::Builder::new().name("ui".to_string()).spawn({
         let state = state.clone();
@@ -303,23 +309,35 @@ fn run_app(is_session: bool, log_buffer: Arc<Mutex<VecDeque<String>>>) -> Result
 
 /// The program as its command line asks: the `main` of both the client (`spotify_player`, this
 /// package's binary) and the session (the `spotify_player_session` package), each built with its
-/// own package's features.
-///
-/// # Panics
-///
-/// If another TLS crypto provider is already installed in the process.
-pub fn run() -> Result<()> {
+/// own package's features, and the `spotify-player` role of ordos, the world's one executable
+/// (ATT-55). `args` is the command line after the program name; the result is the exit code, and
+/// an error is printed as a `main` returning it prints it.
+#[must_use]
+pub fn run(args: Vec<std::ffi::OsString>) -> i32 {
+    world::started_with(&args);
+    match run_command_line(args) {
+        Ok(()) => 0,
+        Err(err) => {
+            eprintln!("Error: {err:?}");
+            1
+        }
+    }
+}
+
+fn run_command_line(args: Vec<std::ffi::OsString>) -> Result<()> {
     #[cfg(feature = "tui")]
     info::read_installed_path();
 
-    // librespot depends on hyper-rustls which requires a crypto provider to be set up.
+    // librespot depends on hyper-rustls which requires a crypto provider to be set up. One
+    // process runs one role, so nothing else has installed one; if something linked beside it
+    // ever does, that provider serves this role too.
     // TODO: see if this can be fixed upstream
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .unwrap();
+    let _ = rustls::crypto::ring::default_provider().install_default();
 
-    // parse command line arguments
-    let args = cli::init_cli()?.get_matches();
+    // parse command line arguments, named as this package's binary is
+    let args = cli::init_cli()?.get_matches_from(
+        std::iter::once(std::ffi::OsString::from(env!("CARGO_PKG_NAME"))).chain(args),
+    );
 
     // initialize the application's cache and config folders
     let config_folder: std::path::PathBuf = args

@@ -92,7 +92,7 @@ mod tests {
 
     fn drawn(columns: u16, height: u16) -> String {
         let text = text(&[
-            ("Repo", "nelsong6/spotify-player".to_string()),
+            ("Repo", "ordos/spotify-player".to_string()),
             ("Installed", PATH.to_string()),
         ]);
         let mut terminal = Terminal::new(TestBackend::new(columns, height)).unwrap();
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn a_value_stays_on_one_row_when_the_terminal_has_room() {
         let screen = drawn(120, 30);
-        assert!(screen.contains("Repo       nelsong6/spotify-player"));
+        assert!(screen.contains("Repo       ordos/spotify-player"));
         assert!(screen.contains(&format!("Installed  {PATH}")));
         assert!(screen.contains(HINT));
     }

@@ -67,15 +67,10 @@ impl State {
         }
     }
 
-    /// at-update's word that a release is installed (`release-ready`). The session ignores it:
-    /// its releases hand over between slots (`handover`).
-    pub fn release_ready(&self) {
-        if self.is_session {
-            tracing::info!("Ignoring release-ready: the session hands over between its slots");
-            return;
-        }
+    /// The world's move (`world::follow_moves`): restart onto that build when nothing plays.
+    pub fn moving(&self, exe: String) {
         let playing = self.player.read().is_playing();
-        self.release.ready(playing);
+        self.release.moving(exe, playing);
     }
 
     pub fn new(is_session: bool, log_buffer: Arc<Mutex<VecDeque<String>>>) -> Self {

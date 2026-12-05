@@ -44,7 +44,7 @@ This file guides coding agents when working in this repository.
 | `ui/streaming.rs`             | FFT audio visualizer: `Analyzer`, `VisBands`, visualization page            |
 | `ui/ascii_cover.rs`           | ASCII album cover beside the bars, pulsing with the bass (feature-gated)    |
 | `streaming.rs`                | The session's librespot player, its audio on stdout (feature-gated)         |
-| `release.rs`                  | A PC restarts onto a new release (exit 75) when nothing plays               |
+| `release.rs`                  | The open copy restarts onto the build the world moves to when nothing plays |
 | `listeners.rs`                | Pauses the session when no PC plays it aloud (Snapcast's client list)       |
 | `screen/`                     | One screen on every PC: the session keeps it, one PC at a time controls it  |
 | `cast/`                       | A PC's side of the home cast: Snapcast client, clock sync, synced output    |
@@ -87,7 +87,7 @@ Two programs, each its own workspace package built with plain defaults (as Snapc
 ## Verifying changes
 
 [TESTING.md](TESTING.md) is how to try a change without touching Nelson's music (an
-isolated instance on a throwaway tmux server), how to preview it for him, and how his
+isolated instance on a throwaway world), how to preview it for him, and how his
 open window gets a new release. Read it before running spt or touching its window.
 
 CI treats all warnings as errors. Before pushing, `pull-request check` runs what CI runs. By hand, each
@@ -161,7 +161,7 @@ Base the description on the actual branch diff (`git diff master...<branch>`), n
 - Prefer plain prose over filler; omit empty sections. Add a short **Notes** section only for non-obvious trade-offs or follow-ups.
 
 Output the description as raw markdown in a fenced code block so it can be copied and pasted directly into the PR.
-## Fork notes (nelsong6/spotify-player)
+## Fork notes (ordos/spotify-player)
 
 Spotify behaviors this fork depends on, each verified live (2026-10-23 to 10-25):
 
@@ -209,7 +209,7 @@ Working on the fork:
   no release, so a docs change doesn't restart the PCs' windows. The PCs reach the session as `spt.home.romaine.life` on 1704, 1706 and 1707,
   k3s's service load balancer on the cluster's address.
 
-- The repository lives on Forgejo (https://forgejo.romaine.life/nelsong6/spotify-player,
+- The repository lives on Forgejo (https://forgejo.romaine.life/ordos/spotify-player,
   FORGEJO-3); GitHub is its push mirror, with Actions off. CI is pipeline-templates' rust,
   release and cluster-service suites, set by its entry in pipeline-templates' `fleet.json`;
   the repository has no workflows of its own. Release assets are validated on PRs.
@@ -270,7 +270,7 @@ Working on the fork:
 - To see the UI without touching the desktop or the music, run a test instance as
   TESTING.md's isolated check does: its own `-c`/`-C` folders, `client_port` and
   `session_file`, `cast_server` pointing at this PC, and `ONE_COPY_SCOPE` set (spt's
-  terminal UI is one copy on a PC, FP-17), on a throwaway tmux server.
+  terminal UI is one copy on a PC, FP-17), on a throwaway world.
 - nelsonpc is the gaming PC: local builds and Rust checks (`pull-request check` included) run at four
   jobs (`-j 4`). The session's Linux build comes only from CI's release build of the
   `spotify_player_session` package.

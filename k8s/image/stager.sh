@@ -11,7 +11,7 @@
 # Any failure exits, and Kubernetes starts the stager again after its back-off.
 set -euo pipefail
 FORGEJO=https://forgejo.romaine.life
-REPO=nelsong6/spotify-player
+REPO=ordos/spotify-player
 R=/state/releases
 SLOTS=/state/data/slots
 # The session's Linux build, as the release publishes it.

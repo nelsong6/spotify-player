@@ -11,11 +11,14 @@ readme = "../README.md"
 
 [dependencies]
 anyhow = "1.0.104"
+# The world's language, for the move (`world`). LOCAL ONLY: at-protocol's ord-23-names
+# worktree beside this one; at the cutover this is a git dependency at the language's tag.
+at-language = { git = "https://forgejo.romaine.life/ordos/language", tag = "v0.1.0" }
 clap = { version = "4.6.6", features = ["derive", "string"] }
 config_parser2 = "0.1.7"
 crossterm = "0.29.0"
 dirs-next = "2.0.0"
-fzt = { git = "https://forgejo.romaine.life/romaine-life/fzt", tag = "v0.2.124", optional = true }
+fzt = { git = "https://forgejo.romaine.life/ordos/fzt", tag = "v0.2.134", optional = true }
 gethostname = { version = "1.1.0", optional = true }
 librespot-connect = { version = "0.8.0", optional = true }
 librespot-core = { version = "0.8.0" }
@@ -32,7 +35,6 @@ rspotify = {version = "0.16.1", features = ["cli", "reqwest-middleware"] }
 http = "1.5.0"
 base64 = "0.23.1"
 sha2 = "0.11.0"
-open = "5.4.3"
 serde = { version = "1.0.229", features = ["derive"] }
 tokio = { version = "1.53.1", features = [
 	"rt",
@@ -47,7 +49,7 @@ tokio = { version = "1.53.1", features = [
 toml = "1.1.5"
 ratatui = { version = "0.30.2", features = ["serde"] }
 protobuf = { version = "3.7.2", optional = true }
-rusqlite = { version = "0.40.2", features = ["bundled"], optional = true }
+rusqlite = { version = "0.43", features = ["bundled"], optional = true }
 rand = "0.10.2"
 maybe-async = "0.2.11"
 async-trait = "0.1.92"
@@ -80,7 +82,7 @@ hyper = { version = "1.11.1", optional = true, features = ["server", "http1"] }
 hyper-util = { version = "0.1.20", optional = true, features = ["tokio"] }
 http-body-util = { version = "0.1.5", optional = true }
 # one terminal UI at a time (FP-17): a second copy says so and exits
-one-copy = { git = "https://forgejo.romaine.life/romaine-life/one-copy", tag = "v0.1.1", optional = true }
+one-copy = { git = "https://forgejo.romaine.life/ordos/one-copy", tag = "v0.1.2", optional = true }
 
 [dev-dependencies]
 wiremock = "0.6.5"

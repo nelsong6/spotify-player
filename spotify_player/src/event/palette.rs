@@ -57,6 +57,9 @@ pub fn open(ui: &mut UIStateGuard) {
                 frontend: "spt".to_string(),
                 version: crate::info::version(),
                 commands: commands(),
+                // fzt v0.2.132's drawing options (border, header, fit height, ...): unset, as
+                // before.
+                ..Default::default()
             },
         )
         .map_err(|err| anyhow::anyhow!("fzt: {err}"))
@@ -250,7 +253,8 @@ fn edit_menu() -> Result<()> {
     if !path.exists() {
         std::fs::write(&path, DEFAULT_MENU).with_context(|| format!("write {}", path.display()))?;
     }
-    open::that_detached(&path).with_context(|| format!("open {}", path.display()))
+    crate::world::open_outside(&path.to_string_lossy())
+        .with_context(|| format!("open {}", path.display()))
 }
 
 #[cfg(test)]

@@ -1,3 +1,3 @@
-fn main() -> anyhow::Result<()> {
-    spotify_player::run()
+fn main() {
+    std::process::exit(spotify_player::run(std::env::args_os().skip(1).collect()));
 }

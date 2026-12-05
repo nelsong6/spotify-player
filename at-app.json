@@ -35,9 +35,6 @@
             "from": "config\\menu.yaml"
           }
         ]
-      },
-      "handoff": {
-        "socket": ["release-ready"]
       }
     }
   }

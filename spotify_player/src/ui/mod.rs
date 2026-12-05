@@ -49,11 +49,23 @@ pub fn run(state: &SharedState, mut terminal: Terminal) -> Result<()> {
     loop {
         {
             let mut ui = state.ui.lock();
-            // A restart for a release ends like a dropped connection, not like `q`: play here
+            // A restart for the move ends like a dropped connection, not like `q`: play here
             // stays on, so the session doesn't pause (`listeners`).
             if !ui.is_running || state.release.leaving() {
                 clean_up(terminal).context("clean up UI resources")?;
-                std::process::exit(state.release.exit_code());
+                // The world's move: this pane starts again on the new build, and the world
+                // ends this copy as it does. A respawn that failed ends it as failed.
+                if let Some(exe) = state
+                    .release
+                    .moving_to()
+                    .filter(|_| state.release.leaving())
+                {
+                    if let Err(e) = crate::world::respawn_onto(&exe) {
+                        tracing::error!("The world's move couldn't restart this pane: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                std::process::exit(0);
             }
 
             if ui.takes_mouse() != mouse_captured {

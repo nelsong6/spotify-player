@@ -44,10 +44,10 @@ The at menu's entry is `system:spotify tool:spt -c tool-config:spt` (at's README
 `system:`). fzt-automate resolves `tool:spt` to
 `C:\Program Files\at-home\spt\current\spotify_player.exe` (from
 `~\.home-sync\tools.json`) and `tool-config:spt` to `\\NelsonNAS\spt-config`, then
-runs `tmux new-window -d -M spotify -t system: -o remain-on-exit=relaunch -W <client>
+runs `tab new -d -M spotify -t system: -o remain-on-exit=relaunch -W <client>
 <exe> -c <config>` (fzt-automate `appArgs`). Since `tool-config:spt` always names the
 shared config, running the real menu action anywhere starts a second real PC (above).
-The check below runs that same tmux command on a throwaway server with a test config.
+The check below runs that same command on a throwaway world with a test config.
 Confirm the entry itself by reading it: `~\.fzt-automate\menu-cache.yaml` has the
 line above, and `~\.home-sync\tools.json` lists `spt`.
 
@@ -69,7 +69,7 @@ $sptQaToml = Get-Content '\\NelsonNAS\spt-config\app.toml' | ForEach-Object {
 ```
 
 Start a throwaway server (from pwsh; from Git Bash `unset SHELL` first) with a
-`system` session, give it a session-set folder so `reopen-window` works there and
+`system` session, give it a session-set folder so `tab reopen` works there and
 `ONE_COPY_SCOPE` so the test copy takes a lock of its own (his window holds `spt`'s, and
 a copy without it prints `spt is already open` and exits 1), and open spt the way the
 menu does. The program is the installed release run where it is installed, or a test
@@ -77,12 +77,12 @@ build (Previewing, below); never copy a released binary.
 
 ```powershell
 tmux-throwaway start spt-qa -- -s system -x 160 -y 45
-tmux -L spt-qa set -g '@session-set-dir' ("$sptQa\sets" -replace '\\', '/')
-tmux -L spt-qa set-environment -g ONE_COPY_SCOPE spt-qa
+ordos -L spt-qa option set -g '@session-set-dir' ("$sptQa\sets" -replace '\\', '/')
+ordos -L spt-qa environment set -g ONE_COPY_SCOPE spt-qa
 $sptQaExe = '"C:\Program Files\at-home\spt\current\spotify_player.exe"'
-tmux -L spt-qa new-window -d -M spotify -t system: -o remain-on-exit=relaunch $sptQaExe -c $sptQaConfig -C $sptQaCache
-tmux -L spt-qa list-windows -t system -F '#{window_index} #{window_name} #{@spotify-window} #{remain-on-exit}'
-tmux -L spt-qa capture-pane -p -t system:spotify
+ordos -L spt-qa tab new -d -M spotify -t system: -o remain-on-exit=relaunch $sptQaExe -c $sptQaConfig -C $sptQaCache
+ordos -L spt-qa tab list -t system -F '#{tab_index} #{tab_name} #{@spotify-window} #{remain-on-exit}'
+ordos -L spt-qa pane capture -p -t system:spotify
 ```
 
 The quotes inside `$sptQaExe` are what fzt-automate passes too. Allow a few seconds
@@ -99,7 +99,7 @@ folders. Capture the pane before every key you send and send one key at a time:
 desktop). Check what the change touches, and:
 
 - The window is `spotify`, marked `@spotify-window` 1, with `remain-on-exit`
-  `relaunch`. Running the `new-window -M` line again leaves one window and one
+  `relaunch`. Running the `tab new -M` line again leaves one tab and one
   process.
 - The red problem row says the session can't be reached and the page says it is
   loading: the disconnected state is visible, not a blank screen.
@@ -115,18 +115,18 @@ desktop). Check what the change touches, and:
 - **Restore** (checklist item 6). Close the window and reopen it:
 
   ```powershell
-  tmux -L spt-qa kill-window -t system:spotify
-  tmux -L spt-qa reopen-window -d
-  tmux -L spt-qa list-panes -s -t system -F '#{pane_id} #{pane_current_command} #{pane_dead} #{pane_start_command}'
-  tmux -L spt-qa capture-pane -p -t system:spotify
+  ordos -L spt-qa tab kill -t system:spotify
+  ordos -L spt-qa tab reopen -d
+  ordos -L spt-qa pane list -s -t system -F '#{pane_id} #{pane_current_command} #{pane_dead} #{pane_start_command}'
+  ordos -L spt-qa pane capture -p -t system:spotify
   ```
 
   It comes back at its place as `spotify`, still marked `@spotify-window` 1 with
   `remain-on-exit relaunch`, running the same command with the test folders, and draws
-  its screen. A tmux restore reruns the same saved command.
+  its screen. A session restore reruns the same saved command.
 
-Selection is checked in at-terminal itself (Shift+drag across text and paste): a tmux
-capture doesn't exercise the terminal's selection.
+Selection is checked in at-terminal itself (Shift+drag across text and paste): a
+`pane capture` doesn't exercise the terminal's selection.
 
 Clean up: `tmux-throwaway end spt-qa`, confirm no `spotify_player.exe` with `spt-qa-`
 in its command line is left and his window's process is the same as before, then
@@ -161,7 +161,7 @@ unsigned. Every build has fzt built in, so none needs an fzt install beside it.
 Put it in front of him with `tmux-throwaway show spt-qa -t system`, the bottom half of
 your own pane. Before telling him what it shows, read what he will see: list every pane
 of your window on `at` and capture each, the shown pane is alive (`#{pane_dead}` is
-`0`), and `tmux -L spt-qa capture-pane -p -t system:spotify` shows the case you're
+`0`), and `ordos -L spt-qa pane capture -p -t system:spotify` shows the case you're
 describing. A preview can only show what an isolated instance can: say so when the
 change is about live playback or the library. The turn his answer settles it, end the
 server and read his window again.
@@ -174,7 +174,7 @@ then looks in every live `at` server for panes whose program is `spotify_player`
 spt changed in that run, or the pane's process isn't the installed release, it runs
 
 ```text
-tmux respawn-pane -k -t <pane> "C:\Program Files\at-home\spt\current\spotify_player.exe" -c \\NelsonNAS\spt-config
+pane respawn -k -t <pane> "C:\Program Files\at-home\spt\current\spotify_player.exe" -c \\NelsonNAS\spt-config
 ```
 
 with `%USERPROFILE%\tools\spt\config` in place of the share when the share can't be
@@ -182,21 +182,20 @@ read; with neither, or `at` not answering, it leaves the pane on its old release
 reports it as pending. Nothing for you to run: wait for the release's delivery, then
 check it read-only.
 
-Under at-update (AHT-231, `at-app.json`) the open copy moves itself instead. at-update
-installs the release and runs `spotify_player release-ready` (the manifest's `handoff`),
-which reaches the open copy over the CLI's socket (`cli::Request::ReleaseReady`) and
-exits 0 whether or not one is open. The copy remembers it (`release.rs`) and, when its
-playback isn't playing (at once, or at the next stop or pause it hears of), ends its UI
-and exits 75, which at-tmux answers by starting the pane again on the new release. It
-says so in its log only. The session ignores the word: its releases hand over between
-slots. `at-app.json` also declares the `spotify` window of the system session
+In the world the open copy moves itself instead: the world's move reaches it as a
+typed Moving (`world::follow_moves`, ordos.md 5.2; ordos.toml `move = "message"`). The
+copy remembers it (`release.rs`) and, when its playback isn't playing (at once, or at the
+next stop or pause it hears of), ends its UI and asks the world to respawn its pane on the
+new build's ordos.exe (`world::respawn_onto`). There is no `release-ready` command and no
+exit 75 any more. It says so in its log only. The session's releases hand over between
+its slots. `at-app.json` also declares the `spotify` window of the system session
 (`registers.programs`, order 0: first).
 
 What the restart keeps and loses:
 
 - **The music doesn't stop.** It plays in the session, which the restart doesn't
   touch: the song, its place, the queue, the volume and the other rooms carry on.
-  tmux closes the pane's console and ends the process, so spt doesn't run its quit
+  the world closes the pane's console and ends the process, so spt doesn't run its quit
   path and doesn't send play here off. The session counts a PC whose connection
   dropped as listening for 30 seconds (`listeners.rs`), so it doesn't pause even when
   this was the only PC playing.
@@ -218,14 +217,14 @@ Check it with read-only commands; send no keys to his pane:
 (Get-Item 'C:\Program Files\at-home\spt\current').Target
 & 'C:\Program Files\at-home\spt\current\spotify_player.exe' --version
 search logs "restarted spt pane" --pc $env:COMPUTERNAME.ToLower() --since (Get-Date -Format yyyy-MM-dd)
-tmux -L at list-panes -a -F '#{pane_id}|#{pane_current_command}|#{pane_pid}|#{pane_dead}' | Select-String '\|spotify_player\|'
+ordos -L at pane list -a -F '#{pane_id}|#{pane_current_command}|#{pane_pid}|#{pane_dead}' | Select-String '\|spotify_player\|'
 Get-CimInstance Win32_Process -Filter "Name='spotify_player.exe'" | Select-Object ProcessId, CreationDate, CommandLine
 ```
 
 The `current` junction names the new tag, the pane's `pane_pid` is the
 `spotify_player.exe` whose `CreationDate` follows home-sync's `Restarted ... spt` line,
 and the pane is alive. `ExecutablePath` reads `current` before and after a release, so
-it doesn't tell the version. Then `tmux capture-pane -p -t <pane>` shows the change.
+it doesn't tell the version. Then `pane capture -p -t <pane>` shows the change.
 If home-sync reported the pane pending, fix what it named and run `home-sync sync`,
 which reconciles it the same way; never respawn his pane by hand.
 

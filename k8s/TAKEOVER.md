@@ -203,6 +203,6 @@ Both ExternalSecrets `SecretSynced`, the volume `Pending`, no pods.
 
 Done on 2026-11-10, the day of the takeover, which ended the roll-back to the NAS: the NAS's
 container, image and `/volume1/docker/spt-session`; `/volume1/tools/spt` and `/volume1/Files/spt`;
-this repo's `nas/`; `homesvc spt-upgrade` (romaine-life/homesvc), its restricted key in the NAS account's
+this repo's `nas/`; `homesvc spt-upgrade` (ordos/homesvc), its restricted key in the NAS account's
 `authorized_keys`, and the runner's `spt_id_ed25519` (OpenBao `secret/services/forgejo`
 `home-sync-spt-key`, mounted by the forgejo repo's `runner-home-sync`).
