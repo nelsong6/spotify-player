@@ -7,7 +7,7 @@ serve: true
 # stager.sh) by the release that built it and its digest, and the spt release the stager
 # stages. A release whose k8s/image is unchanged keeps the image, so it reaches the running
 # pod without restarting it; a new image restarts it.
-image: forgejo.romaine.life/ordos/spotify-player:v0.25.1.6@sha256:74284415720e5c6669ccd339c185a2eef17d55be5db9a99c278a4339768a60ba
+image: forgejo.romaine.life/nelsong6/spotify-player:v0.25.1.6@sha256:74284415720e5c6669ccd339c185a2eef17d55be5db9a99c278a4339768a60ba
 release:
   tag: v0.25.1.18
   commit: 414a9c15a532dc3655fed2802def8e3bfc81fa34
