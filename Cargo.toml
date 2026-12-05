@@ -6,12 +6,10 @@ default-members = ["spotify_player"]
 resolver = "2"
 exclude = ["vendor"]
 
-# The release ships the session for the cluster and the client for the PCs.
+# The release ships the session for the cluster (rust-build-linux-amd64), which its pod stages
+# from the release (k8s/image/stager.sh); the client for the PCs ships in ordos.
 [workspace.metadata.pipeline-templates.targets.x86_64-unknown-linux-gnu]
 package = "spotify_player_session"
-
-[workspace.metadata.pipeline-templates.targets.x86_64-pc-windows-msvc]
-package = "spotify_player"
 
 # librespot-connect 0.8.0 with the fix for Web API plays of a song list, which Spotify now sends
 # under a placeholder context uri that 0.8.0 tries to resolve, failing the play (SPT-41;
