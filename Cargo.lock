@@ -307,7 +307,7 @@ dependencies = [
 [[package]]
 name = "at-language"
 version = "0.0.0"
-source = "git+https://forgejo.romaine.life/ordos/language?tag=v0.1.0#b146891f0532af2b78038aad9e836b1fb6009d84"
+source = "git+https://forgejo.romaine.life/ordos/language#85a1fc0d981d2c82bb73ed664e1eba44624334af"
 dependencies = [
  "cc",
  "libc",
@@ -524,7 +524,7 @@ dependencies = [
 [[package]]
 name = "buildinfo"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/ordos/buildinfo?tag=v0.1.12#fe4765afee316731458140b441209900b7a0df5e"
+source = "git+https://forgejo.romaine.life/ordos/buildinfo#fe4765afee316731458140b441209900b7a0df5e"
 dependencies = [
  "goos",
  "gopath",
@@ -1829,7 +1829,7 @@ dependencies = [
 [[package]]
 name = "fzt"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/ordos/fzt?tag=v0.2.135#869ec81ed69b70626cedd9ebf674acbf9d64a493"
+source = "git+https://forgejo.romaine.life/ordos/fzt#89407a2b85e103a36eac604e7ec532db5c073f6e"
 dependencies = [
  "crossterm 0.29.0",
  "gopath",
@@ -3831,7 +3831,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "one-copy"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/ordos/one-copy?tag=v0.1.2#b7c58b92ff918aa40e15f0dde9b2040431afffca"
+source = "git+https://forgejo.romaine.life/ordos/one-copy#af85f48ca9c4fa86cd57aae897e090cf36fea897"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -5598,7 +5598,7 @@ dependencies = [
 
 [[package]]
 name = "spotify_player"
-version = "0.25.1"
+version = "0.25.6"
 dependencies = [
  "anyhow",
  "async-trait",
