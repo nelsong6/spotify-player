@@ -1,7 +1,7 @@
 # Upstream code: what this fork took from aome510/spotify-player and from librespot, kept in
 # upstream's own style, so the shared conventions and lint checks hold only this fork's own files
-# (TESTING.md, at-app.json, docs/design.md, examples/menu.yaml, k8s/, release/ and
-# spotify-player-session/). A file of upstream's that this fork changes is still upstream's.
+# (TESTING.md, at-app.json, docs/design.md, examples/menu.yaml and release/).
+# A file of upstream's that this fork changes is still upstream's.
 
 # aome510/spotify-player
 /.dir-locals.el linguist-vendored

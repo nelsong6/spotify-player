@@ -82,7 +82,7 @@ Event/UI threads never call async functions directly. They send a `ClientRequest
 | `notify`                                                                                                                                | Desktop notifications                                    |
 | `fzf`                                                                                                                                   | Fuzzy search                                             |
 
-Two programs, each its own workspace package built with plain defaults (as Snapcast ships snapserver and snapclient): the client, `spotify_player` (this crate's binary; default `cast` + `media-control` + `rustls-tls` + `ascii-cover`), which the PCs install; and the session, `spotify_player_session` (`spotify-player-session/`, a `main` that calls this crate's `run`), whose dependency on this crate turns on `rustls-tls` + `streaming` only, without `tui`, so the session's program holds no screen code and links no ALSA or D-Bus. The workspace's `default-members` is the client, so a plain `cargo build` builds it; `-p spotify_player_session` builds the session. Check and build each package on its own (`-p`): built together (`--workspace`), Cargo unifies their features into one build of this crate, so each program would carry the other's. Code that's the session's or a PC's alone lives in its own file (`relay/session.rs` and `relay/pc.rs`, `screen/session.rs` and `screen/pc.rs`, `client/session_side.rs` and `client/pc_side.rs`). CI distributes both builds through their Forgejo release. Gate feature-specific code with `#[cfg(feature = "...")]`.
+Two programs, each built from this crate with plain defaults (as Snapcast ships snapserver and snapclient): the client, `spotify_player` (this crate's binary; default `cast` + `media-control` + `rustls-tls` + `ascii-cover`), which the PCs get in ordos; and the session, `spotify_player_session`, in its own repo outside ordos's world ([romaine-life/spt-session](https://forgejo.romaine.life/romaine-life/spt-session), SPT-42: no world member ships a cluster image), a `main` that calls this crate's `run` and takes it by tag with `rustls-tls` + `streaming` only, without `tui`, so the session's program holds no screen code and links no ALSA or D-Bus. This repo's CI builds the client's features alone, so a change to the session's side is checked by hand (below) and built when spt-session moves its tag. Code that's the session's or a PC's alone lives in its own file (`relay/session.rs` and `relay/pc.rs`, `screen/session.rs` and `screen/pc.rs`, `client/session_side.rs` and `client/pc_side.rs`). Gate feature-specific code with `#[cfg(feature = "...")]`.
 
 ## Verifying changes
 
@@ -90,15 +90,15 @@ Two programs, each its own workspace package built with plain defaults (as Snapc
 isolated instance on a throwaway world), how to preview it for him, and how his
 open window gets a new release. Read it before running spt or touching its window.
 
-CI treats all warnings as errors. Before pushing, `pull-request check` runs what CI runs. By hand, each
-package on its own, with its defaults:
+CI treats all warnings as errors. Before pushing, `pull-request check` runs what CI runs. By hand, the
+client with its defaults and the session's features on their own:
 
 ```sh
 cargo fmt --all                                                           # CI checks: cargo fmt --all -- --check
 cargo clippy -j 4 -p spotify_player --all-targets -- -D warnings          # the client
-cargo clippy -j 4 -p spotify_player_session --all-targets -- -D warnings  # the session
+cargo clippy -j 4 -p spotify_player --all-targets --no-default-features --features rustls-tls,streaming -- -D warnings  # the session's
 cargo test -j 4 -p spotify_player
-cargo test -j 4 -p spotify_player_session
+cargo test -j 4 -p spotify_player --no-default-features --features rustls-tls,streaming
 ```
 
 Code only one program uses is gated on its feature (`#[cfg(feature = "streaming")]` for the session's), so neither build warns about the other's dead code. Upstream's optional features lint with `cargo clippy -j 4 -p spotify_player --no-default-features --features streaming,cast,media-control,image,notify,fzf -- -D warnings`.
@@ -199,14 +199,12 @@ Spotify behaviors this fork depends on, each verified live (2026-10-23 to 10-25)
 
 Working on the fork:
 
-- The session runs on the home cluster (SPT-35, `k8s/TAKEOVER.md`): `k8s/` is its chart and
-  `k8s/image` its image (Snapcast, `run.sh`, and `stager.sh`, which stages the release
-  `k8s/values.yaml` pins without restarting the pod). CI publishes complete Forgejo releases,
-  starts the PCs' home-sync tasks, and proposes each release as a pin PR that anvil
-  lands; the image is built again, and its pin moved, only when `k8s/image` changed. The stager checks the pinned release
-  (its tag and commit, and the session binary's size and its SHA256 in `SHA256SUMS`), stages it, and restarts only the waiting
-  slot, which takes over between songs. A change to `k8s/` outside `k8s/image`, or to Markdown, alone builds no spt and makes
-  no release, so a docs change doesn't restart the PCs' windows. The PCs reach the session as `spt.home.romaine.life` on 1704, 1706 and 1707,
+- The session runs on the home cluster (SPT-35) from romaine-life/spt-session (SPT-42): its
+  chart, its image (Snapcast, `run.sh`, and `stager.sh`, which stages the session release its
+  `k8s/values.yaml` pins without restarting the pod) and the session's program, which takes this
+  crate by tag. The stager checks the pinned release (its tag and commit, and the session
+  binary's size and its SHA256 in `SHA256SUMS`), stages it, and restarts only the waiting
+  slot, which takes over between songs. The PCs reach the session as `spt.home.romaine.life` on 1704, 1706 and 1707,
   k3s's service load balancer on the cluster's address.
 
 - The repository lives on Forgejo (https://forgejo.romaine.life/ix/spotify-player,
@@ -219,7 +217,7 @@ Working on the fork:
   opens a fixed device, never a stream that follows the default. Polling the default was
   rejected by Nelson; so was a hand-written WASAPI sink.
 - The home cast (decided 2026-10-25, OpenProject #71): spt on a PC has one mode. It never
-  plays on its own; it attaches to the one session on the home cluster (`k8s/`), plays its
+  plays on its own; it attaches to the one session on the home cluster (romaine-life/spt-session), plays its
   audio in sync through Snapcast, and controls it through the session's relay. Only a PC with spt open
   is an output, and the session pauses when none plays it aloud. Kept playlists are a
   separate feature, and phones play only those.
@@ -272,5 +270,4 @@ Working on the fork:
   `session_file`, `cast_server` pointing at this PC, and `ONE_COPY_SCOPE` set (spt's
   terminal UI is one copy on a PC, FP-17), on a throwaway world.
 - nelsonpc is the gaming PC: local builds and Rust checks (`pull-request check` included) run at four
-  jobs (`-j 4`). The session's Linux build comes only from CI's release build of the
-  `spotify_player_session` package.
+  jobs (`-j 4`). The session's Linux build comes only from romaine-life/spt-session's release.

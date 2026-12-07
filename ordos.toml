@@ -3,8 +3,8 @@
 # repo's source at the tag it links.
 schema = 1
 
-# The terminal client. The session (spotify_player_session) runs on the home cluster, past
-# the fence, and is not a role.
+# The terminal client. The session (spotify_player_session, romaine-life/spt-session) runs on
+# the home cluster, past the fence, and is not a role.
 [[role]]
 name = "spt"
 language = "rust"

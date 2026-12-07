@@ -113,7 +113,7 @@ features = [
 optional = true
 
 [features]
-# the home cast's session (the `spotify_player_session` package, which turns it on): the player,
+# the home cast's session (romaine-life/spt-session's `spotify_player_session`, which turns it on): the player,
 # its audio on stdout for Snapcast
 streaming = ["librespot-playback", "librespot-connect", "librespot-protocol", "protobuf", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:rusqlite"]
 # the terminal UI: pages, popups, keys and the command palette. The session has no screen, so
