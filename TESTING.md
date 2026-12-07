@@ -183,7 +183,7 @@ reports it as pending. Nothing for you to run: wait for the release's delivery, 
 check it read-only.
 
 In the world the open copy moves itself instead: the world's move reaches it as a
-typed Moving (`world::follow_moves`, ordos.md 5.2; its `.moves(Message)` in ix/ix's `src/main.rs`). The
+typed Moving (`world::follow_moves`, ordos.md 5.2; ordos.toml `move = "message"`). The
 copy remembers it (`release.rs`) and, when its playback isn't playing (at once, or at the
 next stop or pause it hears of), ends its UI and asks the world to respawn its pane on the
 new build's ordos.exe (`world::respawn_onto`). There is no `release-ready` command and no
