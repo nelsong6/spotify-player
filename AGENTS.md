@@ -202,7 +202,7 @@ Working on the fork:
 - The session runs on the home cluster (SPT-35, `k8s/TAKEOVER.md`): `k8s/` is its chart and
   `k8s/image` its image (Snapcast, `run.sh`, and `stager.sh`, which stages the release
   `k8s/values.yaml` pins without restarting the pod). CI publishes complete Forgejo releases,
-  starts the PCs' home-sync tasks, and proposes each release as a pin PR that merge-queue
+  starts the PCs' home-sync tasks, and proposes each release as a pin PR that anvil
   lands; the image is built again, and its pin moved, only when `k8s/image` changed. The stager checks the pinned release
   (its tag and commit, and the session binary's size and its SHA256 in `SHA256SUMS`), stages it, and restarts only the waiting
   slot, which takes over between songs. A change to `k8s/` outside `k8s/image`, or to Markdown, alone builds no spt and makes
