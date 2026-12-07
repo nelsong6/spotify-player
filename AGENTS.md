@@ -209,7 +209,7 @@ Working on the fork:
   no release, so a docs change doesn't restart the PCs' windows. The PCs reach the session as `spt.home.romaine.life` on 1704, 1706 and 1707,
   k3s's service load balancer on the cluster's address.
 
-- The repository lives on Forgejo (https://forgejo.romaine.life/ordos/spotify-player,
+- The repository lives on Forgejo (https://forgejo.romaine.life/ix/spotify-player,
   FORGEJO-3); GitHub is its push mirror, with Actions off. CI is pipeline-templates' rust,
   release and cluster-service suites, set by its entry in pipeline-templates' `fleet.json`;
   the repository has no workflows of its own. Release assets are validated on PRs.

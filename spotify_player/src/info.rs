@@ -204,7 +204,7 @@ mod tests {
         assert_eq!(value(&lines, "Repo"), "ordos/spotify-player");
         assert_eq!(
             value(&lines, "Link"),
-            "https://forgejo.romaine.life/ordos/spotify-player"
+            "https://forgejo.romaine.life/ix/spotify-player"
         );
         assert_eq!(value(&lines, "Version"), "v0.25.1.4");
         assert_eq!(
@@ -254,7 +254,7 @@ mod tests {
         });
         assert_eq!(
             value(&lines, "Link"),
-            "https://forgejo.romaine.life/ordos/spotify-player"
+            "https://forgejo.romaine.life/ix/spotify-player"
         );
     }
 

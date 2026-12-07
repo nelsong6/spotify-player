@@ -1,5 +1,5 @@
 # The command palette's menu (`/` in spt). Format and actions: docs/config.md in
-# https://forgejo.romaine.life/ordos/spotify-player
+# https://forgejo.romaine.life/ix/spotify-player
 - name: "playback"
   description: "Play, pause, skip, volume"
   children:
