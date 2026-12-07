@@ -82,7 +82,7 @@ Event/UI threads never call async functions directly. They send a `ClientRequest
 | `notify`                                                                                                                                | Desktop notifications                                    |
 | `fzf`                                                                                                                                   | Fuzzy search                                             |
 
-Two programs, each built from this crate with plain defaults (as Snapcast ships snapserver and snapclient): the client, `spotify_player` (this crate's binary; default `cast` + `media-control` + `rustls-tls` + `ascii-cover`), which the PCs get in ordos; and the session, `spotify_player_session`, in its own repo outside ordos's world ([romaine-life/spt-session](https://forgejo.romaine.life/romaine-life/spt-session), SPT-42: no world member ships a cluster image), a `main` that calls this crate's `run` and takes it by tag with `rustls-tls` + `streaming` only, without `tui`, so the session's program holds no screen code and links no ALSA or D-Bus. This repo's CI builds the client's features alone, so a change to the session's side is checked by hand (below) and built when spt-session moves its tag. Code that's the session's or a PC's alone lives in its own file (`relay/session.rs` and `relay/pc.rs`, `screen/session.rs` and `screen/pc.rs`, `client/session_side.rs` and `client/pc_side.rs`). Gate feature-specific code with `#[cfg(feature = "...")]`.
+Two programs, each built from this crate with plain defaults (as Snapcast ships snapserver and snapclient): the client, `spotify_player` (this crate's binary; default `cast` + `media-control` + `rustls-tls` + `ascii-cover`), which the PCs get in ix; and the session, `spotify_player_session`, in its own repo outside ix's world ([romaine-life/spt-session](https://forgejo.romaine.life/romaine-life/spt-session), SPT-42: no world member ships a cluster image), a `main` that calls this crate's `run` and takes it by tag with `rustls-tls` + `streaming` only, without `tui`, so the session's program holds no screen code and links no ALSA or D-Bus. This repo's CI builds the client's features alone, so a change to the session's side is checked by hand (below) and built when spt-session moves its tag. Code that's the session's or a PC's alone lives in its own file (`relay/session.rs` and `relay/pc.rs`, `screen/session.rs` and `screen/pc.rs`, `client/session_side.rs` and `client/pc_side.rs`). Gate feature-specific code with `#[cfg(feature = "...")]`.
 
 ## Verifying changes
 
@@ -161,7 +161,7 @@ Base the description on the actual branch diff (`git diff master...<branch>`), n
 - Prefer plain prose over filler; omit empty sections. Add a short **Notes** section only for non-obvious trade-offs or follow-ups.
 
 Output the description as raw markdown in a fenced code block so it can be copied and pasted directly into the PR.
-## Fork notes (ordos/spotify-player)
+## Fork notes (ix/spotify-player)
 
 Spotify behaviors this fork depends on, each verified live (2026-10-23 to 10-25):
 

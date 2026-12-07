@@ -19,9 +19,9 @@ struct Stamps {
     built: Option<&'static str>,
 }
 
-/// This build's stamp, from buildinfo: the one ordos gave this role when it started (its
+/// This build's stamp, from buildinfo: the one ix gave this role when it started (its
 /// component's own release), or the one compiled into a build made on its own. Read at run
-/// time, so ordos's build passes no per-release value to this crate's compile, which
+/// time, so ix's build passes no per-release value to this crate's compile, which
 /// recompiled it on every release (ORD-23).
 fn stamps() -> Stamps {
     let given = |value: &'static str| (!value.is_empty()).then_some(value);

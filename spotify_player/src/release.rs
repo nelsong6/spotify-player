@@ -1,5 +1,5 @@
 //! Moving onto a new build: the world's move reaches the open copy as a typed Moving
-//! (`world::follow_moves`, ordos.md 5.2), and the copy leaves when nothing plays, its pane
+//! (`world::follow_moves`, ix.md 5.2), and the copy leaves when nothing plays, its pane
 //! respawned from that build (`world::respawn_onto`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,14 +9,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct Release {
     ready: AtomicBool,
     leaving: AtomicBool,
-    /// The build the world moves this copy onto: that build's ordos.exe, which this pane is
+    /// The build the world moves this copy onto: that build's ix.exe, which this pane is
     /// respawned with once it leaves.
     moving: std::sync::Mutex<Option<String>>,
 }
 
 impl Release {
     /// The world's move reached this copy: it leaves now when nothing plays, else at the next
-    /// stop or pause, and then starts again on the build whose ordos.exe is `exe`.
+    /// stop or pause, and then starts again on the build whose ix.exe is `exe`.
     pub fn moving(&self, exe: String, playing: bool) {
         *self.moving.lock().unwrap() = Some(exe);
         self.ready(playing);
@@ -56,7 +56,7 @@ impl Release {
 mod tests {
     use super::*;
 
-    const EXE: &str = r"C:\ordos\new\ordos.exe";
+    const EXE: &str = r"C:\ix\new\ix.exe";
 
     #[test]
     fn without_the_move_nothing_restarts() {

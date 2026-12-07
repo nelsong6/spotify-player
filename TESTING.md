@@ -77,12 +77,12 @@ build (Previewing, below); never copy a released binary.
 
 ```powershell
 tmux-throwaway start spt-qa -- -s system -x 160 -y 45
-ordos -L spt-qa option set -g '@session-set-dir' ("$sptQa\sets" -replace '\\', '/')
-ordos -L spt-qa environment set -g ONE_COPY_SCOPE spt-qa
+ix -L spt-qa option set -g '@session-set-dir' ("$sptQa\sets" -replace '\\', '/')
+ix -L spt-qa environment set -g ONE_COPY_SCOPE spt-qa
 $sptQaExe = '"C:\Program Files\at-home\spt\current\spotify_player.exe"'
-ordos -L spt-qa tab new -d -M spotify -t system: -o remain-on-exit=relaunch $sptQaExe -c $sptQaConfig -C $sptQaCache
-ordos -L spt-qa tab list -t system -F '#{tab_index} #{tab_name} #{@spotify-window} #{remain-on-exit}'
-ordos -L spt-qa pane capture -p -t system:spotify
+ix -L spt-qa tab new -d -M spotify -t system: -o remain-on-exit=relaunch $sptQaExe -c $sptQaConfig -C $sptQaCache
+ix -L spt-qa tab list -t system -F '#{tab_index} #{tab_name} #{@spotify-window} #{remain-on-exit}'
+ix -L spt-qa pane capture -p -t system:spotify
 ```
 
 The quotes inside `$sptQaExe` are what fzt-automate passes too. Allow a few seconds
@@ -115,10 +115,10 @@ desktop). Check what the change touches, and:
 - **Restore** (checklist item 6). Close the window and reopen it:
 
   ```powershell
-  ordos -L spt-qa tab kill -t system:spotify
-  ordos -L spt-qa tab reopen -d
-  ordos -L spt-qa pane list -s -t system -F '#{pane_id} #{pane_current_command} #{pane_dead} #{pane_start_command}'
-  ordos -L spt-qa pane capture -p -t system:spotify
+  ix -L spt-qa tab kill -t system:spotify
+  ix -L spt-qa tab reopen -d
+  ix -L spt-qa pane list -s -t system -F '#{pane_id} #{pane_current_command} #{pane_dead} #{pane_start_command}'
+  ix -L spt-qa pane capture -p -t system:spotify
   ```
 
   It comes back at its place as `spotify`, still marked `@spotify-window` 1 with
@@ -161,7 +161,7 @@ unsigned. Every build has fzt built in, so none needs an fzt install beside it.
 Put it in front of him with `tmux-throwaway show spt-qa -t system`, the bottom half of
 your own pane. Before telling him what it shows, read what he will see: list every pane
 of your window on `at` and capture each, the shown pane is alive (`#{pane_dead}` is
-`0`), and `ordos -L spt-qa pane capture -p -t system:spotify` shows the case you're
+`0`), and `ix -L spt-qa pane capture -p -t system:spotify` shows the case you're
 describing. A preview can only show what an isolated instance can: say so when the
 change is about live playback or the library. The turn his answer settles it, end the
 server and read his window again.
@@ -183,10 +183,10 @@ reports it as pending. Nothing for you to run: wait for the release's delivery, 
 check it read-only.
 
 In the world the open copy moves itself instead: the world's move reaches it as a
-typed Moving (`world::follow_moves`, ordos.md 5.2; its `.moves(Message)` in ix/ix's `src/main.rs`). The
+typed Moving (`world::follow_moves`, ix.md 5.2; its `.moves(Message)` in ix/ix's `src/main.rs`). The
 copy remembers it (`release.rs`) and, when its playback isn't playing (at once, or at the
 next stop or pause it hears of), ends its UI and asks the world to respawn its pane on the
-new build's ordos.exe (`world::respawn_onto`). There is no `release-ready` command and no
+new build's ix.exe (`world::respawn_onto`). There is no `release-ready` command and no
 exit 75 any more. It says so in its log only. The session's releases hand over between
 its slots. `at-app.json` also declares the `spotify` window of the system session
 (`registers.programs`, order 0: first).
@@ -217,7 +217,7 @@ Check it with read-only commands; send no keys to his pane:
 (Get-Item 'C:\Program Files\at-home\spt\current').Target
 & 'C:\Program Files\at-home\spt\current\spotify_player.exe' --version
 search logs "restarted spt pane" --pc $env:COMPUTERNAME.ToLower() --since (Get-Date -Format yyyy-MM-dd)
-ordos -L at pane list -a -F '#{pane_id}|#{pane_current_command}|#{pane_pid}|#{pane_dead}' | Select-String '\|spotify_player\|'
+ix -L at pane list -a -F '#{pane_id}|#{pane_current_command}|#{pane_pid}|#{pane_dead}' | Select-String '\|spotify_player\|'
 Get-CimInstance Win32_Process -Filter "Name='spotify_player.exe'" | Select-Object ProcessId, CreationDate, CommandLine
 ```
 

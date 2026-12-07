@@ -309,7 +309,7 @@ fn run_app(is_session: bool, log_buffer: Arc<Mutex<VecDeque<String>>>) -> Result
 
 /// The program as its command line asks: the `main` of both the client (`spotify_player`, this
 /// package's binary) and the session (the `spotify_player_session` package), each built with its
-/// own package's features, and the `spotify-player` role of ordos, the world's one executable
+/// own package's features, and the `spotify-player` role of ix, the world's one executable
 /// (ATT-55). `args` is the command line after the program name; the result is the exit code, and
 /// an error is printed as a `main` returning it prints it.
 #[must_use]

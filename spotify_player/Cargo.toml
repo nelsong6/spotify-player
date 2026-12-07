@@ -11,7 +11,7 @@ readme = "../README.md"
 
 [dependencies]
 anyhow = "1.0.104"
-# Its stamp (version, repo, build time), from ordos when it runs inside ordos (ORD-23).
+# Its stamp (version, repo, build time), from ix when it runs inside ix (ORD-23).
 buildinfo = { git = "https://forgejo.romaine.life/ix/buildinfo" }
 # The world's language, for the move (`world`). LOCAL ONLY: at-protocol's ord-23-names
 # worktree beside this one; at the cutover this is a git dependency at the language's tag.

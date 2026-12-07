@@ -1,5 +1,5 @@
 [workspace]
-# The session's program, spotify_player_session, is romaine-life/spt-session, outside ordos's
+# The session's program, spotify_player_session, is romaine-life/spt-session, outside ix's
 # world (SPT-42): it takes this crate by tag with the `streaming` feature.
 members = ["spotify_player"]
 resolver = "2"

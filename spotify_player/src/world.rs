@@ -1,6 +1,6 @@
 //! The world this copy runs in (ATT-55): found by asking the worlds whether this process is
 //! theirs (the language's `World::connect_caller`), never from an environment variable or a
-//! world's name. Its move reaches the copy as a typed Moving (ordos.md 5.2, spt's move =
+//! world's name. Its move reaches the copy as a typed Moving (ix.md 5.2, spt's move =
 //! "message"), and the copy starts again on the new build when nothing plays.
 
 #![cfg_attr(not(feature = "tui"), allow(dead_code))]
@@ -79,7 +79,7 @@ pub fn follow_moves(state: crate::state::SharedState) {
     });
 }
 
-/// Starts this pane again on the build whose ordos.exe is `exe`, with the arguments this copy
+/// Starts this pane again on the build whose ix.exe is `exe`, with the arguments this copy
 /// started with: a typed `PaneRespawn` of the caller's pane, which ends this process.
 pub fn respawn_onto(exe: &str) -> anyhow::Result<()> {
     let mine = at_language::World::connect_caller()?;
