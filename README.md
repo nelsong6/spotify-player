@@ -55,17 +55,16 @@ Checkout [examples/README.md](https://github.com/aome510/spotify-player/blob/mas
 Nelson's fork lives at [Forgejo](https://forgejo.romaine.life/ordos/spotify-player).
 Every passing push to `master` cuts a release numbered on the upstream version it is built on
 (`v0.25.1.N`), containing
-`spotify_player-windows-amd64.exe` (the client, built for Windows from the `spotify_player` package),
-`spotify_player_session-linux-amd64` (the session, built for Linux from the `spotify_player_session` package)
-and `SHA256SUMS` (every file's SHA-256).
+`spotify_player-windows-amd64.exe` (the client, built for Windows from the `spotify_player` package)
+and `SHA256SUMS` (every file's SHA-256). The session's program is released by
+[romaine-life/spt-session](https://forgejo.romaine.life/romaine-life/spt-session), which takes this crate by tag.
 Each package builds with its own default features. The Windows binary is signed. The client
 builds fzt in (its Rust crate), so it needs no fzt install beside it.
 GitHub is a push mirror with Actions disabled.
 
 CI publishes the complete release and starts home-sync on every PC, which installs
-the signed build and reconciles running spt panes. It then opens a PR pinning the release
-in `k8s/values.yaml`, which merges itself once its checks pass. On the home cluster the
-session's stager checks the pinned release's session binary against `SHA256SUMS`, stages it, and
+the signed build and reconciles running spt panes. On the home cluster the session's stager
+(romaine-life/spt-session) checks the pinned release's session binary against `SHA256SUMS`, stages it, and
 restarts only the waiting session slot. The playing slot hands over between songs. Releases require no manual publisher;
 the former `publish.ps1` and `restart-spt.ps1` have been retired.
 
@@ -278,7 +277,7 @@ The [home cast's](#home-cast) session keeps the playlists listed as `kept_playli
 
 One session, running on an always-on machine, plays the music; every PC with `spotify_player` open plays it aloud, in sync with the others, and controls it. Which PC you sit at doesn't matter: close the app in one room and open it in the next, and the same queue keeps playing.
 
-- **The session** is its own program, `spotify_player_session session` (the `spotify_player_session` package: this crate built with the `streaming` and `rustls-tls` features and without `tui`, the terminal UI, since it has no screen, nor the cast, media control or images, so it links no ALSA or D-Bus). It runs the [librespot](https://github.com/librespot-org/librespot) player, the one Spotify Connect device for the house, named by `name` under `[device]`. It reports what it plays to Spotify, as Spotify's own apps do, so its plays show in your listening history. It also keeps its own history of every song it plays, in a SQLite database (`history.db` in its `--slots` folder): when it started and ended, how much played and how it ended (`finished`, `skipped`, `stopped`, or `cut_off` by a restart), the song's details, the radio it came from, and which PCs played it aloud. It writes its audio to stdout for [Snapcast](https://github.com/badaix/snapcast)'s server, which runs it as a `process` source (`codec=pcm`, `sampleformat=44100:16:2`) and streams it to the PCs. [`k8s/`](k8s) runs both on the home cluster, its image built by CI from `k8s/image`; the PCs reach it as `spt.home.romaine.life`.
+- **The session** is its own program, `spotify_player_session session` (the `spotify_player_session` package in [romaine-life/spt-session](https://forgejo.romaine.life/romaine-life/spt-session): this crate built with the `streaming` and `rustls-tls` features and without `tui`, the terminal UI, since it has no screen, nor the cast, media control or images, so it links no ALSA or D-Bus). It runs the [librespot](https://github.com/librespot-org/librespot) player, the one Spotify Connect device for the house, named by `name` under `[device]`. It reports what it plays to Spotify, as Spotify's own apps do, so its plays show in your listening history. It also keeps its own history of every song it plays, in a SQLite database (`history.db` in its `--slots` folder): when it started and ended, how much played and how it ended (`finished`, `skipped`, `stopped`, or `cut_off` by a restart), the song's details, the radio it came from, and which PCs played it aloud. It writes its audio to stdout for [Snapcast](https://github.com/badaix/snapcast)'s server, which runs it as a `process` source (`codec=pcm`, `sampleformat=44100:16:2`) and streams it to the PCs. spt-session's chart runs both on the home cluster, with the image its CI builds; the PCs reach it as `spt.home.romaine.life`.
 - **A PC** runs `spotify_player` built with the `cast` feature (on by default). It attaches to the Snapcast server named by `cast_server`, plays the session's audio on the system's default output (on Windows it follows a change of default output) and on any other outputs chosen on that PC, and controls the session like any Connect device. It never starts a player of its own and never picks another device to play on.
 - **One copy on a PC**: a PC runs one terminal UI. A second `spotify_player` started while one is open (typed in a shell, run by a script) prints `spt is already open` and exits 1 at once. Only a copy that is ending, as one restarted for a release is, is waited for, up to 5 seconds. The [CLI commands](#cli-commands) and the session run beside it. The lock is [one-copy](https://forgejo.romaine.life/ordos/one-copy)'s, named `spt`; `ONE_COPY_SCOPE` gives a test instance a lock of its own.
 - **One Spotify sign-in**: only the session signs in to Spotify. A PC sends every Spotify request (the library, search, play, lyrics, covers) to the session's relay, on port 1707 of the `cast_server` host, which sends it on with the session's sign-in, merges identical requests and holds the whole house to Spotify's waits. The session doesn't poll what it plays: it asks Spotify when its player reports a change, and passes the playback to every PC with the [shared screen](#home-cast). The relay takes only requests carrying the key the session keeps beside `session_file` (`relay.key`), so a PC needs read access to that folder and nothing else; deleting the key revokes it, and the session makes a new one.

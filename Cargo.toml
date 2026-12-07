@@ -1,19 +1,14 @@
 [workspace]
-members = ["spotify_player", "spotify-player-session"]
-# a plain `cargo build` is the client; `-p spotify_player_session` builds the session. Built
-# together, Cargo would give the client the session's features.
-default-members = ["spotify_player"]
+# The session's program, spotify_player_session, is romaine-life/spt-session, outside ordos's
+# world (SPT-42): it takes this crate by tag with the `streaming` feature.
+members = ["spotify_player"]
 resolver = "2"
 exclude = ["vendor"]
 
-# The release ships the session for the cluster (rust-build-linux-amd64), which its pod stages
-# from the release (k8s/image/stager.sh); the client for the PCs ships in ordos.
-[workspace.metadata.pipeline-templates.targets.x86_64-unknown-linux-gnu]
-package = "spotify_player_session"
-
 # librespot-connect 0.8.0 with the fix for Web API plays of a song list, which Spotify now sends
 # under a placeholder context uri that 0.8.0 tries to resolve, failing the play (SPT-41;
-# librespot-org/librespot#1870). Drop it once a librespot release has the fix.
+# librespot-org/librespot#1870). Drop it once a librespot release has the fix; romaine-life/spt-session
+# takes vendor/ from here by tag and repeats this patch.
 [patch.crates-io]
 librespot-connect = { path = "vendor/librespot-connect" }
 

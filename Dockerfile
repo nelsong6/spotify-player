@@ -1,4 +1,4 @@
-# check-fetches: not built by home CI (upstream's image; home CI builds k8s/image)
+# check-fetches: not built by home CI (upstream's image; the session's image is romaine-life/spt-session's)
 FROM rust as builder
 WORKDIR app
 COPY . .

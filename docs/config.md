@@ -1,7 +1,7 @@
 # Configuration Documentation
 
-Home releases are installed automatically by home-sync on the PCs. CI pins each release for
-the session on the home cluster, whose stager checks the release's commit and checksums
+Home releases are installed automatically by home-sync on the PCs. romaine-life/spt-session pins its
+session release on the home cluster, whose stager checks the release's commit and checksums
 before staging it. The waiting slot restarts and takes over between songs; the shared
 configuration below stays in `\\NelsonNAS\spt-config` across version changes.
 
