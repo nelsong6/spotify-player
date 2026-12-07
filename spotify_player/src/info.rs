@@ -163,7 +163,7 @@ mod tests {
     use super::*;
 
     const STAMPED: Stamps = Stamps {
-        repo: Some("ix/spotify-player"),
+        repo: Some("ordos/spotify-player"),
         server: Some("https://forgejo.romaine.life"),
         version: Some("v0.25.1.4"),
         built: Some("1793661240"),
@@ -201,7 +201,7 @@ mod tests {
             labels,
             ["Repo", "Link", "Version", "Built", "Installed", "Checkout"]
         );
-        assert_eq!(value(&lines, "Repo"), "ix/spotify-player");
+        assert_eq!(value(&lines, "Repo"), "ordos/spotify-player");
         assert_eq!(
             value(&lines, "Link"),
             "https://forgejo.romaine.life/ix/spotify-player"
@@ -319,7 +319,7 @@ mod tests {
 
     #[test]
     fn the_checkout_line_needs_a_dot_git() {
-        let repo = Some("ix/spotify-player");
+        let repo = Some("ordos/spotify-player");
         let asked = std::sync::Mutex::new(PathBuf::new());
         let found = checkout(repo, &|path| {
             *asked.lock().unwrap() = path.to_path_buf();
