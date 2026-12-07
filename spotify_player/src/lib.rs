@@ -364,7 +364,12 @@ fn run_command_line(args: Vec<std::ffi::OsString>) -> Result<()> {
     // initialize the application configs
     {
         let mut configs = config::Configs::new(&config_folder, &cache_folder)?;
-        if configs.app_config.log_folder.is_none() {
+        if let Some(folder) = logline::third_party_folder() {
+            // In the world, upstream's tracing goes where the world says (kb
+            // world-owns-every-log): third-party\ beside the log it handed this role, which
+            // log-ship ships unchecked; a config's log_folder doesn't move it.
+            configs.app_config.log_folder = Some(folder);
+        } else if configs.app_config.log_folder.is_none() {
             // set the log folder to be the cache folder if it is not set
             configs.app_config.log_folder = Some(cache_folder);
         }

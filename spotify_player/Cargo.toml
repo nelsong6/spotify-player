@@ -13,6 +13,9 @@ readme = "../README.md"
 anyhow = "1.0.104"
 # Its stamp (version, repo, build time), from ordos when it runs inside ordos (ORD-23).
 buildinfo = { git = "https://forgejo.romaine.life/ix/buildinfo" }
+# Where the world puts upstream's tracing: third-party beside the log it hands the role (kb
+# world-owns-every-log).
+logline = { git = "https://forgejo.romaine.life/ix/logline" }
 # The world's language, for the move (`world`). LOCAL ONLY: at-protocol's ord-23-names
 # worktree beside this one; at the cutover this is a git dependency at the language's tag.
 at-language = { git = "https://forgejo.romaine.life/ix/language" }
