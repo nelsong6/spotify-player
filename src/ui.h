@@ -1,6 +1,6 @@
 // The screen as the terminal shows it (ui/): the problems row, the playback window, the popups,
-// the command palette and the info panel over the page, and the lock mark. The pages come with
-// ui_page.c and the visualization with its own file; until then the page's area stays empty.
+// the page, the command palette and the info panel over it, and the lock mark. The visualization
+// comes with its own file; until then its area stays empty.
 #ifndef SPT_UI_H
 #define SPT_UI_H
 
@@ -9,6 +9,7 @@
 #include "problem.h"
 #include "tui.h"
 #include "tui_widgets.h"
+#include "utils.h"
 
 struct spt_screen_link;
 struct spt_cast;
@@ -19,6 +20,7 @@ struct spt_view {
     struct spt_screen_link *screen; // the session's screen, or nullptr (no session)
     struct spt_cast *cast;          // this PC's audio, or nullptr (none)
     str host;                       // this machine's name, as the PC list names it
+    struct spt_log_lines *logs;     // the lines the logs page shows, or nullptr (none kept)
     bool visualization;             // whether the visualization takes the page and the playback
     int64_t now_ms;                 // the wall clock, ms since the Unix epoch
     uint64_t mono_ms;               // the monotonic clock (platform_timer_ms)
@@ -54,6 +56,8 @@ void spt_ui_list(struct tui_frame *f, const struct spt_view *v, const struct spt
 // The selected place moved onto one of len items, or the first when none is selected.
 void spt_ui_adjust_list(struct spt_list_state *s, size_t len);
 void spt_ui_adjust_table(struct spt_table_state *s, size_t len);
+// LineInput::widget: the text, with the cursor's character reversed when active.
+void spt_ui_line_input(struct tui_frame *f, const struct spt_line_input *in, bool active, struct tui_rect rect);
 // format_genres: "a, b, ..." with at most genre_num named, appended to out.
 void spt_ui_format_genres(struct buf *out, const struct spt_genres *genres, uint8_t genre_num);
 
@@ -79,6 +83,10 @@ void spt_ui_idle_text(const struct spt_view *v, struct buf *out);
 struct tui_rect spt_ui_shortcut_help(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect);
 // The popup, if any; the rest of rect, and whether the page keeps the focus.
 struct tui_rect spt_ui_popup(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect, bool *page_active);
+// The current page in rect (render_main_layout), focused when active (ui_page.c).
+void spt_ui_page(struct tui_frame *f, const struct spt_view *v, bool active, struct tui_rect rect);
+// HumanTime's rough English for a time at_ms against now_ms ("3 days ago", "now", "in an hour").
+void spt_ui_human_time(struct buf *out, int64_t at_ms, int64_t now_ms);
 // The command palette and the info panel, over the page when open.
 void spt_ui_palette(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect);
 void spt_ui_info(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect);

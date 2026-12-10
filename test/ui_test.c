@@ -1,5 +1,5 @@
 // The drawn UI: the bidi reordering, the problems row, the playback window, the popups, the command
-// palette and the info panel.
+// palette, the pages and the info panel.
 #include "../src/key.h"
 #include "../src/ui.h"
 #include "../src/utils.h"
@@ -292,6 +292,298 @@ static void palette(void) {
     state_down();
 }
 
+// --- The pages (page.rs) ---------------------------------------------------------------------------------
+
+#define ALBUM_JSON                                                                                                     \
+    "{\"id\":\"0sNOF9WDwhWunNAHPD3Baj\",\"release_date\":\"2001\",\"name\":\"Record\",\"artists\":[" ARTIST_JSON      \
+    "],\"typ\":\"album\",\"added_at\":0}"
+#define TRACK_JSON                                                                                                     \
+    "{\"id\":\"4iV5W9uYEdYUVa79Axb7Rh\",\"name\":\"Song\",\"artists\":[" ARTIST_JSON "],\"album\":" ALBUM_JSON        \
+    ",\"duration\":{\"secs\":215,\"nanos\":0},\"explicit\":false}"
+
+// The library: two playlists (one in a folder), a saved album, a followed artist and a liked song.
+static const char *const user_data_json =
+    "{\"playlists\":[{\"Playlist\":{\"id\":\"37i9dQZF1DXcBWIGoYBM5M\",\"collaborative\":false,\"name\":\"Road Mix\","
+    "\"owner\":[\"Ann\",\"ann1\"],\"desc\":\"\",\"current_folder_id\":0,\"snapshot_id\":\"s1\"}},"
+    "{\"Folder\":{\"name\":\"Old\",\"current_id\":0,\"target_id\":1}},"
+    "{\"Playlist\":{\"id\":\"1h0CEZCm6IbFTbxThn6Xcs\",\"collaborative\":false,\"name\":\"Hidden\","
+    "\"owner\":[\"Ann\",\"ann1\"],\"desc\":\"\",\"current_folder_id\":1,\"snapshot_id\":\"s2\"}}],"
+    "\"followed_artists\":[" ARTIST_JSON "],\"saved_shows\":[],\"saved_albums\":[" ALBUM_JSON "],"
+    "\"saved_tracks\":{\"tracks\":{\"spotify:track:4iV5W9uYEdYUVa79Axb7Rh\":" TRACK_JSON "}}}";
+
+static bool shows_in(const struct spt_view *v, uint16_t width, uint16_t height, str expected) {
+    struct buf screen;
+    buf_init(&screen, alloc_heap());
+    drawn(v, width, height, &screen);
+    bool found = str_find(buf_str(&screen), expected) < screen.len;
+    if (!found) {
+        (void)fprintf(stderr, "not on the screen: %.*s\n%.*s\n", (int)expected.len, expected.ptr, (int)screen.len,
+                      screen.ptr);
+    }
+    buf_drop(&screen);
+    return found;
+}
+
+// Whether the 80 by 24 screen leaves out text.
+static bool hides(const struct spt_view *v, const char *text) {
+    struct buf screen;
+    buf_init(&screen, alloc_heap());
+    drawn(v, 80, 24, &screen);
+    bool absent = str_find(buf_str(&screen), str_from(text)) == screen.len;
+    if (!absent) (void)fprintf(stderr, "on the screen: %s\n%.*s\n", text, (int)screen.len, screen.ptr);
+    buf_drop(&screen);
+    return absent;
+}
+
+static void load_user_data(void) {
+    struct error err;
+    decl_drop(&spt_user_data_decl, &state.data.user_data);
+    CHECK(decl_json_read(&spt_user_data_decl, str_from(user_data_json), &state.data.user_data, alloc_heap(), &err) ==
+          status_ok);
+}
+
+// A page opened as the app opens it.
+static void open_page(struct spt_page *page) {
+    spt_ui_new_page(&state.ui, page);
+}
+
+static void library_page(void) {
+    state_up();
+    struct spt_view v = view_of();
+    spt_player_set_playback(&state.player, false, nullptr, v.mono_ms);
+    load_user_data();
+    CHECK(shows(&v, "Playlists"));
+    CHECK(shows(&v, "Road Mix \xE2\x80\xA2 Ann"));
+    CHECK(shows(&v, "Old/"));
+    CHECK(hides(&v, "Hidden"));
+    CHECK(shows(&v, "Record \xE2\x80\xA2 Band (2001)"));
+    CHECK(shows(&v, "Artists"));
+
+    // the search popup's query keeps what holds it
+    spt_ui_new_search_popup(&state.ui);
+    buf_init(&state.ui.screen.popup.value.search.value.query, alloc_heap());
+    buf_put(&state.ui.screen.popup.value.search.value.query, STR("road"));
+    CHECK(shows(&v, "Road Mix"));
+    CHECK(hides(&v, "Old/"));
+    spt_ui_close_popup(&state.ui);
+    state_down();
+}
+
+// The album context in the cache, and its page open.
+static void album_context(int64_t added_at) {
+    struct error err;
+    struct spt_context c = {.kind = spt_context_album};
+    CHECK(decl_json_read(&spt_album_decl, STR(ALBUM_JSON), &c.album, alloc_heap(), &err) == status_ok);
+    CHECK(decl_json_read_list(&spt_track_decl, STR("[" TRACK_JSON "]"), &c.tracks, alloc_heap(), &err) == status_ok);
+    c.tracks.items[0].added_at = (uint64_t)added_at;
+    spt_cache_insert(&state.data.caches.context, STR("spotify:album:0sNOF9WDwhWunNAHPD3Baj"), &c, SPT_TTL_MS,
+                     platform_timer_ms());
+    struct spt_context_id id = {0};
+    spt_context_id_set(&id, spt_context_album, STR("0sNOF9WDwhWunNAHPD3Baj"), alloc_heap());
+    struct spt_page page;
+    spt_page_new_context(&page, true, &id, alloc_heap());
+    page.context.value.id.some = true;
+    spt_context_id_copy(&page.context.value.id.value, &id, alloc_heap());
+    page.context.value.state.some = true;
+    spt_context_page_state_new(&page.context.value.state.value, spt_context_album);
+    open_page(&page);
+    decl_drop(&spt_context_id_decl, &id);
+}
+
+static void context_page(void) {
+    state_up();
+    struct spt_view v = view_of();
+    spt_player_set_playback(&state.player, false, nullptr, v.mono_ms);
+    load_user_data();
+
+    // a context not yet loaded, and a radio being built
+    struct spt_context_id id = {0};
+    spt_context_id_set_tracks(&id, STR("radio:track:4iV5W9uYEdYUVa79Axb7Rh"), STR("Song Radio"), alloc_heap());
+    struct spt_page page;
+    spt_page_new_context(&page, true, &id, alloc_heap());
+    page.context.value.id.some = true;
+    spt_context_id_copy(&page.context.value.id.value, &id, alloc_heap());
+    open_page(&page);
+    decl_drop(&spt_context_id_decl, &id);
+    CHECK(shows(&v, "Radio"));
+    CHECK(shows(&v, "Building the Song Radio\xE2\x80\xA6"));
+
+    // the album: its description, then its tracks, the liked one marked
+    album_context(0);
+    CHECK(shows(&v, "Album"));
+    CHECK(shows(&v, "Record | 2001 | 1 songs | 3m 35s"));
+    CHECK(shows(&v, "Title"));
+    CHECK(shows(&v, "Song"));
+    CHECK(shows(&v, "3:35"));
+    CHECK(shows_in(&v, 80, 24, buf_str(&configs.app.liked_icon)));
+    state_down();
+
+    // a track added over a month ago gives its date
+    state_up();
+    v = view_of();
+    spt_player_set_playback(&state.player, false, nullptr, v.mono_ms);
+    album_context(1700000000);
+    CHECK(shows_in(&v, 200, 24, STR("Added")));
+    CHECK(shows_in(&v, 200, 24, STR("Nov 14, 2023")));
+    state_down();
+}
+
+static void search_page(void) {
+    state_up();
+    struct spt_view v = view_of();
+    spt_player_set_playback(&state.player, false, nullptr, v.mono_ms);
+    struct spt_page page;
+    spt_page_new_search(&page);
+    buf_init(&page.search.value.current_query, alloc_heap());
+    buf_put(&page.search.value.current_query, STR("song"));
+    open_page(&page);
+    CHECK(shows(&v, "Search"));
+    CHECK(spt_search_begin(&state.data.caches, STR("song"), v.mono_ms));
+    CHECK(shows(&v, "Loading..."));
+    struct spt_search_results results = {0};
+    struct error err;
+    CHECK(decl_json_read(&spt_search_results_decl,
+                         STR("{\"tracks\":[" TRACK_JSON "],\"artists\":[" ARTIST_JSON "],\"albums\":[" ALBUM_JSON
+                             "],\"playlists\":[],\"shows\":[],\"episodes\":[]}"),
+                         &results, alloc_heap(), &err) == status_ok);
+    spt_search_complete(&state.data.caches, STR("song"), &results, v.mono_ms);
+    CHECK(shows(&v, "Tracks"));
+    CHECK(shows(&v, "Song \xE2\x80\xA2 Band \xE2\x96\x8E Record"));
+    CHECK(shows(&v, "Episodes"));
+    state_down();
+}
+
+static void browse_page(void) {
+    state_up();
+    struct spt_view v = view_of();
+    spt_player_set_playback(&state.player, false, nullptr, v.mono_ms);
+    struct spt_page page = {.browse.some = true};
+    page.browse.value.state.category_list.some = true;
+    open_page(&page);
+    CHECK(shows(&v, "Categories"));
+    CHECK(shows(&v, "Loading..."));
+    struct error err;
+    state.data.browse.categories.some = true;
+    CHECK(decl_json_read_list(&spt_category_decl, STR("[{\"id\":\"mood\",\"name\":\"Mood\"}]"),
+                              &state.data.browse.categories.value, alloc_heap(), &err) == status_ok);
+    CHECK(shows(&v, "Mood"));
+    state_down();
+}
+
+static void lyrics_page(void) {
+    state_up();
+    struct spt_view v = view_of();
+    struct spt_page page = {.lyrics.some = true};
+    buf_init(&page.lyrics.value.track_uri, alloc_heap());
+    buf_init(&page.lyrics.value.track, alloc_heap());
+    buf_init(&page.lyrics.value.artists, alloc_heap());
+    buf_put(&page.lyrics.value.track_uri, STR("spotify:track:4iV5W9uYEdYUVa79Axb7Rh"));
+    buf_put(&page.lyrics.value.track, STR("Song"));
+    buf_put(&page.lyrics.value.artists, STR("Band"));
+    open_page(&page);
+    spt_player_set_playback(&state.player, false, nullptr, v.mono_ms);
+    CHECK(shows(&v, "No playback available"));
+
+    // paused 30 s in: the second line plays
+    struct spt_playback pb;
+    struct error err;
+    CHECK(spt_playback_read(str_from(playback_json), &pb, alloc_heap(), &err) == status_ok);
+    spt_player_set_playback(&state.player, true, &pb, v.mono_ms);
+    CHECK(shows(&v, "Loading..."));
+    struct spt_lyrics lyrics = {0};
+    CHECK(decl_json_read(&spt_lyrics_decl,
+                         STR("{\"none\":false,\"lines\":[{\"start_ms\":0,\"words\":\"first line\"},"
+                             "{\"start_ms\":20000,\"words\":\"second line\"},"
+                             "{\"start_ms\":40000,\"words\":\"third line\"}]}"),
+                         &lyrics, alloc_heap(), &err) == status_ok);
+    spt_cache_insert(&state.data.caches.lyrics, STR("spotify:track:4iV5W9uYEdYUVa79Axb7Rh"), &lyrics, SPT_TTL_MS,
+                     v.mono_ms);
+    CHECK(shows(&v, "Song by Band"));
+    CHECK(shows(&v, "second line"));
+    CHECK(shows(&v, "third line"));
+    state_down();
+}
+
+static void queue_page(void) {
+    state_up();
+    struct spt_view v = view_of();
+    spt_player_set_playback(&state.player, false, nullptr, v.mono_ms);
+    struct spt_page page;
+    spt_page_new_scroll(&page, spt_page_queue);
+    open_page(&page);
+    struct spt_queue q;
+    struct error err;
+    static const char *const queue_json =
+        "{\"currently_playing\":null,\"queue\":[{\"album\":{\"id\":\"0sNOF9WDwhWunNAHPD3Baj\",\"name\":\"Record\","
+        "\"release_date\":\"2001\",\"artists\":[]},\"artists\":[" ARTIST_JSON "],\"duration_ms\":215000,"
+        "\"explicit\":false,\"id\":\"4iV5W9uYEdYUVa79Axb7Rh\",\"name\":\"Song\",\"type\":\"track\"}]}";
+    CHECK(spt_queue_read(str_from(queue_json), &q, alloc_heap(), &err) == status_ok);
+    spt_player_set_queue(&state.player, true, &q);
+    CHECK(shows(&v, "Queue"));
+    CHECK(shows(&v, "Duration"));
+    CHECK(shows(&v, "Song"));
+    CHECK(shows(&v, "Band"));
+    CHECK(shows(&v, "3:35"));
+    state_down();
+}
+
+static void help_and_logs_pages(void) {
+    state_up();
+    struct spt_view v = view_of();
+    spt_player_set_playback(&state.player, false, nullptr, v.mono_ms);
+    struct spt_page page;
+    spt_page_new_scroll(&page, spt_page_command_help);
+    open_page(&page);
+    CHECK(shows(&v, "Commands"));
+    CHECK(shows(&v, "Shortcuts"));
+    CHECK(shows(&v, "NextTrack"));
+    CHECK(shows(&v, "[\"n\"]"));
+
+    // the lines spt_log writes while they are kept
+    struct spt_log_lines lines;
+    spt_log_lines_init(&lines, 2, alloc_heap());
+    spt_log_keep(&lines);
+    spt_log(spt_log_info, "dropped");
+    spt_log(spt_log_warn, "disk is %s", "slow");
+    spt_log(spt_log_error, "gone");
+    spt_log_keep(nullptr);
+    spt_log(spt_log_info, "not kept");
+    v.logs = &lines;
+    spt_page_new_scroll(&page, spt_page_logs);
+    open_page(&page);
+    CHECK(shows(&v, "Logs"));
+    CHECK(shows(&v, " WARN spotify_player: disk is slow"));
+    CHECK(shows(&v, "ERROR spotify_player: gone"));
+    CHECK(hides(&v, "dropped"));
+    CHECK(hides(&v, "not kept"));
+    spt_log_lines_drop(&lines);
+    state_down();
+}
+
+static void human_time(void) {
+    static const struct {
+        int64_t ago_ms;
+        const char *said;
+    } cases[] = {{0, "now"},
+                 {-10000, "now"},
+                 {50000, "a minute ago"},
+                 {180000, "3 minutes ago"},
+                 {-3600000, "in an hour"},
+                 {3 * 86400000LL, "3 days ago"},
+                 {8 * 86400000LL, "a week ago"},
+                 {15 * 86400000LL, "2 weeks ago"}};
+    int64_t now = 1700000000000;
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        struct buf out;
+        buf_init(&out, alloc_heap());
+        spt_ui_human_time(&out, now - cases[i].ago_ms, now);
+        bool same = str_eq(buf_str(&out), str_from(cases[i].said));
+        if (!same) (void)fprintf(stderr, "human time: %.*s\n", (int)out.len, out.ptr);
+        CHECK(same);
+        buf_drop(&out);
+    }
+}
+
 // --- The info panel (info.rs's tests) --------------------------------------------------------------------
 
 #define INFO_PATH "C:\\Program Files\\at-home\\spt\\v0.25.1.4\\spotify_player.exe"
@@ -376,6 +668,14 @@ int main(void) {
     playback();
     popups();
     palette();
+    library_page();
+    context_page();
+    search_page();
+    browse_page();
+    lyrics_page();
+    queue_page();
+    help_and_logs_pages();
+    human_time();
     info();
     spt_problems_finish();
     return check_end("ui_test");

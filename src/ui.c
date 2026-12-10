@@ -182,8 +182,8 @@ void spt_ui_draw(const struct spt_view *v, struct tui_frame *f) {
     rect = spt_ui_shortcut_help(f, v, rect);
     bool page_active = true;
     struct tui_rect main_rect = spt_ui_popup(f, v, rect, &page_active);
-    // the page in main_rect, focused when page_active (ui_page.c), or the visualization
-    (void)main_rect;
+    // the page, or the visualization (chunk 8, which leaves the area empty until then)
+    if (!v->visualization) spt_ui_page(f, v, page_active, main_rect);
 
     // drawn over the page, so after it
     spt_ui_palette(f, v, page_rect);

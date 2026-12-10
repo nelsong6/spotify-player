@@ -3,6 +3,8 @@
 #define SPT_UTILS_H
 
 #include "base.h"
+#include "platform/text.h"
+#include "platform/thread.h"
 
 // "{minutes}:{seconds:02}" of a duration in milliseconds, whole seconds toward zero.
 void spt_format_duration(struct buf *out, int64_t ms);
@@ -25,5 +27,20 @@ void spt_bidi(struct buf *out, str s);
 // A line in the app's log (tracing's info!, warn! and error!).
 enum spt_log_level : uint8_t { spt_log_info, spt_log_warn, spt_log_error };
 [[gnu::format(printf, 2, 3)]] void spt_log(enum spt_log_level level, const char *format, ...);
+
+// The lines the logs page shows (log_layer.rs's BufferLayer): the newest max lines spt_log wrote
+// while they were kept, as "HH:MM:SS LEVEL spotify_player: message" in local time.
+struct spt_log_lines {
+    struct platform_mutex lock;
+    struct allocator *a;
+    struct buf *lines; // a ring of max lines, the oldest at start
+    size_t max, start, len;
+};
+void spt_log_lines_init(struct spt_log_lines *l, size_t max, struct allocator *a);
+void spt_log_lines_drop(struct spt_log_lines *l);
+// Where spt_log keeps its lines from now on, or nullptr for nowhere (before l is dropped).
+void spt_log_keep(struct spt_log_lines *l);
+// The lines kept, oldest first, pushed onto out.
+void spt_log_lines_copy(struct spt_log_lines *l, struct platform_buf_list *out);
 
 #endif

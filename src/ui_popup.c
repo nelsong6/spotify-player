@@ -31,7 +31,7 @@ static struct tui_rect popup_line(struct tui_frame *f, const struct spt_view *v,
 
 // LineInput::widget: the text, with the cursor's character reversed when active (a space past the
 // end). What follows the cursor starts one past it, as the Rust's does.
-static void popup_input(struct tui_frame *f, const struct spt_line_input *in, bool active, struct tui_rect rect) {
+void spt_ui_line_input(struct tui_frame *f, const struct spt_line_input *in, bool active, struct tui_rect rect) {
     struct allocator *a = &f->arena->base;
     struct buf before, at, after;
     buf_init(&before, a);
@@ -65,8 +65,8 @@ static struct tui_rect popup_playlist_create(struct tui_frame *f, const struct s
     TUI_SPLIT(a, rows[1], tui_horizontal, halves, TUI_PERCENTAGE(50), TUI_PERCENTAGE(50));
     struct tui_rect name = spt_ui_block(f, v, STR("Enter Name for New Playlist:"), TUI_BORDER_ALL, halves[0]);
     struct tui_rect desc = spt_ui_block(f, v, STR("Enter Description for New Playlist:"), TUI_BORDER_ALL, halves[1]);
-    popup_input(f, &pc->name, pc->current_field == spt_playlist_create_name, name);
-    popup_input(f, &pc->desc, pc->current_field == spt_playlist_create_desc, desc);
+    spt_ui_line_input(f, &pc->name, pc->current_field == spt_playlist_create_name, name);
+    spt_ui_line_input(f, &pc->desc, pc->current_field == spt_playlist_create_desc, desc);
     return rows[0];
 }
 

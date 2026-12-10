@@ -4,6 +4,43 @@
 #include "platform.h"
 #include "uniseg.h"
 
+// Where spt_log keeps its lines, when anywhere.
+static struct {
+    struct platform_mutex lock;
+    struct spt_log_lines *lines;
+} log_keeper = {.lock = PLATFORM_MUTEX_INIT};
+
+static int64_t log_floor_div(int64_t a, int64_t b) {
+    int64_t q = a / b;
+    return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
+}
+
+// The line as BufferLayer writes it: the local time, the level right-aligned in five, the target
+// (the crate's name: C has no module path) and the message, kept when lines are.
+static void log_keep_line(enum spt_log_level level, str message) {
+    static const char *const words[] = {[spt_log_info] = "INFO", [spt_log_warn] = "WARN", [spt_log_error] = "ERROR"};
+    platform_mutex_lock(&log_keeper.lock);
+    struct spt_log_lines *l = log_keeper.lines;
+    if (l != nullptr) {
+        int64_t secs = log_floor_div(platform_unix_ms(), 1000);
+        int64_t local = secs + platform_utc_offset(secs);
+        int64_t day = local - log_floor_div(local, 86400) * 86400;
+        platform_mutex_lock(&l->lock);
+        struct buf *line = nullptr;
+        if (l->len < l->max) {
+            line = &l->lines[(l->start + l->len++) % l->max];
+        } else {
+            line = &l->lines[l->start];
+            l->start = (l->start + 1) % l->max;
+        }
+        line->len = 0;
+        buf_format(line, "%02d:%02d:%02d %5s spotify_player: %.*s", (int)(day / 3600), (int)(day % 3600 / 60),
+                   (int)(day % 60), words[level], (int)message.len, message.ptr);
+        platform_mutex_unlock(&l->lock);
+    }
+    platform_mutex_unlock(&log_keeper.lock);
+}
+
 void spt_log(enum spt_log_level level, const char *format, ...) {
     static const enum logline_level levels[] = {
         [spt_log_info] = logline_level_info,
@@ -17,7 +54,34 @@ void spt_log(enum spt_log_level level, const char *format, ...) {
     buf_vformat(&text, format, args);
     va_end(args);
     platform_log(levels[level], buf_str(&text));
+    log_keep_line(level, buf_str(&text));
     buf_drop(&text);
+}
+
+void spt_log_lines_init(struct spt_log_lines *l, size_t max, struct allocator *a) {
+    *l = (struct spt_log_lines){.a = a, .max = max > 0 ? max : 1};
+    platform_mutex_init(&l->lock);
+    l->lines = ALLOC(a, struct buf, l->max);
+    for (size_t i = 0; i < l->max; i++) buf_init(&l->lines[i], a);
+}
+
+void spt_log_lines_drop(struct spt_log_lines *l) {
+    for (size_t i = 0; i < l->max; i++) buf_drop(&l->lines[i]);
+    ALLOC_DROP(l->a, l->lines, l->max);
+    platform_mutex_finish(&l->lock);
+    *l = (struct spt_log_lines){0};
+}
+
+void spt_log_keep(struct spt_log_lines *l) {
+    platform_mutex_lock(&log_keeper.lock);
+    log_keeper.lines = l;
+    platform_mutex_unlock(&log_keeper.lock);
+}
+
+void spt_log_lines_copy(struct spt_log_lines *l, struct platform_buf_list *out) {
+    platform_mutex_lock(&l->lock);
+    for (size_t i = 0; i < l->len; i++) platform_buf_list_push(out, buf_str(&l->lines[(l->start + i) % l->max]));
+    platform_mutex_unlock(&l->lock);
 }
 
 void spt_format_duration(struct buf *out, int64_t ms) {
