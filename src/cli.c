@@ -190,7 +190,14 @@ static const struct decl_command cli_commands[] = {
 STATUS static enum status cli_home_folder(struct buf *out, const char *under, struct error *err) {
     struct buf home;
     buf_init(&home, out->a);
-    if (!platform_home(&home) || home.len == 0) {
+    // dirs_next::home_dir: on Unix $HOME when it's set, else the passwd entry (platform_home reads
+    // the entry first); on Windows the profile folder.
+    bool found = false;
+#ifndef _WIN32
+    found = platform_env(platform_env_home, &home) && home.len > 0;
+    if (!found) buf_clear(&home);
+#endif
+    if (!found && (!platform_home(&home) || home.len == 0)) {
         buf_drop(&home);
         error_set(err, "cannot find the $HOME folder");
         return status_failed;
