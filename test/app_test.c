@@ -94,6 +94,22 @@ static bool screen_shows(struct spt_app *app, const char *text) {
     return found;
 }
 
+// The test's own save file, in the cache folder.
+static void save_path(struct buf *out) {
+    buf_init(out, alloc_heap());
+    platform_path_join(out, buf_str(&configs.cache_folder), STR("spotify-player.save"));
+    struct error err;
+    if (platform_file_exists(buf_str(out))) (void)platform_file_remove(buf_str(out), &err);
+}
+
+// Whether spt's save says it was open.
+static bool saved_open(const struct buf *path) {
+    bool open = false;
+    struct error err;
+    CHECK(spt_saved_open(buf_str(path), &open, alloc_heap(), &err) == status_ok);
+    return open;
+}
+
 static size_t screen_rows(struct spt_app *app) {
     struct platform_buf_list rows;
     platform_buf_list_init(&rows, alloc_heap());
@@ -104,7 +120,8 @@ static size_t screen_rows(struct spt_app *app) {
 }
 
 // Starting asks for the user and starts the socket; the loop's first step loads the library, as a
-// PC does the first time the page is seen; it draws, takes the keys queued, and ends at `q`.
+// PC does the first time the page is seen; it draws, takes the keys queued, and ends at `q`, which
+// writes spt closed in its save (with the mouse left to the terminal by `M`).
 static void runs(void) {
     ROUTES({"GET /v1/me/", 200, "{\"id\":\"someone\",\"display_name\":\"Some One\",\"type\":\"user\"}"},
            {"GET /v1/me/playlists?market=from_token&limit=50&offset=0", 200, "{\"items\":[],\"total\":0}"},
@@ -117,6 +134,9 @@ static void runs(void) {
     CHECK(spt_app_start(&app, (struct spt_app_hooks){.start_socket = record_socket}, &err) == status_ok);
     CHECK(socket_app == &app);
     CHECK(screen_rows(&app) == 0);
+    struct buf path;
+    save_path(&path);
+    CHECK(spt_app_save(&app, buf_str(&path), false, &err) == status_ok);
 
     struct tui_test_backend backend;
     tui_test_backend_init(&backend, alloc_heap(), 100, 30);
@@ -125,6 +145,7 @@ static void runs(void) {
     // a terminal more than 2.3 times as wide as tall, then a tall one
     push_resize(&app, 100, 30);
     push_resize(&app, 200, 30);
+    push_key(&app, 'M');
     push_key(&app, 'q');
     CHECK(spt_app_loop(&app, &terminal, false, &err) == status_ok);
     CHECK(app.state.ui.orientation == spt_orientation_horizontal);
@@ -132,6 +153,7 @@ static void runs(void) {
     CHECK(screen_rows(&app) == 30);
     CHECK(screen_shows(&app, "Playlists"));
     CHECK(app.client.library_loaded);
+    CHECK(!app.state.ui.mouse_capture);
 
     // the logs page's lines are kept while the app is
     spt_log(spt_log_info, "app test line");
@@ -150,16 +172,22 @@ static void runs(void) {
     CHECK(fake_got("GET /v1/me/playlists?market=from_token&limit=50&offset=0 [key-one] - \n"));
     CHECK(fake_got("GET /v1/me/albums?market=from_token&limit=50&offset=0 [key-one] - \n"));
     CHECK(fake_got("GET /v1/me/following?type=artist [key-one] - \n"));
+    CHECK(!saved_open(&path));
+    buf_drop(&path);
 }
 
 // The terminal's events are taken in order between draws: a tall terminal turns the layout, and
-// the loop ends when its queue is closed (the host's end) as at `q`.
+// the loop ends when its queue is closed (the host's end) as at `q`, leaving spt open in its save,
+// so entry starts it again.
 static void events_between_draws(void) {
     ROUTES({"GET /v1/me/", 200, "{\"id\":\"someone\",\"display_name\":\"Some One\",\"type\":\"user\"}"});
     struct spt_app app;
     spt_app_init_at(&app, &configs, buf_str(&base), buf_str(&key_path), alloc_heap());
     struct error err;
     struct tui_test_backend backend;
+    struct buf path;
+    save_path(&path);
+    CHECK(spt_app_save(&app, buf_str(&path), false, &err) == status_ok);
     tui_test_backend_init(&backend, alloc_heap(), 60, 40);
     struct tui_terminal terminal;
     CHECK(tui_terminal_init(&terminal, alloc_heap(), &backend.base, (struct tui_viewport){0}, &err) == status_ok);
@@ -175,6 +203,8 @@ static void events_between_draws(void) {
     spt_app_drop(&app);
     // with nothing started, nothing was sent
     CHECK(fake_log_is(""));
+    CHECK(saved_open(&path));
+    buf_drop(&path);
 }
 
 int main(void) {

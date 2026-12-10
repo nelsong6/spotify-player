@@ -10,6 +10,7 @@
 #include "cast.h"
 #include "client.h"
 #include "events.h"
+#include "saved.h"
 #include "screen_pc.h"
 #include "tui.h"
 #include "utils.h"
@@ -37,6 +38,8 @@ struct spt_app {
     struct spt_screen_link screen;
     bool has_screen;
     struct spt_events events;
+    // Its save, once spt_app_save has opened it (saved.h).
+    struct spt_saving save;
     struct buf host; // this machine's name, as the PC list names it
     // The terminal's events, for the loop (struct tui_event).
     struct platform_queue *inputs;
@@ -62,6 +65,11 @@ STATUS enum status spt_app_start(struct spt_app *app, struct spt_app_hooks hooks
 // Attaches to the session: play here ("attach to the session: ...") and the shared screen
 // ("follow the shared screen: ..."), each in the background.
 STATUS enum status spt_app_attach(struct spt_app *app, struct error *err);
+
+// Opens spt's save (in the world's saves folder, or at path when it isn't empty) and, with restore
+// (--restore), takes it into the state; from then on the loop writes it after each event that
+// changes it, and spt_app_drop closes it.
+STATUS enum status spt_app_save(struct spt_app *app, str path, bool restore, struct error *err);
 
 // The page watcher's step at now_ms (start_player_event_watcher, every 100 ms): a PC's playback
 // and queue come from the session, so only the page's changes are watched.

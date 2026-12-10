@@ -16,6 +16,8 @@ ix/uniseg
 # The command palette: fzt's menu over menu.yaml, and the info panel's lines.
 ix/fzt
 ix/buildinfo
+# spt's save, checkpointed for a release or a crash (saved.c).
+ix/save
 # Outside code, by its name on the world's list (ix/ix release/outside.pin).
 tomlc17
 yyjson

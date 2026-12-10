@@ -65,6 +65,8 @@ static void app_drain(struct spt_app *app) {
 }
 
 void spt_app_drop(struct spt_app *app) {
+    // a clean end: the save's pages reach the disk
+    spt_saving_close(&app->save);
     // the screen and play here use the client, so they go first, and the client before the state
     if (app->has_screen) spt_screen_drop(&app->screen);
     if (app->has_cast) spt_cast_drop(&app->cast);
@@ -108,6 +110,10 @@ STATUS enum status spt_app_attach(struct spt_app *app, struct error *err) {
         return status_failed;
     }
     return status_ok;
+}
+
+STATUS enum status spt_app_save(struct spt_app *app, str path, bool restore, struct error *err) {
+    return spt_saving_open(&app->save, path, restore, &app->state, app->a, err);
 }
 
 void spt_app_watch(struct spt_app *app, uint64_t now_ms) {
@@ -200,6 +206,8 @@ STATUS enum status spt_app_loop(struct spt_app *app, struct tui_terminal *t, boo
         if (got == platform_recv_got) {
             spt_events_handle(&app->events, &ev, platform_timer_ms());
             tui_event_drop(&ev);
+            // the stopping spot after a change: `q` writes spt closed, so entry doesn't start it again
+            spt_saving_write(&app->save, &app->state);
         }
     }
 }

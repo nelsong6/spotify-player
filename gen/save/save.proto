@@ -1,0 +1,18 @@
+// spotify-player's save (ORD-713, kb c-world-app-save-in-the-language): what spt brought back after
+// a release or a crash needs, beyond what the session keeps. The page shown, its history, the popup,
+// the visualization and the cover mode are the shared screen's, which the session hands back to a
+// window restarted in control (screen_pc.c). Nothing in it names this PC. A restore never fails on
+// it: a theme that is gone falls back to app.toml's.
+syntax = "proto3";
+
+package spt;
+
+message Save {
+  // spt was running and wasn't quit with `q`: a release or a crash leaves it set, so entry starts
+  // spt again.
+  bool open = 1;
+  // The theme chosen in the theme list this run, by its name; empty for the one app.toml names.
+  string theme = 2;
+  // The mouse is left to the terminal to select text (toggle_mouse_capture, `M`).
+  bool mouse_to_terminal = 3;
+}

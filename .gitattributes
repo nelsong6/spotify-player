@@ -33,3 +33,6 @@
 
 # librespot-org/librespot's librespot-connect 0.8.0, patched (Cargo.toml's [patch.crates-io])
 /vendor/** linguist-vendored
+
+# The save kit's kept saves (test/<declaration hash>.save): bytes, never text.
+*.save binary
