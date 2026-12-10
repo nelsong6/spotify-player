@@ -10,6 +10,7 @@
 #include "cast.h"
 #include "client.h"
 #include "events.h"
+#include "media.h"
 #include "saved.h"
 #include "screen_pc.h"
 #include "viz.h"
@@ -41,6 +42,8 @@ struct spt_app {
     struct spt_screen_link screen;
     bool has_screen;
     struct spt_events events;
+    // The OS's media controls, when app.toml's enable_media_control opened them at the start.
+    struct spt_media media;
     // Its save, once spt_app_save has opened it (saved.h).
     struct spt_saving save;
     struct buf host; // this machine's name, as the PC list names it

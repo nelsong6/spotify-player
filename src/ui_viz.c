@@ -23,18 +23,6 @@ static void uiviz_put(struct tui_buffer *b, uint16_t x, uint16_t y, char ch, str
     tui_cell_set_style(cell, uiviz_fg(fg));
 }
 
-// item_image_url: the first image of a track's album or an episode's show, from the playback's JSON.
-static bool uiviz_cover_url(const struct spt_playback *p, struct buf *url) {
-    yyjson_doc *doc = yyjson_read(p->json.ptr, p->json.len, 0);
-    yyjson_val *item = yyjson_obj_get(yyjson_doc_get_root(doc), "item");
-    yyjson_val *owner = yyjson_obj_get(item, p->item.kind == spt_playable_episode ? "show" : "album");
-    yyjson_val *image_url = yyjson_obj_get(yyjson_arr_get(yyjson_obj_get(owner, "images"), 0), "url");
-    bool found = p->item.kind != spt_playable_unknown && yyjson_is_str(image_url);
-    if (found) buf_put(url, (str){yyjson_get_str(image_url), yyjson_get_len(image_url)});
-    yyjson_doc_free(doc);
-    return found;
-}
-
 // cover_caption: the track (or episode), its artists (or publisher) and its album (or show).
 static bool uiviz_caption(struct tui_frame *f, const struct spt_playable *item, str out[3]) {
     struct buf parts[3], shown;
@@ -79,7 +67,7 @@ static struct tui_rect uiviz_cover(struct tui_frame *f, const struct spt_view *v
     struct buf url;
     buf_init(&url, alloc_heap());
     const struct spt_cover_image *img = nullptr;
-    if (uiviz_cover_url(&player->playback, &url)) {
+    if (spt_playback_cover_url(&player->playback, &url)) {
         img = spt_cache_get(&v->state->data.caches.images, buf_str(&url), v->mono_ms);
     }
     str caption[3];

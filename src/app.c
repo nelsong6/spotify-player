@@ -70,6 +70,8 @@ static void app_drain(struct spt_app *app) {
 void spt_app_drop(struct spt_app *app) {
     // a clean end: the save's pages reach the disk
     spt_saving_close(&app->save);
+    // the media keys send to the client, so they stop first
+    spt_media_close(&app->media);
     // the screen and play here use the client, so they go first, and the client before the state
     if (app->has_screen) spt_screen_drop(&app->screen);
     if (app->has_cast) spt_cast_drop(&app->cast);
@@ -95,6 +97,11 @@ STATUS enum status spt_app_start(struct spt_app *app, struct spt_app_hooks hooks
     struct spt_client_request r = {.kind = spt_request_get_current_user};
     spt_client_send(&app->client, &r);
     if (hooks.start_socket != nullptr) hooks.start_socket(hooks.ctx, app);
+    struct error why;
+    if (app->configs->app.enable_media_control &&
+        spt_media_open(&app->media, &app->client, STR(""), app->a, &why) != status_ok) {
+        spt_log(spt_log_error, "Failed to start the application's media control event watcher: err=%s", why.text);
+    }
     return status_ok;
 }
 
@@ -128,6 +135,7 @@ void spt_app_watch(struct spt_app *app, uint64_t now_ms) {
     bool settled = !app->has_screen || spt_screen_is_settled(&app->screen);
     spt_state_lock(&app->state);
     bool shown = app->state.ui.screen.visualization;
+    spt_media_update(&app->media, &app->state.player, now_ms);
     spt_state_unlock(&app->state);
     spt_client_page_events(&app->client, settled, shown, now_ms);
 }

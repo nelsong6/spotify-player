@@ -252,3 +252,14 @@ bool spt_player_playing_context(const struct spt_player_state *p, struct spt_con
     buf_drop(&uri);
     return found;
 }
+
+bool spt_playback_cover_url(const struct spt_playback *p, struct buf *url) {
+    yyjson_doc *doc = yyjson_read(p->json.ptr, p->json.len, 0);
+    yyjson_val *item = yyjson_obj_get(yyjson_doc_get_root(doc), "item");
+    yyjson_val *owner = yyjson_obj_get(item, p->item.kind == spt_playable_episode ? "show" : "album");
+    yyjson_val *image_url = yyjson_obj_get(yyjson_arr_get(yyjson_obj_get(owner, "images"), 0), "url");
+    bool found = p->has_item && p->item.kind != spt_playable_unknown && yyjson_is_str(image_url);
+    if (found) buf_put(url, (str){yyjson_get_str(image_url), yyjson_get_len(image_url)});
+    yyjson_doc_free(doc);
+    return found;
+}

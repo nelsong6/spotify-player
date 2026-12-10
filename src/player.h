@@ -64,6 +64,9 @@ struct spt_playback {
 // Reads a CurrentPlaybackContext's JSON; false with err when it isn't one.
 STATUS enum status spt_playback_read(str json, struct spt_playback *out, struct allocator *a, struct error *err);
 void spt_playback_drop(struct spt_playback *p);
+// item_image_url: the first image of a track's album or an episode's show, from the playback's JSON;
+// false when it has none.
+bool spt_playback_cover_url(const struct spt_playback *p, struct buf *url);
 
 // The queue: what plays now and what follows.
 struct spt_queue {
