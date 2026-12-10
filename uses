@@ -2,6 +2,8 @@
 ix/base
 # app.toml, keymap.toml and theme.toml, read and written with ix/decl.
 ix/decl
+# The relay: every request a PC sends the session, which holds the one Spotify sign-in.
+ix/netclient
 # ix/platform's header includes ix/logline's.
 ix/logline
 ix/platform
