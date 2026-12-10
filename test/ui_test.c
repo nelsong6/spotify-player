@@ -3,6 +3,7 @@
 #include "../src/key.h"
 #include "../src/ui.h"
 #include "../src/utils.h"
+#include "../src/viz.h"
 #include "platform/core.h"
 #include "platform/file.h"
 
@@ -210,6 +211,74 @@ static void playback(void) {
     buf_init(&configs.app.playback_format, alloc_heap());
     buf_put(&configs.app.playback_format, STR("#{track_number} {unknown}[{album}"));
     CHECK(shows(&v, "#3 [Record"));
+    state_down();
+}
+
+static bool hides(const struct spt_view *v, const char *text);
+static bool shows_in(const struct spt_view *v, uint16_t width, uint16_t height, str expected);
+
+// The playback above with its album's cover.
+static const char *const covered_json =
+    "{\"device\":{\"id\":\"d1\",\"is_active\":true,\"is_private_session\":false,\"is_restricted\":false,"
+    "\"name\":\"Den\",\"type\":\"Computer\",\"volume_percent\":40},\"repeat_state\":\"track\",\"shuffle_state\":true,"
+    "\"context\":null,\"timestamp\":1700000000000,\"progress_ms\":30000,\"is_playing\":true,\"item\":{\"album\":"
+    "{\"id\":\"0sNOF9WDwhWunNAHPD3Baj\",\"name\":\"Record\",\"release_date\":\"2001\",\"artists\":[],\"images\":"
+    "[{\"url\":\"https://i.scdn.co/image/cover\",\"width\":640,\"height\":640}]},\"artists\":[" ARTIST_JSON
+    "],\"duration_ms\":215000,\"explicit\":false,\"id\":\"4iV5W9uYEdYUVa79Axb7Rh\",\"name\":\"Song\","
+    "\"track_number\":3,\"type\":\"track\"},\"currently_playing_type\":\"track\",\"actions\":{\"disallows\":{}}}";
+
+static void visualization_page(void) {
+    state_up();
+    struct spt_view v = view_of();
+    struct spt_viz viz;
+    spt_viz_init(&viz, alloc_heap(), true);
+    v.viz = &viz;
+    v.visualization = true;
+    // nothing yet: the panel with no bars and no transport
+    CHECK(shows(&v, " Visualization "));
+    CHECK(hides(&v, "Playback"));
+
+    struct spt_playback pb;
+    struct error err;
+    CHECK(spt_playback_read(str_from(covered_json), &pb, alloc_heap(), &err) == status_ok);
+    spt_playback_metadata_of(&pb, &state.player.buffered, alloc_heap());
+    state.player.has_buffered = true;
+    spt_player_set_playback(&state.player, true, &pb, v.mono_ms);
+    // the transport, wide enough for its fields: elapsed, the bar, the duration, and the fields on
+    CHECK(shows_in(&v, 120, 24, STR(" \xE2\x96\xB6  0:30 [")));
+    CHECK(shows_in(&v, 120, 24, STR("] 3:35   repeat track   shuffle on   vol 40%   on Den   next ")));
+    CHECK(state.ui.progress_bar.width > 0);
+
+    // a cover in memory: drawn at the left, as wide as twice the rows it has over its caption
+    struct spt_cover_image image = {.width = 8, .height = 4};
+    buf_init(&image.rgb, alloc_heap());
+    for (size_t i = 0; i < (size_t)8 * 4; i++) {
+        uint8_t px[3] = {(uint8_t)(i % 8 * 30), 40, 40};
+        buf_put(&image.rgb, (str){(const char *)px, 3});
+    }
+    spt_cache_insert(&state.data.caches.images, STR("https://i.scdn.co/image/cover"), &image, SPT_TTL_MS, v.mono_ms);
+    CHECK(shows(&v, "Song"));
+    CHECK(shows(&v, "Band"));
+    CHECK(shows(&v, "Record"));
+    // the panel's inside is 78 by 20: the cover 32 wide over 16 rows, its caption beneath
+    CHECK(viz.cover.area.width == 32 && viz.cover.area.height == 16);
+    CHECK(viz.cover.has_palette);
+    // Off: no cover, the bars take the whole panel
+    state.ui.screen.ascii_cover = spt_ascii_cover_off;
+    CHECK(hides(&v, "Record"));
+
+    // the bars, once audio plays here
+    float samples[(size_t)2048 * 2];
+    for (size_t i = 0; i < 2048; i++) samples[2 * i] = samples[2 * i + 1] = (i / 8) % 2 ? 0.8f : -0.8f;
+    spt_viz_feed_push(&viz.feed, 44100, samples, (size_t)2048 * 2);
+    v.mono_ms = platform_timer_ms();
+    CHECK(shows(&v, "@"));
+
+    // the page instead: the analyzer is told to skip its FFT
+    v.visualization = false;
+    CHECK(shows(&v, "Playback"));
+    CHECK(!spt_viz_bands_enabled(&viz.bands));
+    spt_viz_drop(&viz);
     state_down();
 }
 
@@ -666,6 +735,7 @@ int main(void) {
     bidi();
     problems();
     playback();
+    visualization_page();
     popups();
     palette();
     library_page();

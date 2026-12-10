@@ -15,6 +15,8 @@ struct spt_screen_link;
 struct spt_cast;
 
 // What a draw reads besides the state, which the caller holds locked for it.
+struct spt_viz;
+
 struct spt_view {
     struct spt_state *state;
     struct spt_screen_link *screen; // the session's screen, or nullptr (no session)
@@ -22,6 +24,7 @@ struct spt_view {
     str host;                       // this machine's name, as the PC list names it
     struct spt_log_lines *logs;     // the lines the logs page shows, or nullptr (none kept)
     bool visualization;             // whether the visualization takes the page and the playback
+    struct spt_viz *viz;            // the visualization's bands and cover, or nullptr (none)
     int64_t now_ms;                 // the wall clock, ms since the Unix epoch
     uint64_t mono_ms;               // the monotonic clock (platform_timer_ms)
 };
@@ -85,6 +88,8 @@ struct tui_rect spt_ui_shortcut_help(struct tui_frame *f, const struct spt_view 
 struct tui_rect spt_ui_popup(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect, bool *page_active);
 // The current page in rect (render_main_layout), focused when active (ui_page.c).
 void spt_ui_page(struct tui_frame *f, const struct spt_view *v, bool active, struct tui_rect rect);
+// render_visualization_page: the visualization in place of the page and the playback window.
+void spt_ui_visualization(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect);
 // HumanTime's rough English for a time at_ms against now_ms ("3 days ago", "now", "in an hour").
 void spt_ui_human_time(struct buf *out, int64_t at_ms, int64_t now_ms);
 // The command palette and the info panel, over the page when open.

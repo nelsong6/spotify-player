@@ -244,9 +244,13 @@ static void contexts(void) {
     decl_drop(&spt_client_request_decl, &r);
 }
 
-// The session's playback comes in: set, buffered, and a new song's cover kept in the cache folder.
+// A one-pixel PPM: a cover the ASCII cover's decoder reads.
+#define COVER_PPM "P6\n1 1\n255\n\xc8(("
+
+// The session's playback comes in: set, buffered, and a new song's cover kept in the cache folder
+// and decoded into memory.
 static void follow(void) {
-    ROUTES({"GET /spt/image?url=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab", 200, "\x89PNG"},
+    ROUTES({"GET /spt/image?url=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab", 200, COVER_PPM},
            {"GET /v1/artists/0OdUWJ0sBjDrqHygGUXeCF", 200,
             "{\"id\":\"0OdUWJ0sBjDrqHygGUXeCF\",\"name\":\"Band\",\"genres\":[\"pop\"]}"});
     struct error err;
@@ -267,7 +271,10 @@ static void follow(void) {
     // the `:` of "Re:cord" is left out
     platform_path_join(&path, buf_str(&folder), STR("Record-Band-cover-0sNOF9.jpg"));
     buf_drop(&folder);
-    CHECK(platform_file_read(buf_str(&path), &bytes, &err) == status_ok && str_eq(buf_str(&bytes), STR("\x89PNG")));
+    CHECK(platform_file_read(buf_str(&path), &bytes, &err) == status_ok && str_eq(buf_str(&bytes), STR(COVER_PPM)));
+    const struct spt_cover_image *cover =
+        spt_cache_get(&state.data.caches.images, STR("https://i.scdn.co/image/ab"), platform_timer_ms());
+    CHECK(cover != nullptr && cover->width == 1 && cover->height == 1 && str_eq(buf_str(&cover->rgb), STR("\xc8((")));
     buf_drop(&path);
     buf_drop(&bytes);
     CHECK(fake_log_is("GET /spt/image?url=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab [key-one] - \n"

@@ -4,6 +4,7 @@
 #include "platform/core.h"
 #include "platform/file.h"
 #include "problem.h"
+#include "stb_image_world.h"
 #include "utils.h"
 #include "yyjson.h"
 
@@ -392,6 +393,49 @@ static bool client_cover(const struct spt_playback *playback, struct buf *url, s
     return found;
 }
 
+// retrieve_image: the cover from its file when it's there, else from Spotify's image servers
+// through the relay, then saved to the file when asked.
+STATUS static enum status client_retrieve_image(struct spt_client *c, str url, str path, bool saved, struct buf *bytes,
+                                                struct error *err) {
+    struct error why;
+    if (platform_file_read(path, bytes, &why) == status_ok) return status_ok;
+    buf_clear(bytes);
+    spt_log(spt_log_info, "Retrieving image from url: %.*s", (int)url.len, url.ptr);
+    if (spt_relay_image(&c->relay, url, bytes, err) != status_ok) return status_failed;
+    if (!saved) return status_ok;
+    spt_log(spt_log_info, "Saving the retrieved image into %.*s", (int)path.len, path.ptr);
+    return platform_file_write(path, buf_str(bytes), err);
+}
+
+// The cover decoded to RGB and kept in the images cache.
+STATUS static enum status client_decode_cover(struct spt_client *c, str url, str path, struct error *err) {
+    struct buf bytes;
+    buf_init(&bytes, c->a);
+    if (client_retrieve_image(c, url, path, false, &bytes, err) != status_ok) {
+        buf_drop(&bytes);
+        return status_failed;
+    }
+    uint32_t width = 0, height = 0;
+    struct error why;
+    uint8_t *rgba = stb_image_world_rgba(buf_str(&bytes), &width, &height, &why);
+    buf_drop(&bytes);
+    if (rgba == nullptr) {
+        error_set(err, "Failed to load image from memory: %s", why.text);
+        return status_failed;
+    }
+    struct spt_cover_image image = {.width = width, .height = height};
+    buf_init(&image.rgb, c->a);
+    size_t pixels = (size_t)width * height;
+    buf_reserve(&image.rgb, pixels * 3);
+    // RGBA to RGB, as image keeps a JPEG's pixels
+    for (size_t i = 0; i < pixels; i++) buf_put(&image.rgb, (str){(const char *)&rgba[i * 4], 3});
+    stb_image_world_free(rgba);
+    spt_state_lock(c->state);
+    spt_cache_insert(&c->state->data.caches.images, url, &image, SPT_TTL_MS, client_now());
+    spt_state_unlock(c->state);
+    return status_ok;
+}
+
 // handle_new_playback_event: the cover kept in the cache folder (enable_cover_image_cache), and the
 // artist's genres, which the Web API gives once the cover is shown.
 STATUS static enum status client_new_playback(struct spt_client *c, struct error *err) {
@@ -417,28 +461,29 @@ STATUS static enum status client_new_playback(struct spt_client *c, struct error
         error_set(err, "missing image");
         result = status_failed;
     }
-    if (result == status_ok && client_configs(c)->app.enable_cover_image_cache) {
-        struct buf path, folder;
-        buf_init(&path, c->a);
+    struct buf path;
+    buf_init(&path, c->a);
+    if (has_cover) {
+        struct buf folder;
         buf_init(&folder, c->a);
         platform_path_join(&folder, client_cache_folder(c), STR("image"));
         platform_path_join(&path, buf_str(&folder), buf_str(&file));
-        struct buf bytes;
-        buf_init(&bytes, c->a);
-        struct error why;
-        if (platform_file_read(buf_str(&path), &bytes, &why) != status_ok) {
-            spt_log(spt_log_info, "Retrieving image from url: %.*s", (int)url.len, url.ptr);
-            buf_clear(&bytes);
-            result = spt_relay_image(&c->relay, buf_str(&url), &bytes, err);
-            if (result == status_ok) {
-                spt_log(spt_log_info, "Saving the retrieved image into %.*s", (int)path.len, path.ptr);
-                result = platform_file_write(buf_str(&path), buf_str(&bytes), err);
-            }
-        }
-        buf_drop(&bytes);
-        buf_drop(&path);
         buf_drop(&folder);
     }
+    if (result == status_ok && has_cover && client_configs(c)->app.enable_cover_image_cache) {
+        struct buf bytes;
+        buf_init(&bytes, c->a);
+        result = client_retrieve_image(c, buf_str(&url), buf_str(&path), true, &bytes, err);
+        buf_drop(&bytes);
+    }
+    // the cover decoded for the ASCII cover, unless it's in memory
+    if (result == status_ok && has_cover) {
+        spt_state_lock(s);
+        bool decoded = spt_cache_get(&s->data.caches.images, buf_str(&url), client_now()) != nullptr;
+        spt_state_unlock(s);
+        if (!decoded) result = client_decode_cover(c, buf_str(&url), buf_str(&path), err);
+    }
+    buf_drop(&path);
     if (result == status_ok && known && !genres_cached && artist_id.len > 0) {
         struct buf endpoint, body;
         buf_init(&endpoint, c->a);

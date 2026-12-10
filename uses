@@ -18,7 +18,11 @@ ix/fzt
 ix/buildinfo
 # spt's save, checkpointed for a release or a crash (saved.c).
 ix/save
+# The ASCII cover's image, decoded.
+ix/stb-image-world
 # Outside code, by its name on the world's list (ix/ix release/outside.pin).
 tomlc17
 yyjson
 libyaml
+# The visualization's FFT.
+kissfft

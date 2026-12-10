@@ -14,6 +14,7 @@ DECL_DESCRIBE(spt_search_entry, SPT_SEARCH_ENTRY_FIELDS);
 DECL_DESCRIBE(spt_lyrics_line, SPT_LYRICS_LINE_FIELDS);
 DECL_DESCRIBE(spt_lyrics, SPT_LYRICS_FIELDS);
 DECL_DESCRIBE(spt_genres, SPT_GENRES_FIELDS);
+DECL_DESCRIBE(spt_cover_image, SPT_COVER_IMAGE_FIELDS);
 DECL_DESCRIBE(spt_browse_data, SPT_BROWSE_DATA_FIELDS);
 
 DECL_DESCRIBE(spt_saved_tracks, SPT_SAVED_TRACKS_FIELDS);
@@ -415,6 +416,7 @@ void spt_memory_caches_init(struct spt_memory_caches *c, struct allocator *a) {
     spt_cache_init(&c->search, &spt_search_entry_decl, 64, a);
     spt_cache_init(&c->lyrics, &spt_lyrics_decl, 64, a);
     spt_cache_init(&c->genres, &spt_genres_decl, 64, a);
+    spt_cache_init(&c->images, &spt_cover_image_decl, 64, a);
 }
 
 void spt_memory_caches_drop(struct spt_memory_caches *c) {
@@ -422,6 +424,7 @@ void spt_memory_caches_drop(struct spt_memory_caches *c) {
     spt_cache_drop(&c->search);
     spt_cache_drop(&c->lyrics);
     spt_cache_drop(&c->genres);
+    spt_cache_drop(&c->images);
 }
 
 static void search_put(struct spt_memory_caches *c, str query, enum spt_search_state state,
