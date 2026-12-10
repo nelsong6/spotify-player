@@ -1,6 +1,8 @@
 // spotify-player's run (run.h): lib.rs's run, run_command_line, init_app_logging and run_app.
 #include "run.h"
 
+#include <stdatomic.h>
+
 #include <one_copy.h>
 
 #include "app.h"
@@ -10,6 +12,7 @@
 #include "platform/file.h"
 #include "platform/system.h"
 #include "platform/text.h"
+#include "spotify_player.h"
 #include "utils.h"
 
 static void run_write(struct spt_run_hooks hooks, bool to_stderr, str text) {
@@ -112,15 +115,46 @@ STATUS static enum status run_logging(struct spt_run_hooks hooks, const struct s
     return status_ok;
 }
 
+// spt's one copy in the world's process (FP-17).
+static atomic_bool run_world_open;
+
+// The one copy claimed: one-copy's lock for a process of its own (w nullptr), else the process's.
+static bool run_claim_here(struct spt_run_hooks hooks, struct lang_world *w, struct one_copy_lock *lock) {
+    if (w == nullptr) return run_claim(hooks, lock);
+    if (!atomic_exchange(&run_world_open, true)) return true;
+    run_write(hooks, true, STR("spt is already open\n"));
+    return false;
+}
+
+static void run_release(struct lang_world *w, struct one_copy_lock *lock) {
+    if (w == nullptr) one_copy_drop(lock);
+    else atomic_store(&run_world_open, false);
+}
+
+// Whether the world's run restores: asked (--restore), or its save says spt was open.
+static bool run_restores(bool restore, struct lang_world *w, str path) {
+    if (restore || w == nullptr) return restore;
+    bool open = false;
+    struct error err;
+    if (spt_saved_open(path, &open, alloc_heap(), &err) != status_ok) {
+        spt_log(spt_log_error, "Failed to read the save: %s", err.text);
+        return false;
+    }
+    return open;
+}
+
 // run_app with the configs: the app started, attached and run until it stops. The configs'
 // warnings go to the log once it is open (the Rust's came before its log, so they went nowhere).
+// w is its World in the world (nullptr in a process of its own), places the world's run's.
 static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs,
-                   const struct platform_buf_list *warnings, bool restore) {
+                   const struct platform_buf_list *warnings, bool restore, struct lang_world *w,
+                   const struct spt_run_places *places) {
     struct one_copy_lock lock;
-    if (!run_claim(hooks, &lock)) return 1;
+    if (!run_claim_here(hooks, w, &lock)) return 1;
     struct error err;
-    if (run_logging(hooks, configs, &err) != status_ok) {
-        one_copy_drop(&lock);
+    // in the world spt_log's lines are the world's log's already
+    if (w == nullptr && run_logging(hooks, configs, &err) != status_ok) {
+        run_release(w, &lock);
         struct buf why;
         buf_init(&why, alloc_heap());
         buf_format(&why, "failed to initialize application's logging: %s", err.text);
@@ -137,18 +171,23 @@ static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs
         spt_log(spt_log_warn, "%.*s", (int)warnings->items[i].len, warnings->items[i].ptr);
     }
     struct spt_app app;
-    spt_app_init(&app, configs, alloc_heap());
-    if (spt_app_save(&app, STR(""), restore, &err) != status_ok) {
+    if (places != nullptr && places->relay.len > 0) {
+        spt_app_init_at(&app, configs, places->relay, places->relay_key, alloc_heap());
+    } else {
+        spt_app_init(&app, configs, alloc_heap());
+    }
+    str path = places != nullptr ? places->save : STR("");
+    if (spt_app_save(&app, path, run_restores(restore, w, path), &err) != status_ok) {
         spt_log(spt_log_error, "Failed to open the save: %s", err.text);
     }
     struct spt_cli_server server = {0};
     struct spt_app_hooks app_hooks = {.start_socket = spt_cli_start_socket, .ctx = &server};
     enum status s = spt_app_start(&app, app_hooks, &err);
     if (s == status_ok) s = spt_app_attach(&app, &err);
-    if (s == status_ok) s = spt_app_run(&app, &err);
+    if (s == status_ok) s = w == nullptr ? spt_app_run(&app, &err) : spt_app_run_in(&app, w, &err);
     spt_cli_server_stop(&server);
     spt_app_drop(&app);
-    one_copy_drop(&lock);
+    run_release(w, &lock);
     return s == status_ok ? 0 : run_failed(hooks, error_text(&err));
 }
 
@@ -186,7 +225,9 @@ STATUS static enum status run_overrides(const struct spt_cli_line *line, struct 
     return status_ok;
 }
 
-int spt_run(size_t count, const str *args, struct spt_run_hooks hooks) {
+// spt_run, or spt_run_world with w and places.
+static int run_main(size_t count, const str *args, struct spt_run_hooks hooks, struct lang_world *w,
+                    const struct spt_run_places *places) {
     // entry's --restore, wherever it is, isn't clap's
     bool restore = false;
     str *kept = ALLOC(alloc_heap(), str, count > 0 ? count : 1);
@@ -235,7 +276,7 @@ int spt_run(size_t count, const str *args, struct spt_run_hooks hooks) {
             }
             spt_cli_output_drop(&out);
         } else {
-            code = run_app(hooks, &configs, &warnings, restore);
+            code = run_app(hooks, &configs, &warnings, restore, w, places);
         }
         platform_buf_list_drop(&warnings);
     }
@@ -243,4 +284,38 @@ int spt_run(size_t count, const str *args, struct spt_run_hooks hooks) {
     spt_cli_line_drop(&line);
     ALLOC_DROP(alloc_heap(), kept, count > 0 ? count : 1);
     return code;
+}
+
+int spt_run(size_t count, const str *args, struct spt_run_hooks hooks) {
+    return run_main(count, args, hooks, nullptr, nullptr);
+}
+
+// In the world what spt would print goes to the world's log, a line each.
+static void run_world_write(void *ctx, bool to_stderr, str text) {
+    (void)ctx;
+    while (text.len > 0) {
+        size_t end = 0;
+        while (end < text.len && text.ptr[end] != '\n') end++;
+        if (end > 0) spt_log(to_stderr ? spt_log_error : spt_log_info, "%.*s", (int)end, text.ptr);
+        size_t next = end < text.len ? end + 1 : end;
+        text = (str){&text.ptr[next], text.len - next};
+    }
+}
+
+int spt_run_world(size_t count, const str *args, struct lang_world *w, const struct spt_run_places *places) {
+    return run_main(count, args, (struct spt_run_hooks){.write = run_world_write}, w, places);
+}
+
+// Typed outside the world, what spt prints goes to the process's own stdout and stderr.
+static void run_process_write(void *ctx, bool to_stderr, str text) {
+    (void)ctx;
+    struct error err;
+    // stdout or stderr gone: there's nowhere left to say so
+    (void)(to_stderr ? platform_stderr_write(text, &err) : platform_stdout_write(text, &err));
+}
+
+int spt_world_app(const str *args, size_t count, struct lang_world *w) {
+    // in process exactly when w is the thread's World, as ix/tui's tui_init_native takes it
+    if (w != nullptr && w == lang_world_current()) return spt_run_world(count, args, w, nullptr);
+    return spt_run(count, args, (struct spt_run_hooks){.write = run_process_write});
 }
