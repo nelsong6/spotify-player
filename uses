@@ -7,8 +7,10 @@ ix/netclient
 # ix/platform's header includes ix/logline's.
 ix/logline
 ix/platform
-# Keys, colours and styles.
+# Keys, colours and styles, and the native pane the app draws in (tui_native.h reads
+# ix/language's headers).
 ix/tui
+ix/language
 ix/tcell-types
 ix/uniseg
 # The command palette: fzt's menu over menu.yaml, and the info panel's lines.

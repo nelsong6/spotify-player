@@ -1,0 +1,267 @@
+// The app (app.h): lib.rs's start_app and start_tui, ui::run, event::start_event_handler and the
+// player event watcher.
+//
+// Not as the Rust: the terminal's events are handled on the loop's thread, between its draws, so a
+// key is drawn at once rather than on the next tick, and the page watcher steps in the same loop
+// rather than on a thread that sleeps 100 ms (kb ordos-no-polling-between-our-pieces). The loop
+// returns when the app stops rather than ending the process; the world's move, not this loop,
+// starts a new build (world.rs and release.rs are gone).
+#include "app.h"
+
+#include <stdatomic.h>
+
+#include "buildinfo.h"
+#include "platform/core.h"
+#include "platform/system.h"
+#include "platform/thread.h"
+#include "platform/tty.h"
+#include "problem.h"
+#include "tui_native.h"
+#include "tui_term.h"
+#include "tui_widgets.h"
+#include "ui.h"
+
+// How many lines the logs page keeps (BufferLayer::new(.., 1000)).
+#define APP_LOG_LINES ((size_t)1000)
+// The workers taking the client's requests (the Rust spawned a task a request).
+#define APP_WORKERS ((size_t)4)
+// How often the page watcher steps (start_player_event_watcher's refresh_duration).
+#define APP_WATCH_MS ((uint64_t)100)
+
+static void app_init(struct spt_app *app, const struct spt_configs *configs, struct allocator *a) {
+    *app = (struct spt_app){.a = a, .configs = configs};
+    spt_log_lines_init(&app->logs, APP_LOG_LINES, a);
+    spt_log_keep(&app->logs);
+    spt_state_init(&app->state, configs, a);
+    buf_init(&app->host, a);
+    platform_hostname(&app->host);
+    app->inputs = platform_queue_new(a, sizeof(struct tui_event));
+    platform_mutex_init(&app->screen_lock);
+    platform_buf_list_init(&app->screen_text, a);
+}
+
+static void app_events(struct spt_app *app) {
+    app->events = (struct spt_events){.state = &app->state, .hooks = spt_events_client_hooks(&app->client)};
+    spt_show_saved_radio_page(&app->state);
+}
+
+void spt_app_init(struct spt_app *app, const struct spt_configs *configs, struct allocator *a) {
+    app_init(app, configs, a);
+    spt_client_init(&app->client, &app->state, a);
+    app_events(app);
+}
+
+void spt_app_init_at(struct spt_app *app, const struct spt_configs *configs, str base, str key_path,
+                     struct allocator *a) {
+    app_init(app, configs, a);
+    spt_client_init_at(&app->client, &app->state, base, key_path, a);
+    app_events(app);
+}
+
+// The events still queued, given back.
+static void app_drain(struct spt_app *app) {
+    struct tui_event ev;
+    while (platform_queue_try_recv(app->inputs, &ev)) tui_event_drop(&ev);
+}
+
+void spt_app_drop(struct spt_app *app) {
+    // the screen and play here use the client, so they go first, and the client before the state
+    if (app->has_screen) spt_screen_drop(&app->screen);
+    if (app->has_cast) spt_cast_drop(&app->cast);
+    spt_client_drop(&app->client);
+    spt_events_drop(&app->events);
+    spt_state_drop(&app->state);
+    platform_queue_close(app->inputs);
+    app_drain(app);
+    platform_queue_unref(app->inputs);
+    platform_buf_list_drop(&app->screen_text);
+    platform_mutex_finish(&app->screen_lock);
+    buf_drop(&app->host);
+    spt_log_keep(nullptr);
+    spt_log_lines_drop(&app->logs);
+    *app = (struct spt_app){0};
+}
+
+STATUS enum status spt_app_start(struct spt_app *app, struct spt_app_hooks hooks, struct error *err) {
+    if (spt_client_start(&app->client, APP_WORKERS, err) != status_ok) return status_failed;
+    // a PC shows the library's copy on disk and loads each part when its page opens (the watcher)
+    struct spt_client_request r = {.kind = spt_request_get_current_user};
+    spt_client_send(&app->client, &r);
+    if (hooks.start_socket != nullptr) hooks.start_socket(hooks.ctx, app);
+    return status_ok;
+}
+
+STATUS enum status spt_app_attach(struct spt_app *app, struct error *err) {
+    struct error why;
+    spt_cast_init(&app->cast, app->configs, buildinfo_version(), (struct spt_cast_hooks){0}, app->a);
+    app->has_cast = true;
+    app->events.cast = &app->cast;
+    if (spt_cast_start(&app->cast, &why) != status_ok) {
+        error_set(err, "attach to the session: %s", why.text);
+        return status_failed;
+    }
+    spt_screen_init(&app->screen, &app->state, &app->client, app->a);
+    app->has_screen = true;
+    app->events.screen = &app->screen;
+    if (spt_screen_start(&app->screen, &why) != status_ok) {
+        error_set(err, "follow the shared screen: %s", why.text);
+        return status_failed;
+    }
+    return status_ok;
+}
+
+void spt_app_watch(struct spt_app *app, uint64_t now_ms) {
+    // with no shared screen there's nothing to wait for; the visualization comes with its own file
+    bool settled = !app->has_screen || spt_screen_is_settled(&app->screen);
+    spt_client_page_events(&app->client, settled, false, now_ms);
+}
+
+// --- Drawing ---------------------------------------------------------------------------------------
+
+// One frame (terminal.draw): the app's background, then everything over it; the screen is kept as
+// text. A failure is logged, and the next tick draws again.
+static void app_draw(struct spt_app *app, struct tui_terminal *t) {
+    struct error err;
+    struct tui_frame f;
+    if (tui_terminal_begin(t, &f, &err) != status_ok) {
+        spt_log(spt_log_error, "Failed to render the application: %s", err.text);
+        return;
+    }
+    spt_state_lock(&app->state);
+    struct spt_view v = {.state = &app->state,
+                         .screen = app->has_screen ? &app->screen : nullptr,
+                         .cast = app->has_cast ? &app->cast : nullptr,
+                         .host = buf_str(&app->host),
+                         .logs = &app->logs,
+                         .now_ms = spt_problem_now_ms(),
+                         .mono_ms = platform_timer_ms()};
+    struct tui_block background = tui_block();
+    background.style = spt_theme_app(spt_ui_theme(&v));
+    tui_block_render(&background, f.area, f.buffer);
+    spt_ui_draw(&v, &f);
+    spt_state_unlock(&app->state);
+    struct platform_buf_list rows;
+    platform_buf_list_init(&rows, app->a);
+    spt_ui_screen_text(f.buffer, &rows);
+    platform_mutex_lock(&app->screen_lock);
+    struct platform_buf_list old = app->screen_text;
+    app->screen_text = rows;
+    platform_mutex_unlock(&app->screen_lock);
+    platform_buf_list_drop(&old);
+    if (tui_terminal_end(t, &f, &err) != status_ok) {
+        spt_log(spt_log_error, "Failed to render the application: %s", err.text);
+    }
+}
+
+void spt_app_screen(struct spt_app *app, struct platform_buf_list *out) {
+    platform_mutex_lock(&app->screen_lock);
+    for (size_t i = 0; i < app->screen_text.len; i++) platform_buf_list_push(out, buf_str(&app->screen_text.items[i]));
+    platform_mutex_unlock(&app->screen_lock);
+}
+
+// The console's mouse capture on or off, as the app takes the mouse or leaves it to the terminal.
+static void app_mouse(bool capture) {
+    struct error err;
+    enum status s = capture ? tui_term_enable_mouse_capture(&err) : tui_term_disable_mouse_capture(&err);
+    if (s != status_ok) spt_log(spt_log_error, "Failed to change the mouse capture: %s", err.text);
+}
+
+// --- The loop --------------------------------------------------------------------------------------
+
+STATUS enum status spt_app_loop(struct spt_app *app, struct tui_terminal *t, bool console, struct error *err) {
+    // the first orientation is the terminal's, as the Rust's UI state starts with
+    struct tui_size size;
+    if (tui_terminal_size(t, &size, err) != status_ok) return status_failed;
+    spt_state_lock(&app->state);
+    app->state.ui.orientation = spt_orientation_from_size(size.width, size.height);
+    spt_state_unlock(&app->state);
+    uint64_t refresh = app->configs->app.app_refresh_duration_in_ms;
+    for (;;) {
+        spt_state_lock(&app->state);
+        bool running = app->state.ui.is_running;
+        bool mouse = spt_ui_takes_mouse(&app->state.ui);
+        spt_state_unlock(&app->state);
+        if (!running) return status_ok;
+        if (console && mouse != app->mouse_captured) {
+            app->mouse_captured = mouse;
+            app_mouse(mouse);
+        }
+        uint64_t now = platform_timer_ms();
+        if (app->last_watch_ms == 0 || now - app->last_watch_ms >= APP_WATCH_MS) {
+            app->last_watch_ms = now;
+            spt_app_watch(app, now);
+        }
+        app_draw(app, t);
+        // within APP_WATCH_MS of the last step, by the check above
+        uint64_t until_watch = app->last_watch_ms + APP_WATCH_MS - now;
+        struct tui_event ev;
+        enum platform_recv got = platform_queue_recv_ms(app->inputs, &ev, refresh < until_watch ? refresh : until_watch);
+        if (got == platform_recv_closed) return status_ok;
+        if (got == platform_recv_got) {
+            spt_events_handle(&app->events, &ev, platform_timer_ms());
+            tui_event_drop(&ev);
+        }
+    }
+}
+
+// --- The terminal ----------------------------------------------------------------------------------
+
+struct app_reader {
+    struct platform_queue *inputs;
+    atomic_bool stop;
+};
+
+// The terminal's events onto the loop's queue (start_event_handler's crossterm::event::read).
+static void app_read(void *arg) {
+    struct app_reader *r = arg;
+    for (;;) {
+        bool ready = false;
+        struct error err;
+        if (tui_event_poll(UINT64_MAX, &ready, &err) != status_ok) {
+            spt_log(spt_log_error, "Failed to read the terminal's events: %s", err.text);
+            return;
+        }
+        if (atomic_load(&r->stop)) return;
+        if (!ready) continue;
+        struct tui_event ev;
+        if (tui_event_read(&ev, &err) != status_ok) {
+            spt_log(spt_log_error, "Failed to read the terminal's events: %s", err.text);
+            return;
+        }
+        if (!platform_queue_send(r->inputs, &ev)) tui_event_drop(&ev);
+    }
+}
+
+STATUS enum status spt_app_run(struct spt_app *app, struct error *err) {
+    struct tui_terminal t;
+    struct tui_escape_backend backend;
+    struct error why;
+    if (tui_init_native(&t, &backend, app->a, &why) != status_ok) {
+        error_set(err, "initialize terminal: %s", why.text);
+        tui_restore();
+        return status_failed;
+    }
+    // a native pane has no console: its clicks come as messages, and there's no capture to change
+    bool console = platform_tty_stdout_is_terminal();
+    if (console) {
+        app_mouse(true);
+        app->mouse_captured = true;
+    }
+    if (tui_terminal_clear(&t, &why) != status_ok) spt_log(spt_log_error, "Failed to clear the terminal: %s", why.text);
+    struct app_reader reader = {.inputs = app->inputs};
+    atomic_store(&reader.stop, false);
+    struct platform_thread *thread = nullptr;
+    enum status s = platform_thread_start(app_read, &reader, 0, "terminal-event-handler", &thread, err);
+    if (s == status_ok) {
+        s = spt_app_loop(app, &t, console, err);
+        atomic_store(&reader.stop, true);
+        tui_event_wake();
+        platform_thread_join(thread);
+    }
+    app_drain(app);
+    if (console && app->mouse_captured) app_mouse(false);
+    tui_restore();
+    tui_terminal_drop(&t);
+    tui_escape_backend_drop(&backend);
+    return s;
+}
