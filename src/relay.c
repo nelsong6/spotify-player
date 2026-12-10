@@ -55,6 +55,7 @@ void spt_relay_drop(struct spt_relay *r) {
     buf_drop(&r->base);
     buf_drop(&r->key_path);
     buf_drop(&r->key);
+    platform_mutex_finish(&r->lock);
     *r = (struct spt_relay){0};
 }
 

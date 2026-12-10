@@ -135,7 +135,7 @@ struct spt_memory_caches {
     struct spt_cache context; // spt_context, by the context's URI
     struct spt_cache search;  // spt_search_entry, by the query
     struct spt_cache lyrics;  // spt_lyrics, by the track's URI
-    struct spt_cache genres;  // spt_genres, by the artist's id
+    struct spt_cache genres;  // spt_genres, by the artist's name
 };
 
 void spt_memory_caches_init(struct spt_memory_caches *c, struct allocator *a);
