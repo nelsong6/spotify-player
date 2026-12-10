@@ -664,7 +664,7 @@ static void info_drawn(uint16_t columns, uint16_t height, struct buf *out) {
     platform_buf_list_init(&values, alloc_heap());
     platform_buf_list_init(&text, alloc_heap());
     platform_buf_list_push(&labels, STR("Repo"));
-    platform_buf_list_push(&values, STR("ordos/spotify-player"));
+    platform_buf_list_push(&values, STR("ix/spotify-player"));
     platform_buf_list_push(&labels, STR("Installed"));
     platform_buf_list_push(&values, STR(INFO_PATH));
     spt_ui_info_text(&labels, &values, &text);
@@ -702,7 +702,7 @@ static void info(void) {
     struct buf screen;
     buf_init(&screen, alloc_heap());
     info_drawn(120, 30, &screen);
-    CHECK(holds(buf_str(&screen), STR("Repo       ordos/spotify-player")));
+    CHECK(holds(buf_str(&screen), STR("Repo       ix/spotify-player")));
     CHECK(holds(buf_str(&screen), STR("Installed  " INFO_PATH)));
     CHECK(holds(buf_str(&screen), STR(INFO_HINT)));
     buf_drop(&screen);
