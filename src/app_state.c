@@ -5,6 +5,9 @@ void spt_state_init(struct spt_state *s, const struct spt_configs *configs, stru
     *s = (struct spt_state){.a = a, .configs = configs};
     platform_mutex_init(&s->lock);
     spt_ui_state_init(&s->ui, a);
+    // the theme app.toml names, else the default (always the first)
+    s->ui.theme = spt_theme_find(&configs->theme, buf_str(&configs->app.theme));
+    if (s->ui.theme == nullptr && configs->theme.themes.len > 0) s->ui.theme = &configs->theme.themes.items[0];
     spt_player_state_init(&s->player, a);
     spt_app_data_init(&s->data, buf_str(&configs->cache_folder), a);
     struct buf path;

@@ -10,6 +10,8 @@
 #include "config.h"
 #include "decl.h"
 #include "model.h"
+#include "platform/text.h"
+#include "tui.h"
 
 // --- Windows -----------------------------------------------------------------------------------------
 
@@ -435,6 +437,17 @@ struct spt_ui_state {
     // A count before a key (5j), or none.
     bool has_count;
     size_t count_prefix;
+    // The theme drawn with, one of the configs' (the theme list moves it as it previews each).
+    const struct spt_theme *theme;
+    // The keys pressed so far toward a keymap's sequence.
+    struct spt_key_sequence input;
+    // Where the progress bar was last drawn, for a click to seek.
+    struct tui_rect progress_bar;
+    // The theme list's themes by name, the current one first, or the output list's outputs.
+    struct platform_buf_list local_items;
+    // The info panel's lines: each label, and its value at the same index.
+    struct platform_buf_list info_labels;
+    struct platform_buf_list info_values;
 };
 
 void spt_ui_state_init(struct spt_ui_state *ui, struct allocator *a);

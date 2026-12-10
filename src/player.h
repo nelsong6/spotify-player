@@ -24,6 +24,11 @@ struct spt_playable {
     struct spt_episode episode;
     struct buf name;
     struct buf uri; // empty when it has no id
+    // What the playback window shows besides: a track's number on its album, whether an episode is
+    // explicit, and its show's publisher.
+    uint32_t track_number;
+    bool episode_explicit;
+    struct buf publisher;
 };
 
 // Reads a PlayableItem (untagged: a FullTrack, a FullEpisode, or anything else).
@@ -92,6 +97,9 @@ void spt_playback_metadata_drop(struct spt_playback_metadata *m);
 
 struct spt_player_state {
     struct allocator *a;
+    // Whether a playback was ever read (Spotify's answer may be none): before, the window shows
+    // it loading.
+    bool playback_fetched;
     bool has_playback;
     struct spt_playback playback;
     uint64_t playback_updated_ms; // the monotonic clock when the playback was read

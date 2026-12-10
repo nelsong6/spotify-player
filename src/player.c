@@ -19,7 +19,14 @@ void spt_playable_from_json(yyjson_val *item, struct spt_playable *out, struct a
     *out = (struct spt_playable){.kind = spt_playable_unknown};
     buf_init(&out->name, a);
     buf_init(&out->uri, a);
+    buf_init(&out->publisher, a);
     buf_put(&out->name, val_str(yyjson_obj_get(item, "name")));
+    yyjson_val *number = yyjson_obj_get(item, "track_number");
+    if (yyjson_is_uint(number) && yyjson_get_uint(number) <= UINT32_MAX) {
+        out->track_number = (uint32_t)yyjson_get_uint(number);
+    }
+    out->episode_explicit = yyjson_get_bool(yyjson_obj_get(item, "explicit"));
+    buf_put(&out->publisher, val_str(yyjson_obj_get(yyjson_obj_get(item, "show"), "publisher")));
     str type = val_str(yyjson_obj_get(item, "type"));
     if (str_eq(type, STR("track")) && spt_track_from_api(item, 0, &out->track, a)) {
         out->kind = spt_playable_track;
@@ -35,6 +42,7 @@ void spt_playable_drop(struct spt_playable *p) {
     if (p->kind == spt_playable_episode) decl_drop(&spt_episode_decl, &p->episode);
     buf_drop(&p->name);
     buf_drop(&p->uri);
+    buf_drop(&p->publisher);
     *p = (struct spt_playable){0};
 }
 
@@ -160,10 +168,11 @@ void spt_player_state_drop(struct spt_player_state *p) {
 void spt_player_set_playback(struct spt_player_state *p, bool has, struct spt_playback *playback, uint64_t now_ms) {
     if (p->has_playback) spt_playback_drop(&p->playback);
     p->has_playback = has;
+    p->playback_fetched = true;
+    p->playback_updated_ms = now_ms;
     if (has) {
         p->playback = *playback;
         *playback = (struct spt_playback){0};
-        p->playback_updated_ms = now_ms;
     }
 }
 

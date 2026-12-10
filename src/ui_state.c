@@ -675,10 +675,16 @@ void spt_ui_state_init(struct spt_ui_state *ui, struct allocator *a) {
     *ui = (struct spt_ui_state){.a = a, .is_running = true, .mouse_capture = true};
     ui->orientation = spt_orientation_horizontal;
     spt_page_new_library(DECL_PUSH(ui->screen.history, a));
+    platform_buf_list_init(&ui->local_items, a);
+    platform_buf_list_init(&ui->info_labels, a);
+    platform_buf_list_init(&ui->info_values, a);
 }
 
 void spt_ui_state_drop(struct spt_ui_state *ui) {
     decl_drop(&spt_screen_decl, &ui->screen);
+    platform_buf_list_drop(&ui->local_items);
+    platform_buf_list_drop(&ui->info_labels);
+    platform_buf_list_drop(&ui->info_values);
     *ui = (struct spt_ui_state){0};
 }
 
