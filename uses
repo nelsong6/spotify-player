@@ -1,0 +1,14 @@
+# The components spotify-player builds with (pipeline-templates suites/c/uses.mjs, ORD-154): one owner/repo a line.
+ix/base
+# app.toml, keymap.toml and theme.toml, read and written with ix/decl.
+ix/decl
+# ix/platform's header includes ix/logline's.
+ix/logline
+ix/platform
+# Keys, colours and styles.
+ix/tui
+ix/tcell-types
+ix/uniseg
+# Outside code, by its name on the world's list (ix/ix release/outside.pin).
+tomlc17
+yyjson

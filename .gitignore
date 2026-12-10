@@ -26,3 +26,5 @@ NOTES*
 .idea
 
 *.DS_Store
+# Ammon's build folder (the C port, ORD-593)
+/out/
