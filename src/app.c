@@ -33,6 +33,9 @@ static void app_init(struct spt_app *app, const struct spt_configs *configs, str
     spt_log_lines_init(&app->logs, APP_LOG_LINES, a);
     spt_log_keep(&app->logs);
     spt_state_init(&app->state, configs, a);
+    // shown from the start when app.toml says so (VisBands::default), until the shared screen says
+    app->state.ui.screen.visualization = configs->app.enable_audio_visualization;
+    spt_viz_init(&app->viz, a, configs->app.enable_audio_visualization);
     buf_init(&app->host, a);
     platform_hostname(&app->host);
     app->inputs = platform_queue_new(a, sizeof(struct tui_event));
@@ -70,6 +73,8 @@ void spt_app_drop(struct spt_app *app) {
     // the screen and play here use the client, so they go first, and the client before the state
     if (app->has_screen) spt_screen_drop(&app->screen);
     if (app->has_cast) spt_cast_drop(&app->cast);
+    // the cast's threads fed it, so it goes after them
+    spt_viz_drop(&app->viz);
     spt_client_drop(&app->client);
     spt_events_drop(&app->events);
     spt_state_drop(&app->state);
@@ -95,7 +100,9 @@ STATUS enum status spt_app_start(struct spt_app *app, struct spt_app_hooks hooks
 
 STATUS enum status spt_app_attach(struct spt_app *app, struct error *err) {
     struct error why;
-    spt_cast_init(&app->cast, app->configs, buildinfo_version(), (struct spt_cast_hooks){0}, app->a);
+    struct spt_cast_hooks hooks = {
+        .vis_push = spt_viz_feed_push, .vis_stop = spt_viz_feed_stop, .ctx = &app->viz.feed};
+    spt_cast_init(&app->cast, app->configs, buildinfo_version(), hooks, app->a);
     app->has_cast = true;
     app->events.cast = &app->cast;
     if (spt_cast_start(&app->cast, &why) != status_ok) {
@@ -117,9 +124,12 @@ STATUS enum status spt_app_save(struct spt_app *app, str path, bool restore, str
 }
 
 void spt_app_watch(struct spt_app *app, uint64_t now_ms) {
-    // with no shared screen there's nothing to wait for; the visualization comes with its own file
+    // with no shared screen there's nothing to wait for
     bool settled = !app->has_screen || spt_screen_is_settled(&app->screen);
-    spt_client_page_events(&app->client, settled, false, now_ms);
+    spt_state_lock(&app->state);
+    bool shown = app->state.ui.screen.visualization;
+    spt_state_unlock(&app->state);
+    spt_client_page_events(&app->client, settled, shown, now_ms);
 }
 
 // --- Drawing ---------------------------------------------------------------------------------------
@@ -137,6 +147,8 @@ static void app_draw(struct spt_app *app, struct tui_terminal *t) {
     struct spt_view v = {.state = &app->state,
                          .screen = app->has_screen ? &app->screen : nullptr,
                          .cast = app->has_cast ? &app->cast : nullptr,
+                         .visualization = app->state.ui.screen.visualization,
+                         .viz = &app->viz,
                          .host = buf_str(&app->host),
                          .logs = &app->logs,
                          .now_ms = spt_problem_now_ms(),

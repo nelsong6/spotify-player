@@ -12,6 +12,7 @@
 #include "events.h"
 #include "saved.h"
 #include "screen_pc.h"
+#include "viz.h"
 #include "tui.h"
 #include "utils.h"
 
@@ -33,6 +34,8 @@ struct spt_app {
     struct spt_state state;
     struct spt_client client;
     // Play here and the shared screen, once spt_app_attach has started them.
+    // The visualization's bands, fed by the cast with what this PC played, and the ASCII cover.
+    struct spt_viz viz;
     struct spt_cast cast;
     bool has_cast;
     struct spt_screen_link screen;

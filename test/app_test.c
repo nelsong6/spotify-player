@@ -75,6 +75,19 @@ static void push_resize(struct spt_app *app, uint16_t width, uint16_t height) {
     CHECK(platform_queue_send(app->inputs, &ev));
 }
 
+// Whether a row of the screen last drawn holds text, without printing the screen when it doesn't.
+static bool screen_shows_quietly(struct spt_app *app, const char *text) {
+    struct platform_buf_list rows;
+    platform_buf_list_init(&rows, alloc_heap());
+    spt_app_screen(app, &rows);
+    bool found = false;
+    for (size_t i = 0; i < rows.len && !found; i++) {
+        found = str_find(buf_str(&rows.items[i]), str_from(text)) < rows.items[i].len;
+    }
+    platform_buf_list_drop(&rows);
+    return found;
+}
+
 // Whether a row of the screen last drawn holds text.
 static bool screen_shows(struct spt_app *app, const char *text) {
     struct platform_buf_list rows;
@@ -207,11 +220,38 @@ static void events_between_draws(void) {
     buf_drop(&path);
 }
 
+// With app.toml's enable_audio_visualization the visualization is up from the start, over the
+// library, which waits until it's switched off; the bars' analyzer is told it's shown.
+static void visualization_first(void) {
+    ROUTES({"GET /v1/me/", 200, "{\"id\":\"someone\",\"display_name\":\"Some One\",\"type\":\"user\"}"});
+    configs.app.enable_audio_visualization = true;
+    struct spt_app app;
+    spt_app_init_at(&app, &configs, buf_str(&base), buf_str(&key_path), alloc_heap());
+    struct error err;
+    struct tui_test_backend backend;
+    tui_test_backend_init(&backend, alloc_heap(), 100, 30);
+    struct tui_terminal terminal;
+    CHECK(tui_terminal_init(&terminal, alloc_heap(), &backend.base, (struct tui_viewport){0}, &err) == status_ok);
+    push_resize(&app, 100, 30);
+    platform_queue_close(app.inputs);
+    CHECK(spt_app_loop(&app, &terminal, false, &err) == status_ok);
+    CHECK(screen_shows(&app, " Visualization "));
+    CHECK(!screen_shows_quietly(&app, "Playlists"));
+    CHECK(spt_viz_bands_enabled(&app.viz.bands));
+    CHECK(!app.client.library_loaded);
+    tui_terminal_drop(&terminal);
+    tui_test_backend_drop(&backend);
+    spt_app_drop(&app);
+    CHECK(fake_log_is(""));
+    configs.app.enable_audio_visualization = false;
+}
+
 int main(void) {
     fake_start();
     configs_up();
     runs();
     events_between_draws();
+    visualization_first();
     configs_down();
     fake_stop();
     spt_problems_finish();
