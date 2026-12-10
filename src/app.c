@@ -1,19 +1,16 @@
 // The app (app.h): lib.rs's start_app and start_tui, ui::run, event::start_event_handler and the
 // player event watcher.
 //
-// Not as the Rust: the terminal's events are handled on the loop's thread, between its draws, so a
-// key is drawn at once rather than on the next tick, and the page watcher steps in the same loop
-// rather than on a thread that sleeps 100 ms (kb ordos-no-polling-between-our-pieces). The loop
-// returns when the app stops rather than ending the process; the world's move, not this loop,
-// starts a new build (world.rs and release.rs are gone).
+// Not as the Rust: the terminal's events are read and handled on the loop's thread, between its
+// draws, so a key is drawn at once rather than on the next tick, and the page watcher steps in the
+// same loop rather than on a thread that sleeps 100 ms (kb ordos-no-polling-between-our-pieces).
+// The loop returns when the app stops rather than ending the process; the world's move, not this
+// loop, starts a new build (world.rs and release.rs are gone).
 #include "app.h"
-
-#include <stdatomic.h>
 
 #include "buildinfo.h"
 #include "platform/core.h"
 #include "platform/system.h"
-#include "platform/thread.h"
 #include "platform/tty.h"
 #include "problem.h"
 #include "tui_native.h"
@@ -194,7 +191,51 @@ static void app_mouse(bool capture) {
 
 // --- The loop --------------------------------------------------------------------------------------
 
-STATUS enum status spt_app_loop(struct spt_app *app, struct tui_terminal *t, bool console, struct error *err) {
+// Where the loop's events come from: the tests' queue (spt_app_loop), or the terminal, read on the
+// loop's own thread (ix/tui's reader is the thread's that opened the pane, ORD-658).
+enum app_source : uint8_t {
+    app_from_queue,
+    app_from_terminal,
+};
+
+// What waiting for the next event gave.
+enum app_got : uint8_t {
+    app_got_none,
+    app_got_event,
+    app_got_end,
+};
+
+static enum app_got app_next_queue(struct spt_app *app, uint64_t wait_ms, struct tui_event *ev) {
+    enum platform_recv got = platform_queue_recv_ms(app->inputs, ev, wait_ms);
+    if (got == platform_recv_closed) return app_got_end;
+    return got == platform_recv_got ? app_got_event : app_got_none;
+}
+
+// The terminal's next event within wait_ms (start_event_handler's crossterm::event::read). In the
+// one process a failure is the pane's channel ending (entry stopped spt, or the world ended): the
+// end. Anywhere else it is the error.
+STATUS static enum status app_next_terminal(struct spt_app *app, uint64_t wait_ms, struct tui_event *ev,
+                                            enum app_got *got, struct error *err) {
+    *got = app_got_none;
+    bool ready = false;
+    struct error why;
+    enum status s = tui_event_poll(wait_ms, &ready, &why);
+    if (s == status_ok && ready) s = tui_event_read(ev, &why);
+    if (s != status_ok) {
+        if (app->world != nullptr) {
+            spt_log(spt_log_info, "The pane has ended: %s", why.text);
+            *got = app_got_end;
+            return status_ok;
+        }
+        error_set(err, "read the terminal's events: %s", why.text);
+        return status_failed;
+    }
+    if (ready) *got = app_got_event;
+    return status_ok;
+}
+
+STATUS static enum status app_loop(struct spt_app *app, struct tui_terminal *t, bool console,
+                                   enum app_source source, struct error *err) {
     // the first orientation is the terminal's, as the Rust's UI state starts with
     struct tui_size size;
     if (tui_terminal_size(t, &size, err) != status_ok) return status_failed;
@@ -203,6 +244,8 @@ STATUS enum status spt_app_loop(struct spt_app *app, struct tui_terminal *t, boo
     spt_state_unlock(&app->state);
     uint64_t refresh = app->configs->app.app_refresh_duration_in_ms;
     for (;;) {
+        // a busy loop's stopping spot: a move holds spt here, between two turns
+        if (app->world != nullptr) lang_world_turn(app->world);
         spt_state_lock(&app->state);
         bool running = app->state.ui.is_running;
         bool mouse = spt_ui_takes_mouse(&app->state.ui);
@@ -220,10 +263,16 @@ STATUS enum status spt_app_loop(struct spt_app *app, struct tui_terminal *t, boo
         app_draw(app, t);
         // within APP_WATCH_MS of the last step, by the check above
         uint64_t until_watch = app->last_watch_ms + APP_WATCH_MS - now;
+        uint64_t wait = refresh < until_watch ? refresh : until_watch;
         struct tui_event ev;
-        enum platform_recv got = platform_queue_recv_ms(app->inputs, &ev, refresh < until_watch ? refresh : until_watch);
-        if (got == platform_recv_closed) return status_ok;
-        if (got == platform_recv_got) {
+        enum app_got got = app_got_none;
+        if (source == app_from_queue) {
+            got = app_next_queue(app, wait, &ev);
+        } else if (app_next_terminal(app, wait, &ev, &got, err) != status_ok) {
+            return status_failed;
+        }
+        if (got == app_got_end) return status_ok;
+        if (got == app_got_event) {
             spt_events_handle(&app->events, &ev, platform_timer_ms());
             tui_event_drop(&ev);
             // the stopping spot after a change: `q` writes spt closed, so entry doesn't start it again
@@ -232,33 +281,11 @@ STATUS enum status spt_app_loop(struct spt_app *app, struct tui_terminal *t, boo
     }
 }
 
-// --- The terminal ----------------------------------------------------------------------------------
-
-struct app_reader {
-    struct platform_queue *inputs;
-    atomic_bool stop;
-};
-
-// The terminal's events onto the loop's queue (start_event_handler's crossterm::event::read).
-static void app_read(void *arg) {
-    struct app_reader *r = arg;
-    for (;;) {
-        bool ready = false;
-        struct error err;
-        if (tui_event_poll(UINT64_MAX, &ready, &err) != status_ok) {
-            spt_log(spt_log_error, "Failed to read the terminal's events: %s", err.text);
-            return;
-        }
-        if (atomic_load(&r->stop)) return;
-        if (!ready) continue;
-        struct tui_event ev;
-        if (tui_event_read(&ev, &err) != status_ok) {
-            spt_log(spt_log_error, "Failed to read the terminal's events: %s", err.text);
-            return;
-        }
-        if (!platform_queue_send(r->inputs, &ev)) tui_event_drop(&ev);
-    }
+STATUS enum status spt_app_loop(struct spt_app *app, struct tui_terminal *t, bool console, struct error *err) {
+    return app_loop(app, t, console, app_from_queue, err);
 }
+
+// --- The terminal ----------------------------------------------------------------------------------
 
 STATUS enum status spt_app_run(struct spt_app *app, struct error *err) {
     struct tui_terminal t;
@@ -276,20 +303,39 @@ STATUS enum status spt_app_run(struct spt_app *app, struct error *err) {
         app->mouse_captured = true;
     }
     if (tui_terminal_clear(&t, &why) != status_ok) spt_log(spt_log_error, "Failed to clear the terminal: %s", why.text);
-    struct app_reader reader = {.inputs = app->inputs};
-    atomic_store(&reader.stop, false);
-    struct platform_thread *thread = nullptr;
-    enum status s = platform_thread_start(app_read, &reader, 0, "terminal-event-handler", &thread, err);
-    if (s == status_ok) {
-        s = spt_app_loop(app, &t, console, err);
-        atomic_store(&reader.stop, true);
-        tui_event_wake();
-        platform_thread_join(thread);
-    }
-    app_drain(app);
+    enum status s = app_loop(app, &t, console, app_from_terminal, err);
     if (console && app->mouse_captured) app_mouse(false);
     tui_restore();
     tui_terminal_drop(&t);
     tui_escape_backend_drop(&backend);
+    return s;
+}
+
+STATUS enum status spt_app_run_in(struct spt_app *app, struct lang_world *w, struct error *err) {
+    struct tui_native *n = nullptr;
+    bool taken = false;
+    struct error why;
+    if (tui_native_in(lang_world_allocator(w), w, &n, &taken, &why) != status_ok) {
+        error_set(err, "open its pane: %s", why.text);
+        return status_failed;
+    }
+    if (!taken) {
+        error_set(err, "open its pane: the world gave spt no native pane");
+        return status_failed;
+    }
+    struct tui_terminal t;
+    enum status s = tui_terminal_init(&t, app->a, tui_native_backend(n),
+                                      (struct tui_viewport){.kind = tui_viewport_fullscreen}, err);
+    if (s == status_ok) {
+        app->world = w;
+        if (tui_terminal_clear(&t, &why) != status_ok) {
+            spt_log(spt_log_error, "Failed to clear the terminal: %s", why.text);
+        }
+        s = app_loop(app, &t, false, app_from_terminal, err);
+        app->world = nullptr;
+        tui_terminal_drop(&t);
+    }
+    // hangs up, and the thread's events are the console's again
+    tui_native_free(n);
     return s;
 }

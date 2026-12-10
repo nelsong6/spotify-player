@@ -1,8 +1,8 @@
 // spotify-player's app (lib.rs start_app and start_tui, ui::run, event::start_event_handler,
 // client::start_player_event_watcher): the state, the client and its requests, play here and the
 // shared screen, and the terminal's loop that takes keys and draws. It is the seam between the app
-// and whoever hosts it: main.c's process entry now, the core's app table later (ORD-698), so it
-// assumes no process of its own. The world's move replaces world.rs and release.rs (ORD-593).
+// and whoever hosts it: main.c's process, or the world's app table (spotify_player.h, ORD-698), so
+// it assumes no process of its own. The world's move replaces world.rs and release.rs (ORD-593).
 #ifndef SPT_APP_H
 #define SPT_APP_H
 
@@ -14,6 +14,7 @@
 #include "saved.h"
 #include "screen_pc.h"
 #include "viz.h"
+#include "language.h"
 #include "tui.h"
 #include "utils.h"
 
@@ -47,8 +48,12 @@ struct spt_app {
     // Its save, once spt_app_save has opened it (saved.h).
     struct spt_saving save;
     struct buf host; // this machine's name, as the PC list names it
-    // The terminal's events, for the loop (struct tui_event).
+    // The events spt_app_loop takes (struct tui_event): the tests' (spt_app_run reads the
+    // terminal's on the loop's thread).
     struct platform_queue *inputs;
+    // Its World in the one process, which its pane's channel is opened on and whose turn is the
+    // loop's stopping spot for a move; nullptr in a process of its own.
+    struct lang_world *world;
     // The page watcher's last step, on the monotonic clock.
     uint64_t last_watch_ms;
     bool mouse_captured;
@@ -85,9 +90,17 @@ void spt_app_watch(struct spt_app *app, uint64_t now_ms);
 // every 100 ms, until the app stops running or inputs is closed. console says t is the console,
 // whose mouse capture follows the app's.
 STATUS enum status spt_app_loop(struct spt_app *app, struct tui_terminal *t, bool console, struct error *err);
-// Takes the terminal (ix/tui's native pane, or the console), reads its events on a thread of its
-// own, and runs the loop until the app stops; the terminal is given back on the way out.
+// Takes the terminal (ix/tui's native pane, or the console) and runs the loop until the app stops,
+// reading the terminal's events on this thread between draws; the terminal is given back on the
+// way out.
 STATUS enum status spt_app_run(struct spt_app *app, struct error *err);
+// The same in the one process, on the thread entry started for it (its World w the thread's): it
+// opens a native pane on w, and fails when the world refuses one (spt never takes ix.exe's
+// console). The loop is a busy one, drawing every app_refresh_duration_in_ms, so each turn starts
+// at lang_world_turn, its stopping spot for a move (kb c-world-hangs-designed-out). When the pane's
+// channel ends (entry stopped it, or the world ended) the loop returns: a stop, not a failure, and
+// the save still says open.
+STATUS enum status spt_app_run_in(struct spt_app *app, struct lang_world *w, struct error *err);
 
 // The screen last drawn, a line a row, pushed onto out.
 void spt_app_screen(struct spt_app *app, struct platform_buf_list *out);

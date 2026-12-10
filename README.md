@@ -69,8 +69,10 @@ and fake sessions on loopback (`test/fake_relay.h`); nothing calls Spotify.
 As a component of the world: every pull request runs the C suite (pipeline-templates
 `suites/c`, topic `ci-c`): the build and tests under ASan and UBSan on Windows and Linux,
 LeakSanitizer and ThreadSanitizer on Linux, clang-tidy and the house checker. It ships inside
-ix.exe, an app on a thread of its own started from entry's app table (ORD-698), not as a release
-of its own: the signed `spotify_player-windows-amd64.exe` home-sync installed from this
+ix.exe, an app on a thread of its own started from entry's app table (ORD-698,
+`include/spotify_player.h`'s `spt_world_app`), not as a release of its own. There it draws in a
+native pane, its log is the world's, and a stop or a move leaves it open in its save, so it comes
+back where it was. The signed `spotify_player-windows-amd64.exe` home-sync installed from this
 repository's releases is not built any more, and the installed copy stays the last Rust release
 until the world's birth. `release/assets/` keeps the PCs' shared `app.toml` and `menu.yaml`.
 

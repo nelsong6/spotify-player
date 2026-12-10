@@ -1,6 +1,6 @@
 // spotify-player as its own program (spt), for this repo's builds and a PC without the world's app
-// table yet; in the world, entry starts spt_run on a thread of its own (ORD-698). What a process owns
-// is here: its stdout and stderr, and the log file spt_log's lines go to.
+// table yet; in the world, its app table runs spt_world_app (include/spotify_player.h, ORD-698).
+// What a process owns is here: its stdout and stderr, and the log file spt_log's lines go to.
 #include <logline.h>
 
 #include "platform/core.h"

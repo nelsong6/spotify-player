@@ -19,6 +19,7 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | ----------------------------- | --------------------------------------------------------------------------- |
 | `main.c`                      | The program's `main`: the process's stdout, stderr and log file             |
 | `run.c`                       | `spt_run` (lib.rs's run): command line, folders, configs, subcommand or app |
+| `include/spotify_player.h`    | `spt_world_app`: spt in the world's app table (in process, or typed outside) |
 | `app.c`                       | `spt_app`: start, attach, the loop and its draws; the seam entry calls      |
 | `app_state.c`                 | The shared state (UI, player, library) under one lock                       |
 | `model.c`, `player.c`         | Spotify's model and the playback, read from the Web API's JSON              |
