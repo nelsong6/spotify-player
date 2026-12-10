@@ -381,16 +381,25 @@ To enable [fuzzy search](https://en.wikipedia.org/wiki/Approximate_string_matchi
 - `playback`: Interact with the playback (start a playback, play-pause, next, etc)
 - `search`: Search spotify
 - `like`: Like currently playing track
-- `authenticate`: Authenticate the application
+- `authenticate`: Says there's nothing to sign in to: the [home cast's](#home-cast) session holds the one Spotify sign-in
 - `playlist`: Playlist editing (new, delete, import, fork, etc)
+- `lyrics`: The lyrics of the playing track, or of one by its id or name
+- `features`: The features this build has
+- `quit`: Close the open `spotify_player`
 - `session`: Run the [home cast's](#home-cast) session (`streaming` feature only: the `spotify_player_session` program)
 
 For more details, run `spotify_player -h` or `spotify_player {command} -h`.
 
 **Notes**
 
-- On first use, run `spotify_player authenticate` to authenticate the app.
-- CLI commands communicate with a client socket on port `client_port` (default: `8080`). If no instance is running, a new client is started, which may increase latency.
+- A PC reaches Spotify only through the session's relay, so no command signs in.
+- CLI commands communicate with a client socket on port `client_port` (default: `8080`). If no instance is running, the command makes its own client, which sends its requests through the relay too and may increase latency.
+
+#### Not ported
+
+The C build of `spotify_player` has every command above except:
+
+- `generate`: shell completion scripts, which clap wrote for the Rust build.
 
 #### Scripting
 
