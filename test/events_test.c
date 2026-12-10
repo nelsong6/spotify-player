@@ -1,6 +1,7 @@
 // The terminal's events (event/mod.rs, window.rs, page.rs): keys pressed into the state, with the
 // requests they send, the links they copy and the clipboard they read recorded.
 #include "../src/events.h"
+#include "../src/events_internal.h"
 #include "../src/utils.h"
 #include "platform/core.h"
 #include "platform/file.h"
@@ -16,6 +17,7 @@ struct recorded {
     struct platform_buf_list sent;
     struct buf copied;
     const char *clipboard;
+    struct buf opened; // the last file opened
 };
 
 static struct recorded rec;
@@ -48,6 +50,14 @@ STATUS static enum status record_paste(void *ctx, struct buf *out, struct error 
     return status_ok;
 }
 
+STATUS static enum status record_open(void *ctx, str path, struct error *err) {
+    (void)err;
+    struct recorded *x = ctx;
+    buf_clear(&x->opened);
+    buf_put(&x->opened, path);
+    return status_ok;
+}
+
 static struct spt_events events;
 
 static void state_up(void) {
@@ -66,16 +76,19 @@ static void state_up(void) {
     spt_player_set_playback(&state.player, false, nullptr, platform_timer_ms());
     platform_buf_list_init(&rec.sent, alloc_heap());
     buf_init(&rec.copied, alloc_heap());
+    buf_init(&rec.opened, alloc_heap());
     rec.clipboard = nullptr;
     events = (struct spt_events){
         .state = &state,
-        .hooks = {.send = record_send, .copy = record_copy, .paste = record_paste, .ctx = &rec},
+        .hooks = {.send = record_send, .copy = record_copy, .paste = record_paste, .open = record_open, .ctx = &rec},
     };
 }
 
 static void state_down(void) {
+    spt_events_drop(&events);
     platform_buf_list_drop(&rec.sent);
     buf_drop(&rec.copied);
+    buf_drop(&rec.opened);
     spt_state_drop(&state);
     spt_app_config_drop(&configs.app);
     spt_keymap_config_drop(&configs.keymap);
@@ -447,6 +460,275 @@ static void stable_sort(void) {
     CHECK(sorted);
 }
 
+// --- Popups -------------------------------------------------------------------------------------------------
+
+static void press_code(enum tui_key code) {
+    press_key(tui_key_code(code), 0);
+}
+
+static struct spt_popup *popup(void) {
+    return state.ui.screen.popup.some ? &state.ui.screen.popup.value : nullptr;
+}
+
+// The action list, the playlist list and its query, the confirmation and the library's lists.
+static void popups(void) {
+    state_up();
+    load_user_data();
+    load_playback();
+
+    // the song's actions: a digit runs that action (1 is GoToAlbum), the list's keys move and choose
+    press("a");
+    press("1");
+    CHECK(popup() == nullptr && page_shown() == spt_page_context);
+    CHECK(spt_ui_current_page(&state.ui)->context.value.context_page_type.id.album.some);
+    press("a");
+    press_code(tui_key_down);
+    press_code(tui_key_enter); // GoToAlbum again: the same page, so no new one
+    CHECK(popup() == nullptr);
+    size_t pages = state.ui.screen.history.len;
+    press("a");
+    press_code(tui_key_enter); // GoToArtist: the song has one artist
+    CHECK(state.ui.screen.history.len == pages + 1);
+    CHECK(spt_ui_current_page(&state.ui)->context.value.context_page_type.id.artist.some);
+
+    // add to playlist: the user's own playlists and folders, the chosen one sent the song
+    press("a");
+    press("6");
+    CHECK(popup() != nullptr && popup()->user_playlist_list.value.t.action.add_track.some);
+    press_code(tui_key_enter);
+    CHECK(sent_has(0, "AddPlayableToPlaylist") && sent_has(0, "37i9dQZF1DXcBWIGoYBM5M") &&
+          sent_has(0, "spotify:track:" SONG_ID));
+    CHECK(popup() == nullptr);
+
+    // the playlist list: typing filters it, backspace on an empty query closes it
+    press("up");
+    struct spt_playlist_popup *pp = &popup()->user_playlist_list.value.t;
+    CHECK(pp->action.browse.some);
+    press("ol");
+    CHECK(str_eq(buf_str(&pp->action.browse.value.search_query), STR("ol")));
+    CHECK(pp->list.selected.some && pp->list.selected.value == 0);
+    press_code(tui_key_enter); // the folder Old: the same popup, in it
+    CHECK(pp->action.browse.value.folder_id == 1 && !pp->list.selected.some);
+    press_code(tui_key_backspace);
+    press_code(tui_key_backspace);
+    CHECK(pp->action.browse.value.search_query.len == 0);
+    press_code(tui_key_enter); // Hidden, in the folder
+    CHECK(popup() == nullptr && page_shown() == spt_page_context);
+    CHECK(str_eq(buf_str(&spt_ui_current_page(&state.ui)->context.value.context_page_type.id.playlist.value.id),
+                 STR("1h0CEZCm6IbFTbxThn6Xcs")));
+    press("up");
+    press_code(tui_key_backspace);
+    CHECK(popup() == nullptr);
+
+    // the followed artists and the saved albums: choosing one browses it
+    press("ua");
+    CHECK(popup() != nullptr && popup()->user_followed_artist_list.some);
+    press_code(tui_key_enter);
+    CHECK(str_eq(buf_str(&spt_ui_current_page(&state.ui)->context.value.context_page_type.id.artist.value.id),
+                 STR("0OdUWJ0sBjDrqHygGUXeCF")));
+    press("uA");
+    press_code(tui_key_enter);
+    CHECK(str_eq(buf_str(&spt_ui_current_page(&state.ui)->context.value.context_page_type.id.album.value.id),
+                 STR("0sNOF9WDwhWunNAHPD3Baj")));
+
+    // the confirmation: any key but y closes it, y sends the deletion
+    while (state.ui.screen.history.len > 1) press_code(tui_key_backspace);
+    CHECK(page_shown() == spt_page_library);
+    size_t before = rec.sent.len;
+    press("ga");
+    press("3"); // DeleteFromLibrary on Road Mix
+    CHECK(popup() != nullptr && popup()->confirm_action.some);
+    press("n");
+    CHECK(popup() == nullptr && rec.sent.len == before);
+    press("ga");
+    press("3");
+    press("y");
+    CHECK(popup() == nullptr && sent_has(0, "DeleteFromLibrary") && sent_has(0, "37i9dQZF1DXcBWIGoYBM5M"));
+    state_down();
+}
+
+// Creating a playlist, the search popup, the theme list, the PC list.
+static void popups_local(void) {
+    state_up();
+    load_user_data();
+
+    // N: a name, tab to the description, enter creates it
+    press("N");
+    CHECK(popup() != nullptr && popup()->playlist_create.some);
+    press("Mix");
+    press_code(tui_key_tab);
+    press("new");
+    press_code(tui_key_enter);
+    CHECK(popup() == nullptr && sent_has(0, "\"kind\":\"CreatePlaylist\"") && sent_has(0, "\"text\":\"Mix\"") &&
+          sent_has(0, "\"desc\":\"new\"") && sent_has(0, "\"flag\":false"));
+
+    // the search popup: typing sets the query, other keys are the page's
+    spt_ui_new_search_popup(&state.ui);
+    press_code(tui_key_down);
+    CHECK(popup() != nullptr && selected() == 1);
+    press("ro");
+    CHECK(str_eq(buf_str(&popup()->search.value.query), STR("ro")) && selected() == 0);
+    press_code(tui_key_backspace);
+    press_code(tui_key_backspace);
+    CHECK(popup() != nullptr && popup()->search.value.query.len == 0 && selected() == 0);
+    press_code(tui_key_backspace);
+    CHECK(popup() == nullptr);
+
+    // the theme list: each theme is drawn with as it's selected, esc goes back to the first
+    struct spt_theme dark = {0};
+    spt_event_copy(&spt_theme_decl, &configs.theme.themes.items[0], &dark, alloc_heap());
+    buf_clear(&dark.name);
+    buf_put(&dark.name, STR("dark"));
+    *DECL_PUSH(configs.theme.themes, alloc_heap()) = dark;
+    state.ui.theme = &configs.theme.themes.items[0];
+    press("T");
+    CHECK(state.ui.local_popup == spt_popup_theme_list && state.ui.local_items.len == 2);
+    press_code(tui_key_down);
+    CHECK(state.ui.theme == &configs.theme.themes.items[1]);
+    press_code(tui_key_esc);
+    CHECK(state.ui.local_popup == spt_popup_shared && state.ui.theme == &configs.theme.themes.items[0]);
+    press("T");
+    press_code(tui_key_down);
+    press_code(tui_key_enter);
+    CHECK(state.ui.local_popup == spt_popup_shared && state.ui.theme == &configs.theme.themes.items[1]);
+
+    // the PC list, with no shared screen: its groups, moved through with a count
+    press("P");
+    CHECK(popup() != nullptr && popup()->pc_list.some);
+    press("2");
+    press_code(tui_key_down);
+    CHECK(popup()->pc_list.value.selected.value == 2);
+    press("9");
+    press_code(tui_key_down);
+    CHECK(popup()->pc_list.value.selected.value == 3);
+    press_code(tui_key_esc);
+    CHECK(popup() == nullptr);
+    state_down();
+}
+
+// --- The command palette ------------------------------------------------------------------------------------
+
+static void enter(const char *text) {
+    press(text);
+    press_code(tui_key_enter);
+}
+
+static void write_menu(const char *menu) {
+    struct buf path;
+    buf_init(&path, alloc_heap());
+    platform_path_join(&path, buf_str(&configs.config_folder), STR("menu.yaml"));
+    struct error err;
+    CHECK(platform_file_write(buf_str(&path), str_from(menu), &err) == status_ok);
+    buf_drop(&path);
+}
+
+static void palette(void) {
+    state_up();
+    load_user_data();
+    load_playback();
+    struct buf temp;
+    buf_init(&temp, alloc_heap());
+    platform_temp_dir(&temp);
+    buf_clear(&configs.config_folder);
+    platform_path_join(&configs.config_folder, buf_str(&temp), STR("spt-events-test-palette"));
+    buf_drop(&temp);
+    struct error err;
+    (void)platform_dir_remove_all(buf_str(&configs.config_folder), &err);
+    CHECK(platform_dir_create_all(buf_str(&configs.config_folder), &err) == status_ok);
+
+    // the default menu: a command runs as if its key was pressed
+    press("/");
+    CHECK(popup() != nullptr && popup()->command_palette.value.shown.some);
+    CHECK(str_find(buf_str(&popup()->command_palette.value.shown.value), STR("\"rows\"")) < SIZE_MAX);
+    enter("next track");
+    CHECK(popup() == nullptr && sent_has(0, "\"kind\":\"NextTrack\""));
+
+    // esc closes it
+    press("/");
+    press_code(tui_key_esc);
+    CHECK(popup() == nullptr);
+
+    // a search of Spotify, typed into the palette's prompt
+    press("/");
+    enter("search");
+    CHECK(popup() != nullptr && popup()->command_palette.some);
+    enter("abba");
+    CHECK(popup() == nullptr && page_shown() == spt_page_search);
+    struct spt_search_variant *search = &spt_ui_current_page(&state.ui)->search.value;
+    CHECK(str_eq(buf_str(&search->current_query), STR("abba")) && search->state.focus == spt_search_focus_tracks);
+    CHECK(sent_has(0, "\"kind\":\"Search\"") && sent_has(0, "\"text\":\"abba\""));
+
+    // a filter of the list on screen
+    press("/");
+    enter("filter");
+    enter("road");
+    CHECK(popup() != nullptr && str_eq(buf_str(&popup()->search.value.query), STR("road")));
+    press_code(tui_key_esc);
+
+    // the info panel, which any key closes
+    press("/");
+    enter("info");
+    CHECK(state.ui.local_popup == spt_popup_info && state.ui.info_labels.len == 6);
+    CHECK(str_eq(buf_str(&state.ui.info_labels.items[0]), STR("Repo")));
+    press("x");
+    CHECK(state.ui.local_popup == spt_popup_shared);
+
+    // edit menu: the default menu written to the config folder, then opened
+    press("/");
+    enter("edit menu");
+    CHECK(popup() == nullptr && str_ends_with(buf_str(&rec.opened), STR("menu.yaml")));
+    struct buf written;
+    buf_init(&written, alloc_heap());
+    CHECK(platform_file_read(buf_str(&rec.opened), &written, &err) == status_ok);
+    CHECK(str_find(buf_str(&written), STR("prompt:search")) < written.len);
+    buf_drop(&written);
+
+    // the menu in the config folder, read each time the palette opens
+    write_menu("- {name: \"alpha\", description: \"\", action: \"play:spotify:album:0sNOF9WDwhWunNAHPD3Baj\"}\n"
+               "- {name: \"bravo\", description: \"\", action: \"radio:37i9dQZF1DXcBWIGoYBM5M\"}\n"
+               "- {name: \"charlie\", description: \"\", action: \"action:GoToArtist\"}\n"
+               "- {name: \"delta\", description: \"\", action: \"Nothing\"}\n"
+               "- {name: \"echo\", description: \"\", action: \"play:spotify:artist:0OdUWJ0sBjDrqHygGUXeCF\"}\n");
+    press("/");
+    enter("alpha");
+    CHECK(sent_has(0, "\"kind\":\"StartPlayback\"") && sent_has(0, "\"Album\":\"0sNOF9WDwhWunNAHPD3Baj\"") &&
+          sent_has(0, "\"is_uris\":false"));
+    press("/");
+    enter("bravo");
+    CHECK(sent_has(0, "StartRandomTrackRadio") && sent_has(0, "37i9dQZF1DXcBWIGoYBM5M"));
+    press("/");
+    enter("charlie");
+    CHECK(popup() == nullptr && page_shown() == spt_page_context);
+    // an unknown command or a URI that can't play: logged, and the palette closed
+    size_t before = rec.sent.len;
+    press("/");
+    enter("delta");
+    press("/");
+    enter("echo");
+    CHECK(popup() == nullptr && rec.sent.len == before);
+
+    // a menu fzt can't read: the popup says why, and any key closes it
+    write_menu("- {name: [\n");
+    press("/");
+    CHECK(popup() != nullptr && popup()->command_palette.value.failed.some);
+    CHECK(str_starts_with(buf_str(&popup()->command_palette.value.failed.value), STR("fzt: ")));
+    press("q");
+    CHECK(popup() == nullptr);
+
+    // another PC's palette (a frame this PC didn't draw) closes at a key, its session or not
+    write_menu("- {name: \"alpha\", description: \"\", action: \"NextTrack\"}\n");
+    press("/");
+    CHECK(popup() != nullptr && popup()->command_palette.value.shown.some);
+    struct buf *shown = &popup()->command_palette.value.shown.value;
+    buf_clear(shown);
+    buf_put(shown, STR("{\"rows\":[]}"));
+    press("x");
+    CHECK(popup() == nullptr);
+
+    (void)platform_dir_remove_all(buf_str(&configs.config_folder), &err);
+    state_down();
+}
+
 int main(void) {
     keys();
     mouse_and_resize();
@@ -455,5 +737,8 @@ int main(void) {
     search_page();
     clipboard();
     stable_sort();
+    popups();
+    popups_local();
+    palette();
     return check_end("events_test");
 }

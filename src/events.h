@@ -19,8 +19,13 @@ struct spt_events_hooks {
     // The clipboard: puts text on it, or appends its text to out.
     STATUS enum status (*copy)(void *ctx, str text, struct error *err);
     STATUS enum status (*paste)(void *ctx, struct buf *out, struct error *err);
+    // Opens a file as the desktop opens it (the palette's "edit menu").
+    STATUS enum status (*open)(void *ctx, str path, struct error *err);
     void *ctx;
 };
+
+// The command palette's fzt session, kept on this PC while its popup is open.
+struct spt_palette_session;
 
 struct spt_events {
     struct spt_state *state;
@@ -28,6 +33,8 @@ struct spt_events {
     // The shared screen and play here, or nullptr for none (their commands then do nothing).
     struct spt_screen_link *screen;
     struct spt_cast *cast;
+    // The palette this PC opened, or nullptr (spt_events_drop gives it back).
+    struct spt_palette_session *palette;
 };
 
 // Hooks that send to the client and use the desktop's clipboard (platform's).
@@ -37,5 +44,7 @@ struct spt_events_hooks spt_events_client_hooks(struct spt_client *c);
 // is logged ("Failed to handle terminal event: ..."), and the shared screen is sent after it. While
 // another PC is in control, space takes control and no other key or click does anything.
 void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint64_t now_ms);
+// Gives back what the events keep between events (the palette's session).
+void spt_events_drop(struct spt_events *e);
 
 #endif

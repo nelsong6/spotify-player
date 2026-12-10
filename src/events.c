@@ -6,6 +6,7 @@
 
 #include "events_internal.h"
 #include "platform/clipboard.h"
+#include "platform/process.h"
 #include "utils.h"
 
 // --- Requests ------------------------------------------------------------------------------------------
@@ -54,9 +55,17 @@ STATUS static enum status events_clipboard_paste(void *ctx, struct buf *out, str
     return platform_clipboard_get_text(out, err);
 }
 
+STATUS static enum status events_open_outside(void *ctx, str path, struct error *err) {
+    (void)ctx;
+    return platform_open_outside(path, STR(""), STR(""), err);
+}
+
 struct spt_events_hooks spt_events_client_hooks(struct spt_client *c) {
-    return (struct spt_events_hooks){
-        .send = events_client_send, .copy = events_clipboard_copy, .paste = events_clipboard_paste, .ctx = c};
+    return (struct spt_events_hooks){.send = events_client_send,
+                                     .copy = events_clipboard_copy,
+                                     .paste = events_clipboard_paste,
+                                     .open = events_open_outside,
+                                     .ctx = c};
 }
 
 // --- Pages and popups ------------------------------------------------------------------------------------
@@ -527,7 +536,7 @@ static const struct spt_playable *events_playing(struct spt_event *c) {
 }
 
 // handle_global_action: an action on what plays now, for a keymap targeting it.
-STATUS static enum status events_global_action(struct spt_event *c, enum spt_action action,
+STATUS enum status spt_event_global_action(struct spt_event *c, enum spt_action action,
                                                enum spt_action_target target, bool *handled, struct error *err) {
     *handled = false;
     if (target != spt_action_target_playing_track) return status_ok;
@@ -721,7 +730,7 @@ static void events_group(struct spt_event *c, enum spt_screen_group group) {
 }
 
 // handle_global_command: a command that isn't the page's or the popup's.
-STATUS static enum status events_global_command(struct spt_event *c, struct spt_command command, bool *handled,
+STATUS enum status spt_event_global_command(struct spt_event *c, struct spt_command command, bool *handled,
                                                 struct error *err) {
     struct spt_ui_state *ui = c->ui;
     *handled = true;
@@ -957,9 +966,9 @@ STATUS static enum status events_key(struct spt_event *c, struct tui_key_event e
         enum spt_action action;
         enum spt_action_target target;
         if (spt_keymap_find_command(keymap, &seq, &command)) {
-            result = events_global_command(c, command, &handled, err);
+            result = spt_event_global_command(c, command, &handled, err);
         } else if (spt_keymap_find_action(keymap, &seq, &action, &target)) {
-            result = events_global_action(c, action, target, &handled, err);
+            result = spt_event_global_action(c, action, target, &handled, err);
         }
         if (result != status_ok) return result;
     }
@@ -1019,12 +1028,18 @@ static void events_mouse(struct spt_event *c, struct tui_mouse_event event) {
 // --- The loop's step -------------------------------------------------------------------------------------
 
 // What's done once the lock is let go.
-static void events_after(struct spt_events *e, enum spt_event_after after, enum spt_screen_group group) {
-    switch (after) {
+static void events_after(struct spt_events *e, struct spt_event *c) {
+    switch (c->after) {
     case spt_after_nothing: return;
+    case spt_after_set_muted:
+        if (e->screen != nullptr) spt_screen_set_muted(e->screen, &c->pc, c->muted);
+        return;
+    case spt_after_toggle_output:
+        if (e->cast != nullptr) spt_cast_toggle_output(e->cast, buf_str(&c->output));
+        return;
     case spt_after_leave: spt_cast_leave(e->cast); return;
     case spt_after_toggle_listening: spt_cast_toggle_listening(e->cast); return;
-    case spt_after_set_group: spt_screen_set_group(e->screen, group); return;
+    case spt_after_set_group: spt_screen_set_group(e->screen, c->group); return;
     case spt_after_follow_spotify: spt_screen_follow_spotify(e->screen); return;
     case spt_after_output_list: {
         struct platform_buf_list names;
@@ -1074,6 +1089,12 @@ void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint
     spt_state_unlock(s);
     tui_arena_drop(&c.scratch);
     if (result != status_ok) spt_log(spt_log_error, "Failed to handle terminal event: %s", err.text);
-    events_after(e, c.after, c.group);
+    events_after(e, &c);
+    decl_drop(&spt_pc_decl, &c.pc);
+    buf_drop(&c.output);
     if (e->screen != nullptr) spt_screen_changed(e->screen);
+}
+
+void spt_events_drop(struct spt_events *e) {
+    spt_event_drop_palette(e);
 }

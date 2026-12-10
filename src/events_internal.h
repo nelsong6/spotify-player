@@ -16,6 +16,8 @@ enum spt_event_after : uint8_t {
     spt_after_output_list,      // the output list opens with the outputs' names (PlayHereOutputs)
     spt_after_set_group,        // group
     spt_after_follow_spotify,
+    spt_after_set_muted,     // pc is muted or unmuted, as muted says (the PC list)
+    spt_after_toggle_output, // the output named output is turned on or off (the output list)
 };
 
 // A key or click being handled, with the state locked.
@@ -28,6 +30,9 @@ struct spt_event {
     uint64_t now_ms; // the monotonic clock
     enum spt_event_after after;
     enum spt_screen_group group;
+    struct spt_pc pc; // spt_after_set_muted's, from a
+    bool muted;
+    struct buf output; // spt_after_toggle_output's, from a
 };
 
 // A copy of a declared value (through its JSON), from a.
@@ -112,8 +117,20 @@ STATUS enum status spt_event_page_keys(struct spt_event *c, const struct spt_key
 STATUS enum status spt_event_popup_keys(struct spt_event *c, const struct spt_key_sequence *seq, bool *handled,
                                         struct error *err);
 
+// The global commands and actions (handle_global_command, handle_global_action): *handled false
+// when there's nothing for them to act on.
+STATUS enum status spt_event_global_command(struct spt_event *c, struct spt_command command, bool *handled,
+                                            struct error *err);
+STATUS enum status spt_event_global_action(struct spt_event *c, enum spt_action action,
+                                           enum spt_action_target target, bool *handled, struct error *err);
+
 // Opens the command palette (palette::open).
 void spt_event_open_palette(struct spt_event *c);
+// The palette's keys, with its popup open (palette::handle_key_sequence).
+STATUS enum status spt_event_palette_keys(struct spt_event *c, const struct spt_key_sequence *seq,
+                                          struct error *err);
+// Gives back the palette's session, if one is open.
+void spt_event_drop_palette(struct spt_events *e);
 
 // What a key does to a text field (LineInput::input): a plain character, backspace, left or right.
 enum spt_input_effect spt_event_line_input(struct spt_line_input *in, struct spt_key key, struct allocator *a);

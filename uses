@@ -11,6 +11,10 @@ ix/platform
 ix/tui
 ix/tcell-types
 ix/uniseg
+# The command palette: fzt's menu over menu.yaml, and the info panel's lines.
+ix/fzt
+ix/buildinfo
 # Outside code, by its name on the world's list (ix/ix release/outside.pin).
 tomlc17
 yyjson
+libyaml
