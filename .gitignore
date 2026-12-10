@@ -1,7 +1,3 @@
-*target/
-
-**/*.rs.bk
-
 # Log files
 *log.*
 

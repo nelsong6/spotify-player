@@ -33,10 +33,14 @@ them only while the session sends audio and closes them 10 seconds after it stop
 
 ## Automated checks
 
-CI runs formatting, tests, clippy and the builds of both packages on every PR (AGENTS.md,
-Verifying changes); a PR's Windows job also leaves a signed build as the
-`spotify_player-windows` artifact. nelsonpc is the gaming PC: don't build here when
-CI can, and cap any local build at four jobs (`cargo build -j 4`).
+CI runs the C suite on every PR (README, How it ships): the build and tests under the
+sanitizers on Windows and Linux, clang-tidy and the house checker. The tests use a recorded
+Web API and fake sessions on loopback, so none touches his music. nelsonpc is the gaming PC:
+cap any local build at four jobs (`ammon ... -j 4`).
+
+The installed copy (`C:\Program Files\at-home\spt\current\spotify_player.exe`) is the last
+Rust release, and stays so until the world's birth, when spt runs inside ix.exe; what follows
+about the installed copy and his window is about that release.
 
 ## Isolated check
 
@@ -135,28 +139,15 @@ remove `$sptQa` after checking it is the `spt-qa-*` folder under `$env:TEMP`.
 ## Previewing a change for Nelson
 
 A change to what he sees is shown to him before it ships. Run the PR's build in the
-isolated check above in place of the installed one: the PR's Windows job uploads it,
-signed, as the `spotify_player-windows` artifact. Find the one whose
-run built the PR's head commit:
+isolated check above in place of the installed one: build the PR's head with Ammon (README,
+Build and verify; `-j 4`) and take its program:
 
 ```powershell
-$cred = "protocol=https`nhost=forgejo.romaine.life`n`n" | git credential fill
-$forgejo = @{ Authorization = 'token ' + (($cred | Where-Object { $_ -like 'password=*' }) -replace '^password=', '') }
-$api = 'https://forgejo.romaine.life/api/v1/repos/nelsong6/spotify-player'
-$head = git rev-parse HEAD
-$artifact = @(Invoke-RestMethod -Headers $forgejo "$api/actions/artifacts?name=spotify_player-windows") |
-    Where-Object { (Invoke-RestMethod -Headers $forgejo "$api/actions/runs/$($_.run_id)").commit_sha -eq $head } |
-    Select-Object -First 1
-Invoke-WebRequest -Headers $forgejo $artifact.archive_download_url -OutFile "$sptQa\build.zip"
-Expand-Archive "$sptQa\build.zip" "$sptQa\build"
-Get-AuthenticodeSignature "$sptQa\build\spotify_player-windows-amd64.exe" | Select-Object Status, SignerCertificate
-$sptQaExe = '"' + "$sptQa\build\spotify_player-windows-amd64.exe" + '"'
+$sptQaExe = '"' + (Resolve-Path 'out\debug\bin\ix.spotify-player.exe') + '"'
 ```
 
-It is `Valid`, `CN=at-terminal`. Never preview the build of a commit already
-released: it is the released binary, and a copy of that is never made. A local build
-(`cargo build -j 4 --release`, which builds the client package) is the fallback; it is
-unsigned. Every build has fzt built in, so none needs an fzt install beside it.
+It is unsigned, and a debug build: slower, which is not the change. Never preview the
+build of a commit already released: a copy of a released binary is never made.
 
 Put it in front of him with `tmux-throwaway show spt-qa -t system`, the bottom half of
 your own pane. Before telling him what it shows, read what he will see: list every pane

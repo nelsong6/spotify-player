@@ -18,6 +18,8 @@ ix/fzt
 ix/buildinfo
 # spt's save, checkpointed for a release or a crash (saved.c).
 ix/save
+# One terminal UI at a time on a PC (FP-17), as the Rust's one_copy kept it.
+ix/one-copy
 # The ASCII cover's image, decoded.
 ix/stb-image-world
 # Outside code, by its name on the world's list (ix/ix release/outside.pin).

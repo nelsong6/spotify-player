@@ -1054,3 +1054,42 @@ str spt_session_folder(const struct spt_configs *configs) {
     }
     return buf_str(&configs->cache_folder);
 }
+
+// --- The configs together ----------------------------------------------------------------------------
+
+STATUS enum status spt_configs_load(struct spt_configs *configs, str config_folder, str cache_folder,
+                                    struct platform_buf_list *warnings, struct allocator *a, struct error *err) {
+    *configs = (struct spt_configs){0};
+    if (spt_app_config_load(config_folder, &configs->app, a, err) != status_ok) return status_failed;
+    struct buf warning;
+    buf_init(&warning, a);
+    if (spt_keymap_config_load(config_folder, &configs->keymap, &warning, a, err) != status_ok) {
+        buf_drop(&warning);
+        spt_app_config_drop(&configs->app);
+        return status_failed;
+    }
+    if (warning.len > 0) platform_buf_list_push(warnings, buf_str(&warning));
+    buf_clear(&warning);
+    if (spt_theme_config_load(config_folder, &configs->theme, &warning, a, err) != status_ok) {
+        buf_drop(&warning);
+        spt_keymap_config_drop(&configs->keymap);
+        spt_app_config_drop(&configs->app);
+        return status_failed;
+    }
+    if (warning.len > 0) platform_buf_list_push(warnings, buf_str(&warning));
+    buf_drop(&warning);
+    buf_init(&configs->config_folder, a);
+    buf_put(&configs->config_folder, config_folder);
+    buf_init(&configs->cache_folder, a);
+    buf_put(&configs->cache_folder, cache_folder);
+    return status_ok;
+}
+
+void spt_configs_drop(struct spt_configs *configs) {
+    spt_app_config_drop(&configs->app);
+    spt_keymap_config_drop(&configs->keymap);
+    spt_theme_config_drop(&configs->theme);
+    buf_drop(&configs->config_folder);
+    buf_drop(&configs->cache_folder);
+    *configs = (struct spt_configs){0};
+}

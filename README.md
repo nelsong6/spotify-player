@@ -4,10 +4,9 @@
 
 - [Introduction](#introduction)
 - [Examples](#examples)
-- [Installation](#installation)
+- [Build and verify](#build-and-verify)
+- [How it ships](#how-it-ships)
 - [Authentication](#authentication)
-  - [How authentication works](#how-authentication-works)
-  - [Why you may be asked to authenticate multiple times](#why-you-may-be-asked-to-authenticate-multiple-times)
   - [Client ID and rate limits](#client-id-and-rate-limits)
   - [Using a custom client ID](#using-a-custom-client-id)
 - [Features](#features)
@@ -16,20 +15,21 @@
   - [Home cast](#home-cast)
   - [Audio Visualization](#audio-visualization)
   - [Media Control](#media-control)
-  - [Image](#image)
-  - [Notify](#notify)
   - [Mouse support](#mouse-support)
-  - [Fuzzy search](#fuzzy-search)
   - [CLI commands](#cli-commands)
 - [Commands](#commands)
 - [Configurations](#configurations)
 - [Caches](#caches)
   - [Logging](#logging)
+- [Not ported](#not-ported)
 - [Acknowledgement](#acknowledgement)
 
 ## Introduction
 
-`spotify_player` is a fast, easy to use, and configurable terminal music player.
+`spotify_player` is a fast, easy to use, and configurable terminal music player. This fork is
+written in C, a component of the world (ix); the Rust it was ported from is in this repository's
+history, and the [session](#home-cast) stays Rust, in
+[romaine-life/spt-session](https://forgejo.romaine.life/romaine-life/spt-session).
 
 **Features**
 
@@ -39,9 +39,7 @@
 - A [home cast](#home-cast): one session plays on every PC that has the app open, in sync.
 - Support [audio visualization](#audio-visualization).
 - Support synced lyrics.
-- Support [cross-platform media control](#media-control).
-- Support [image rendering](#image).
-- Support [desktop notification](#notify).
+- Support [media control](#media-control) on Windows and Linux.
 - Offer a wide range of [CLI commands](#cli-commands)
 
 ## Examples
@@ -50,198 +48,38 @@ A demo of `spotify_player` `v0.5.0-pre-release` on [youtube](https://www.youtube
 
 Checkout [examples/README.md](https://github.com/aome510/spotify-player/blob/master/examples/README.md) for more examples.
 
-## Installation
+## Build and verify
 
-Nelson's fork lives at [Forgejo](https://forgejo.romaine.life/ix/spotify-player).
-Every passing push to `master` cuts a release numbered on the upstream version it is built on
-(`v0.25.1.N`), containing
-`spotify_player-windows-amd64.exe` (the client, built for Windows from the `spotify_player` package)
-and `SHA256SUMS` (every file's SHA-256). The session's program is released by
-[romaine-life/spt-session](https://forgejo.romaine.life/romaine-life/spt-session), which takes this crate by tag.
-Each package builds with its own default features. The Windows binary is signed. The client
-builds fzt in (its Rust crate), so it needs no fzt install beside it.
-GitHub is a push mirror with Actions disabled.
+A Spotify Premium account is **required**, for the session's sign-in.
 
-CI publishes the complete release and starts home-sync on every PC, which installs
-the signed build and reconciles running spt panes. On the home cluster the session's stager
-(romaine-life/spt-session) checks the pinned release's session binary against `SHA256SUMS`, stages it, and
-restarts only the waiting session slot. The playing slot hands over between songs. Releases require no manual publisher;
-the former `publish.ps1` and `restart-spt.ps1` have been retired.
+C, built by [Ammon](https://forgejo.romaine.life/romaine-life/ammon) with its pinned toolchain.
+spotify-player uses the world's components listed in `uses` (ix/base, ix/decl, ix/platform,
+ix/tui, ix/tcell-types, ix/uniseg, ix/language, ix/fzt, ix/buildinfo, ix/logline, ix/netclient,
+ix/save, ix/one-copy and ix/stb-image-world, with what those use in turn) and outside libraries
+(tomlc17, yyjson, libyaml and kissfft) pinned on the world's list (ix/ix `release/outside.pin`). Beside checkouts of each, one `--with` apiece:
 
-By default, the application's installed binary is `spotify_player`.
+    ammon . --name ix/spotify-player --with ix/base=<ix/base> --with ix/tui=<ix/tui> ... --outside <release/outside.pin>
 
-### Requirements
+That builds the program (`out/debug/bin/ix.spotify-player`) and the tests under ASan and UBSan,
+and runs them. Keep local builds to four cores (`-j 4`). The tests run against a recorded Web API
+and fake sessions on loopback (`test/fake_relay.h`); nothing calls Spotify.
 
-A Spotify Premium account is **required**.
+## How it ships
 
-#### Dependencies
-
-##### Windows and MacOS
-
-- [Rust and cargo](https://www.rust-lang.org/tools/install) as the build dependencies
-
-##### Linux
-
-- [Rust and cargo](https://www.rust-lang.org/tools/install) as the build dependencies
-- install `openssl`, `alsa-lib` (`streaming` feature), `libdbus` (`media-control` feature).
-  - For example, on Debian based systems, run the below command to install application's dependencies:
-
-    ```shell
-    sudo apt install libssl-dev libasound2-dev libdbus-1-dev
-    ```
-
-  - On RHEL/Fedora based systems, run the below command to install application's dependencies :
-
-    ```shell
-    sudo dnf install openssl-devel alsa-lib-devel dbus-devel
-    ```
-
-    or if you're using `yum`:
-
-    ```shell
-    sudo yum install openssl-devel alsa-lib-devel dbus-devel
-    ```
-
-##### Termux (Android)
-
-- The default TLS backend (`rustls-platform-verifier`) requires a JVM context that
-  Termux processes don't have and panics during the auth token exchange. Build with
-  the `native-tls` feature instead, and without the cast:
-
-  ```shell
-  pkg install rust openssl
-  cargo install spotify_player --no-default-features --features tui,media-control,native-tls
-  ```
-
-  This makes authentication, the Web API, and remote device control work.
-
-### Binaries
-
-Application's prebuilt binaries can be found in the [Releases Page](https://github.com/aome510/spotify-player/releases).
-
-**Note**: to run the application, Linux systems need to install additional dependencies as specified in the [Dependencies section](#linux).
-
-### Homebrew
-
-Run `brew install spotify_player` to install the application.
-
-### Scoop
-
-Run `scoop install spotify-player` to install the application.
-
-### Cargo
-
-Install via Cargo:
-
-```
-cargo install spotify_player --locked
-```
-
-### Arch Linux
-
-Install via Arch Linux:
-
-```
-pacman -S spotify-player
-```
-
-**Note**: The Arch package is built from upstream `spotify-player`, not this fork.
-
-### Void Linux
-
-Install via Void Linux:
-
-```
-xbps-install -S spotify-player
-```
-
-### FreeBSD
-
-Install via FreeBSD:
-
-```
-pkg install spotify-player
-```
-
-### NetBSD
-
-Install via NetBSD:
-
-```
-pkgin install spotify-player
-```
-
-Build from source on NetBSD:
-
-```
-cd /usr/pkgsrc/audio/spotify-player
-make install
-```
-
-### NixOS
-
-[spotify-player](https://search.nixos.org/packages?channel=unstable&show=spotify-player&from=0&size=50&sort=relevance&type=packages&query=spotify-player) is available as a Nix package. Install via:
-
-```
-nix-shell -p spotify-player
-```
-
-To build from source locally, run `nix-shell` in the root of the source checkout. The provided `shell.nix` will install prerequisites.
-
-### Docker
-
-**Note**: The streaming feature is disabled in the Docker image.
-
-Download the latest Docker image:
-
-```
-docker pull aome510/spotify_player:latest
-```
-
-Run the Docker container:
-
-```
-docker run --rm -it aome510/spotify_player:latest
-```
-
-To use your local config and cache folders:
-
-```
-docker run --rm \
--v $APP_CONFIG_FOLDER:/app/config/ \
--v $APP_CACHE_FOLDER:/app/cache/ \
--it aome510/spotify_player:latest
-```
+As a component of the world: every pull request runs the C suite (pipeline-templates
+`suites/c`, topic `ci-c`): the build and tests under ASan and UBSan on Windows and Linux,
+LeakSanitizer and ThreadSanitizer on Linux, clang-tidy and the house checker. It ships inside
+ix.exe, an app on a thread of its own started from entry's app table (ORD-698), not as a release
+of its own: the signed `spotify_player-windows-amd64.exe` home-sync installed from this
+repository's releases is not built any more, and the installed copy stays the last Rust release
+until the world's birth. `release/assets/` keeps the PCs' shared `app.toml` and `menu.yaml`.
 
 ## Authentication
 
-`spotify_player` requires a **Spotify Premium** account and authenticates against the Spotify Web API using the [OAuth 2.0 authorization code flow with PKCE](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow). No client secret is stored or required.
-
-The simplest way to authenticate is to just **run the application** — on first use it prompts for whichever credentials are not yet cached. Each prompt opens the Spotify authorization page in your browser; after you approve access, Spotify redirects to a local loopback address (`login_redirect_uri`, default `http://127.0.0.1:8989/login`) where `spotify_player` captures the authorization code and exchanges it for an access token. Credentials are cached in the application's [cache folder](#caches), so this is a one-time step per machine.
-
-Alternatively, run the `spotify_player authenticate` CLI command to authenticate all required credentials up front — useful for setting things up ahead of a headless launch such as the session. Unlike a normal launch, `authenticate` always forces fresh interactive logins, ignoring cached credentials, so it can also be used to re-authenticate from scratch.
-
-### How authentication works
-
-Two kinds of credentials are involved:
-
-- A **Web API token**, used for REST calls (playback control, library, search, playlists, etc.), under the configured `client_id` (ncspot's by default).
-- A **librespot session**, used for the [streaming](#streaming) feature (direct playback and Spotify Connect device registration).
-
-They authenticate through your Spotify account; the _client ID_ presented to Spotify differs between credentials (see below).
-
-### Why you may be asked to authenticate multiple times
-
-With the [streaming](#streaming) feature enabled (the default), the first launch normally opens the Spotify authorization page **twice**, in this order:
-
-1. The **Web API token**, presented under the configured `client_id` (ncspot's by default). This is cached as `<client_id>_token.json`.
-2. The **librespot session** credentials, presented under Spotify's official client ID. These are cached as `credentials.json`.
-
-These are two independent OAuth flows with two different client IDs, so Spotify requires a separate approval for each, and each credential is cached separately in the [cache folder](#caches). This is a one-time step per machine — subsequent launches reuse and silently refresh them unless a cache is cleared or a credential is revoked.
-
-Web API token cache filenames include their client IDs, so changing `client_id` requires a new approval instead of reusing a token issued to another client.
-
-The `spotify_player authenticate` command runs every required flow in one go, forcing a fresh login for each. Without streaming, the librespot flow is omitted, leaving one Web API approval.
+A PC never signs in to Spotify: the [home cast's](#home-cast) session holds the house's one
+sign-in, and a PC reaches Spotify only through the session's relay. `spotify_player authenticate`
+says so. The session's sign-in (the Web API token under `client_id`, and librespot's credentials)
+is spt-session's.
 
 ### Client ID and rate limits
 
@@ -265,7 +103,7 @@ After changing the client ID, re-run `spotify_player authenticate` to get a toke
 
 Press `/` to open the command palette: type to search a menu of what you can do, and press Enter to run it. The menu is a tree in [fzt](https://forgejo.romaine.life/ix/fzt)'s format, read from `menu.yaml` in the config folder each time the palette opens; until that file exists, the palette uses [`examples/menu.yaml`](examples/menu.yaml), and "edit menu" under `:` writes it there and opens it. Each entry runs a command, an action on the playing track, a radio from a random song of a playlist, or takes a search term for Spotify or for the list on screen; see [config docs](docs/config.md#command-palette-menu).
 
-The palette is fzt itself, built into the client from fzt's Rust crate, so it works with no fzt install on the PC.
+The palette is fzt itself ([ix/fzt](https://forgejo.romaine.life/ix/fzt), built in), so it works with no fzt install on the PC.
 
 "info" under `:` opens a panel naming the app's repo and its link, the version, when that build was made (in Pacific time, with how long ago), the path the running executable is installed at, and its checkout under `D:\repos`, or that this PC has none. CI stamps the repo, link, version and build time when it builds; a local build says `development build, not from CI` on those lines. The panel stays on the PC that opened it, leaves the mouse to the terminal so its text can be selected the usual way, and closes on any key.
 
@@ -277,8 +115,8 @@ The [home cast's](#home-cast) session keeps the playlists listed as `kept_playli
 
 One session, running on an always-on machine, plays the music; every PC with `spotify_player` open plays it aloud, in sync with the others, and controls it. Which PC you sit at doesn't matter: close the app in one room and open it in the next, and the same queue keeps playing.
 
-- **The session** is its own program, `spotify_player_session session` (the `spotify_player_session` package in [romaine-life/spt-session](https://forgejo.romaine.life/romaine-life/spt-session): this crate built with the `streaming` and `rustls-tls` features and without `tui`, the terminal UI, since it has no screen, nor the cast, media control or images, so it links no ALSA or D-Bus). It runs the [librespot](https://github.com/librespot-org/librespot) player, the one Spotify Connect device for the house, named by `name` under `[device]`. It reports what it plays to Spotify, as Spotify's own apps do, so its plays show in your listening history. It also keeps its own history of every song it plays, in a SQLite database (`history.db` in its `--slots` folder): when it started and ended, how much played and how it ended (`finished`, `skipped`, `stopped`, or `cut_off` by a restart), the song's details, the radio it came from, and which PCs played it aloud. It writes its audio to stdout for [Snapcast](https://github.com/badaix/snapcast)'s server, which runs it as a `process` source (`codec=pcm`, `sampleformat=44100:16:2`) and streams it to the PCs. spt-session's chart runs both on the home cluster, with the image its CI builds; the PCs reach it as `spt.home.romaine.life`.
-- **A PC** runs `spotify_player` built with the `cast` feature (on by default). It attaches to the Snapcast server named by `cast_server`, plays the session's audio on the system's default output (on Windows it follows a change of default output) and on any other outputs chosen on that PC, and controls the session like any Connect device. It never starts a player of its own and never picks another device to play on.
+- **The session** is its own program, `spotify_player_session session` (the `spotify_player_session` package in [romaine-life/spt-session](https://forgejo.romaine.life/romaine-life/spt-session): the Rust crate, at the tag it pins, built with the `streaming` and `rustls-tls` features and without `tui`, since it has no screen). It runs the [librespot](https://github.com/librespot-org/librespot) player, the one Spotify Connect device for the house, named by `name` under `[device]`. It reports what it plays to Spotify, as Spotify's own apps do, so its plays show in your listening history. It also keeps its own history of every song it plays, in a SQLite database (`history.db` in its `--slots` folder): when it started and ended, how much played and how it ended (`finished`, `skipped`, `stopped`, or `cut_off` by a restart), the song's details, the radio it came from, and which PCs played it aloud. It writes its audio to stdout for [Snapcast](https://github.com/badaix/snapcast)'s server, which runs it as a `process` source (`codec=pcm`, `sampleformat=44100:16:2`) and streams it to the PCs. spt-session's chart runs both on the home cluster, with the image its CI builds; the PCs reach it as `spt.home.romaine.life`.
+- **A PC** runs `spotify_player`. It attaches to the Snapcast server named by `cast_server`, plays the session's audio on the system's default output (on Windows it follows a change of default output) and on any other outputs chosen on that PC, and controls the session like any Connect device. It never starts a player of its own and never picks another device to play on.
 - **One copy on a PC**: a PC runs one terminal UI. A second `spotify_player` started while one is open (typed in a shell, run by a script) prints `spt is already open` and exits 1 at once. Only a copy that is ending, as one restarted for a release is, is waited for, up to 5 seconds. The [CLI commands](#cli-commands) and the session run beside it. The lock is [one-copy](https://forgejo.romaine.life/ix/one-copy)'s, named `spt`; `ONE_COPY_SCOPE` gives a test instance a lock of its own.
 - **One Spotify sign-in**: only the session signs in to Spotify. A PC sends every Spotify request (the library, search, play, lyrics, covers) to the session's relay, on port 1707 of the `cast_server` host, which sends it on with the session's sign-in, merges identical requests and holds the whole house to Spotify's waits. The session doesn't poll what it plays: it asks Spotify when its player reports a change, and passes the playback to every PC with the [shared screen](#home-cast). The relay takes only requests carrying the key the session keeps beside `session_file` (`relay.key`), so a PC needs read access to that folder and nothing else; deleting the key revokes it, and the session makes a new one.
 - **Play here**: the session is the one output device, and the music keeps playing there. Each PC chooses whether it plays it here: `PlayHere` (`H`) turns play here on or off. With it off, the PC still shows and controls the radio, and the other rooms play on; the playback window shows `play here: off`, and the visualization's transport line `play here off`. A PC with play here off still draws the [audio visualization](#audio-visualization).
@@ -299,79 +137,17 @@ Set `enable_audio_visualization` to `true` in your config to enable this feature
 
 ![Audio Visualization](https://github.com/user-attachments/assets/8c21c1b0-5276-4a9e-b719-e0c2bd555537)
 
-With the `ascii-cover` feature (on by default), an ASCII rendering of the album cover, colored from the cover, fills up to half of the visualization, left of the bars, with the track, artists and album beneath it; the track title and the progress line take the bars' colors. In `Pulse` mode it brightens and thickens with the bass; in `Still` mode it is a plain picture. Pick the starting mode with `ascii_cover` (`Pulse`, `Still` or `Off`) and cycle it while the app runs with `CycleAsciiCover` (`I`).
+An ASCII rendering of the album cover, colored from the cover, fills up to half of the visualization, left of the bars, with the track, artists and album beneath it; the track title and the progress line take the bars' colors. In `Pulse` mode it brightens and thickens with the bass; in `Still` mode it is a plain picture. Pick the starting mode with `ascii_cover` (`Pulse`, `Still` or `Off`) and cycle it while the app runs with `CycleAsciiCover` (`I`).
 
 ### Media Control
 
-Media control is enabled by default. Set `enable_media_control` to `true` in your config to use it. See [config docs](https://github.com/aome510/spotify-player/blob/master/docs/config.md#media-control).
+Media control is enabled by default (`enable_media_control`). See [config docs](https://github.com/aome510/spotify-player/blob/master/docs/config.md#media-control).
 
-Media control uses [MPRIS DBus](https://wiki.archlinux.org/title/MPRIS) on Linux and OS window events on Windows and macOS.
-
-### Image
-
-To enable image rendering, build with the `image` feature (disabled by default):
-
-```shell
-cargo install spotify_player --features image
-```
-
-Image rendering is powered by [`ratatui-image`](https://github.com/benjajaja/ratatui-image), which auto-detects the terminal's graphics protocol (Kitty, iTerm2, Sixel) on startup. Terminals without any graphics protocol support fall back to [block characters](https://en.wikipedia.org/wiki/Block_Elements).
-
-**Notes**:
-
-- Protocol detection queries the terminal via stdio. In nested terminals (e.g. Neovim's floating terminal), the query does not reach the outer terminal emulator, so the protocol falls back to block characters.
-
-Image rendering examples:
-
-- iTerm2:
-
-![iTerm2](https://user-images.githubusercontent.com/40011582/172966798-0aadc431-b0c3-4433-adf3-7526684fc2a0.png)
-
-- Kitty:
-
-![kitty](https://user-images.githubusercontent.com/40011582/172967028-8cfb2daa-1642-499a-a5bf-8ed77f2b3fac.png)
-
-- Sixel (`foot` terminal):
-
-![sixel](https://user-images.githubusercontent.com/40011582/219880331-58ac1c30-bbb0-4c99-a6cc-e5b7c9c81455.png)
-
-- Others:
-
-![others](https://user-images.githubusercontent.com/40011582/172967325-d2098037-e19e-440a-a38a-5b076253ecb1.png)
-
-#### Pixelate
-
-For a pixelated look, enable the `pixelate` feature (also enables `image`):
-
-```shell
-cargo install spotify_player --features pixelate
-```
-
-Adjust the pixelation with the `cover_img_pixels` config option.
-
-| `cover_img_pixels` | `8`                                                                                                                 | `16`                                                                                                                  | `32`                                                                                                                  | `64`                                                                                                                  |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| example            | <img width="100" alt="8x8" src="https://github.com/user-attachments/assets/4137aaea-ce28-4019-8cd5-2d14327e72e4" /> | <img width="100" alt="16x16" src="https://github.com/user-attachments/assets/0ca94748-093a-468c-8fb3-1f5639666eb6" /> | <img width="100" alt="32x32" src="https://github.com/user-attachments/assets/f5d0f2da-0439-47e4-91c9-3a2aa73ac90c" /> | <img width="100" alt="64x64" src="https://github.com/user-attachments/assets/d06ef731-38fa-424d-9672-313f56c193d0" /> |
-
-To temporarily disable pixelation, set `cover_img_pixels` to a high value (e.g., `512`).
-
-### Notify
-
-To enable desktop notifications, build with the `notify` feature (disabled by default):
-
-```shell
-cargo install spotify_player --features notify
-```
-
-**Note**: Notification support is limited on macOS and Windows compared to Linux.
+Media control uses [MPRIS](https://wiki.archlinux.org/title/MPRIS) on Linux's session bus (ix/platform's own D-Bus subset) and the system media transport controls on Windows.
 
 ### Mouse support
 
 Mouse support: You can seek to a position in the playback by left-clicking the progress bar.
-
-### Fuzzy search
-
-To enable [fuzzy search](https://en.wikipedia.org/wiki/Approximate_string_matching), build with the `fzf` feature (disabled by default).
 
 ### CLI Commands
 
@@ -386,7 +162,6 @@ To enable [fuzzy search](https://en.wikipedia.org/wiki/Approximate_string_matchi
 - `lyrics`: The lyrics of the playing track, or of one by its id or name
 - `features`: The features this build has
 - `quit`: Close the open `spotify_player`
-- `session`: Run the [home cast's](#home-cast) session (`streaming` feature only: the `spotify_player_session` program)
 
 For more details, run `spotify_player -h` or `spotify_player {command} -h`.
 
@@ -394,12 +169,6 @@ For more details, run `spotify_player -h` or `spotify_player {command} -h`.
 
 - A PC reaches Spotify only through the session's relay, so no command signs in.
 - CLI commands communicate with a client socket on port `client_port` (default: `8080`). If no instance is running, the command makes its own client, which sends its requests through the relay too and may increase latency.
-
-#### Not ported
-
-The C build of `spotify_player` has every command above except:
-
-- `generate`: shell completion scripts, which clap wrote for the Rust build.
 
 #### Scripting
 
@@ -545,10 +314,29 @@ By default, cache files are stored in `$HOME/.cache/spotify-player` (logs, crede
 
 ### Logging
 
-Logs are stored in `$APP_CACHE_FOLDER/spotify-player-*.log`. For debugging or issues, check the backtrace file in `$APP_CACHE_FOLDER/spotify-player-*.backtrace`.
+Logs are stored in the cache folder (or `log_folder`) as `spotify-player-<yy-mm-dd-HH-MM>.log`, one
+per run, in [logline](https://forgejo.romaine.life/ix/logline)'s lines. The logs page (`:` then
+"logs") shows the run's recent lines.
 
-Set the `RUST_LOG` environment variable to control [logging level](https://docs.rs/log/0.4.14/log/enum.Level.html). Default is `spotify_player=INFO`.
+## Not ported
+
+The C build has everything above. Left in the Rust, in this repository's history:
+
+- The session's side (`streaming`): librespot's player, the `session` subcommand, the keeper,
+  following, play reports, the play history, the listeners and the relay's and shared screen's
+  session halves. They stay Rust in romaine-life/spt-session, at the tag it pins.
+- The optional features the PCs' build never turned on: `image` (cover art through ratatui-image,
+  with `sixel` and `pixelate`), `notify` (desktop notifications) and `fzf` (fuzzy search).
+- A PC's own sign-in: there's no librespot on a PC, so `authenticate` only says the session holds
+  it (see [Authentication](#authentication)).
+- `generate`: shell completion scripts, which clap wrote for the Rust build.
+- The open copy's restart onto a new release (`release.rs`) and its listening for the world's move
+  (`world.rs`): the world's move carries the app across instead.
+- Media control on macOS, which has no PC here.
+- `RUST_LOG`'s levels and debug lines: the log has spt's own lines at info, warn and error.
+
+Each difference in behavior is listed on the port's work package (ORD-593 and its chunks).
 
 ## Acknowledgement
 
-`spotify_player` is written in [Rust](https://www.rust-lang.org) and built on top of libraries like [ratatui](https://github.com/ratatui/ratatui), [rspotify](https://github.com/ramsayleung/rspotify), [librespot](https://github.com/librespot-org/librespot), and more. It is inspired by [spotify-tui](https://github.com/Rigellute/spotify-tui) and [ncspot](https://github.com/hrkfdn/ncspot).
+`spotify_player` was written in [Rust](https://www.rust-lang.org) on top of libraries like [ratatui](https://github.com/ratatui/ratatui), [rspotify](https://github.com/ramsayleung/rspotify), [librespot](https://github.com/librespot-org/librespot), and more; this fork's C port follows it. It is inspired by [spotify-tui](https://github.com/Rigellute/spotify-tui) and [ncspot](https://github.com/hrkfdn/ncspot).

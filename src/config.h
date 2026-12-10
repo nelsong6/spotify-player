@@ -7,6 +7,7 @@
 #include "command.h"
 #include "decl.h"
 #include "key.h"
+#include "platform/text.h"
 #include "tui.h"
 
 // --- app.toml --------------------------------------------------------------------------------------
@@ -354,5 +355,12 @@ struct spt_configs {
 
 // The folder the session's files are in: session_file's folder, else the cache folder.
 str spt_session_folder(const struct spt_configs *configs);
+
+// The three files in config_folder, with the folders (Configs::new): app.toml written with the
+// defaults when it's missing, keymap.toml's and theme.toml's warnings (a file that can't be opened)
+// pushed onto warnings. On failure configs owns nothing.
+STATUS enum status spt_configs_load(struct spt_configs *configs, str config_folder, str cache_folder,
+                                    struct platform_buf_list *warnings, struct allocator *a, struct error *err);
+void spt_configs_drop(struct spt_configs *configs);
 
 #endif

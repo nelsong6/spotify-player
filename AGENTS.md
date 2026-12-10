@@ -4,85 +4,51 @@ This file guides coding agents when working in this repository.
 
 ## Project Overview
 
-`spotify-player` is a terminal Spotify client (requires Spotify Premium) written in Rust. In this fork it is a home radio with Spotify as its backend: read `docs/design.md` before designing a feature. It supports playback control, Spotify Connect, synced lyrics, desktop notifications, OS media controls, album art rendering, and a full CLI interface. In this fork every PC plays one shared session on the home cluster (the home cast; see Fork notes).
+`spotify-player` is a terminal Spotify client (requires Spotify Premium), ported from Rust to C as a
+component of the world (ix, ORD-593). In this fork it is a home radio with Spotify as its backend:
+read `docs/design.md` before designing a feature. Every PC plays one shared session on the home
+cluster (the home cast; see Fork notes). The session stays Rust, in romaine-life/spt-session at the
+tag it pins; this repository is a PC's side only. The Rust is in this repository's history: each C
+file's comment names the Rust it ports, and README's "Not ported" lists what was left in it.
 
 ## Architecture
 
-### Key modules in `spotify_player/src/`
+### Files in `src/`
 
-| Module                        | Responsibility                                                              |
+| File                          | Responsibility                                                              |
 | ----------------------------- | --------------------------------------------------------------------------- |
-| `lib.rs`                      | `run`, both programs' entry; wires threads/tasks; CLI parsing; logging init |
-| `main.rs`                     | The client's `main`, which calls `run` (the session's is its package's)     |
-| `state/`                      | Shared app state (`Arc<State>`): UI, player data, library caches, queue     |
-| `state/model.rs`              | Core domain types: `Track`, `Album`, `Artist`, `Playlist`, `Playback`, etc. |
-| `state/player.rs`             | `PlayerState`: current playback, devices, queue, progress estimation        |
-| `state/data.rs`               | `AppData`: user library, TTL memory caches, file-cache persistence          |
-| `state/ui/`                   | `UIState`: page history stack, popup state, key buffer, count prefix        |
-| `client/mod.rs`               | `AppClient`: Spotify API calls, session management                          |
-| `client/request.rs`           | `ClientRequest` / `PlayerRequest` enums (async message types)               |
-| `client/handlers.rs`          | Tokio task: receives `ClientRequest`, dispatches API calls                  |
-| `config/mod.rs`               | `Configs` loaded once into a `OnceLock`; read via `config::get_config()`    |
-| `config/keymap.rs`            | Default keybindings and key sequence lookup                                 |
-| `config/theme.rs`             | Theme definitions and style resolution                                      |
-| `command.rs`                  | `Command` enum (all TUI commands), `Action` / `CommandOrAction`             |
-| `key.rs`                      | `Key` / `KeySequence` types; vim-style key parsing (`C-x`, `M-x`)           |
-| `event/mod.rs`                | crossterm input loop; routes events to page or popup handler                |
-| `event/{page,popup}.rs`       | Key event dispatch per page / popup overlay                                 |
-| `event/palette.rs`            | Command palette: built-in fzt over `menu.yaml`; runs the picked entry       |
-| `ui/mod.rs`                   | ratatui render loop; main layout dispatch                                   |
-| `ui/{page,playback,popup}.rs` | Render functions for pages, playback bar, popups                            |
-| `ui/palette.rs`               | Draws the command palette over the page from fzt's rows                     |
-| `info.rs`, `ui/info.rs`       | The palette's info panel: CI's build stamps, this PC's install and checkout |
-| `keeper.rs`                   | The session's job of trimming played songs and refilling radio playlists    |
-| `problem.rs`                  | What's wrong now, reported by the session and each PC, for the screen       |
-| `ui/problems.rs`              | The red row at the top of the screen that says what's wrong                 |
-| `relay/`                      | The session's relay: a PC's only way to Spotify, behind a key on the NAS    |
-| `follow.rs`                   | Drive and follow: the session follows Spotify when something else drives it |
-| `play_report.rs`              | Reports the session's plays to Spotify (feature-gated)                      |
-| `history.rs`                  | The session's play history, a row per song in SQLite (feature-gated)        |
-| `ui/streaming.rs`             | FFT audio visualizer: `Analyzer`, `VisBands`, visualization page            |
-| `ui/ascii_cover.rs`           | ASCII album cover beside the bars, pulsing with the bass (feature-gated)    |
-| `streaming.rs`                | The session's librespot player, its audio on stdout (feature-gated)         |
-| `release.rs`                  | The open copy restarts onto the build the world moves to when nothing plays |
-| `listeners.rs`                | Pauses the session when no PC plays it aloud (Snapcast's client list)       |
-| `screen/`                     | One screen on every PC: the session keeps it, one PC at a time controls it  |
-| `cast/`                       | A PC's side of the home cast: Snapcast client, clock sync, synced output    |
-| `cli/`                        | Unix socket server and client for inter-process CLI commands                |
-| `auth.rs`                     | OAuth scopes and librespot credential/session building                      |
-| `media_control.rs`            | OS media key integration via `souvlaki` (feature-gated)                     |
+| `main.c`                      | The program's `main`: the process's stdout, stderr and log file             |
+| `run.c`                       | `spt_run` (lib.rs's run): command line, folders, configs, subcommand or app |
+| `app.c`                       | `spt_app`: start, attach, the loop and its draws; the seam entry calls      |
+| `app_state.c`                 | The shared state (UI, player, library) under one lock                       |
+| `model.c`, `player.c`         | Spotify's model and the playback, read from the Web API's JSON              |
+| `library.c`, `session.c`      | The library's cache files; the saved session                                |
+| `ui_state.c`                  | Pages and their history, the popup, each window's place                     |
+| `client.c`, `web_api.c`       | The app's requests, on a pool of workers, as Web API calls                  |
+| `relay.c`                     | The session's relay: a PC's only way to Spotify, behind relay.key           |
+| `requests.c`, `problem.c`     | Requests in flight and failed; what's wrong, for the problems row           |
+| `config.c`                    | app.toml, keymap.toml and theme.toml                                        |
+| `command.c`, `key.c`          | Commands and actions; keys and key sequences                                |
+| `events*.c`                   | Keys, mouse and resizes; pages, popups and the command palette              |
+| `ui*.c`                       | The screen: problems row, playback window, pages, popups, palette, info     |
+| `viz.c`, `ui_viz.c`           | The audio visualization and the ASCII cover                                 |
+| `cast*.c`                     | The home cast: Snapcast client, clock sync, outputs (`cast_os.c`: the OS)   |
+| `screen_pc.c`, `screen_wire.c`| The shared screen, a PC's side                                              |
+| `media.c`                     | OS media keys, through ix/platform's media controls                         |
+| `cli*.c`                      | Subcommands, and the socket the open copy answers them on                   |
+| `saved.c`, `gen/save/`        | spt's save (ix/save), for the world's restore                               |
 
 ### Concurrency model
 
-Multiple OS threads communicate via `flume` channels and `Arc<State>`:
+Threads share the state behind its lock; nothing polls between them.
 
-- **Event thread** — blocking `crossterm::event::read()` loop
-- **UI thread** — poll-based ratatui render loop
-- **Tokio runtime** — async tasks: client handler, socket listener, streaming
-- **Player-event watcher** — polls librespot playback state, sends `ClientRequest`s
-- **Media-control thread** — OS media key events (feature-gated)
-- **Cast threads** (a PC) — the Snapcast connection, its time sync, the sound card's callback,
-  and the visualization's analyzer
-- **Screen threads** (a PC) — the shared screen's connection to the session, and its sender
-
-Event/UI threads never call async functions directly. They send a `ClientRequest` over a `flume` channel; the async handler updates `Arc<State>`.
-
-### Feature flags
-
-| Feature                                                                                                                                 | Effect                                                   |
-| --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `streaming`                                                                                                                             | The session: librespot player, the `session` subcommand  |
-| `cast`                                                                                                                                  | A PC: plays the session from Snapcast, visualization     |
-| `tui`                                                                                                                                   | The terminal UI: pages, keys, palette (part of `cast`)   |
-| `media-control`                                                                                                                         | OS media key integration                                 |
-| `image`                                                                                                                                 | Album art rendering                                      |
-| `ascii-cover`                                                                                                                           | ASCII album cover in the visualization (default)         |
-| `sixel`                                                                                                                                 | Sixel terminal image protocol (extends `image`)          |
-| `pixelate`                                                                                                                              | Pixelated image rendering fallback (extends `image`)     |
-| `notify`                                                                                                                                | Desktop notifications                                    |
-| `fzf`                                                                                                                                   | Fuzzy search                                             |
-
-Two programs, each built from this crate with plain defaults (as Snapcast ships snapserver and snapclient): the client, `spotify_player` (this crate's binary; default `cast` + `media-control` + `rustls-tls` + `ascii-cover`), which the PCs get in ordos; and the session, `spotify_player_session`, in its own repo outside ordos's world ([romaine-life/spt-session](https://forgejo.romaine.life/romaine-life/spt-session), SPT-42: no world member ships a cluster image), a `main` that calls this crate's `run` and takes it by tag with `rustls-tls` + `streaming` only, without `tui`, so the session's program holds no screen code and links no ALSA or D-Bus. This repo's CI builds the client's features alone, so a change to the session's side is checked by hand (below) and built when spt-session moves its tag. Code that's the session's or a PC's alone lives in its own file (`relay/session.rs` and `relay/pc.rs`, `screen/session.rs` and `screen/pc.rs`, `client/session_side.rs` and `client/pc_side.rs`). Gate feature-specific code with `#[cfg(feature = "...")]`.
+- **The loop** draws and handles the terminal's events between draws (ix/tui's native pane, or the
+  console), and steps the page watcher and media controls.
+- **Request workers** run the client's requests and update the state.
+- **Cast threads** (the Snapcast connection, its time sync, the sound card's callback) and the
+  visualization's analyzer.
+- **Screen threads** keep the shared screen's connection to the session.
+- **The CLI's socket** answers subcommands from another process.
 
 ## Verifying changes
 
@@ -90,48 +56,33 @@ Two programs, each built from this crate with plain defaults (as Snapcast ships 
 isolated instance on a throwaway world), how to preview it for him, and how his
 open window gets a new release. Read it before running spt or touching its window.
 
-CI treats all warnings as errors. Before pushing, `pull-request check` runs what CI runs. By hand, the
-client with its defaults and the session's features on their own:
-
-```sh
-cargo fmt --all                                                           # CI checks: cargo fmt --all -- --check
-cargo clippy -j 4 -p spotify_player --all-targets -- -D warnings          # the client
-cargo clippy -j 4 -p spotify_player --all-targets --no-default-features --features rustls-tls,streaming -- -D warnings  # the session's
-cargo test -j 4 -p spotify_player
-cargo test -j 4 -p spotify_player --no-default-features --features rustls-tls,streaming
-```
-
-Code only one program uses is gated on its feature (`#[cfg(feature = "streaming")]` for the session's), so neither build warns about the other's dead code. Upstream's optional features lint with `cargo clippy -j 4 -p spotify_player --no-default-features --features streaming,cast,media-control,image,notify,fzf -- -D warnings`.
+The build and tests are Ammon's (README, Build and verify); CI is the C suite (topic `ci-c`).
+Tests run against a recorded Web API and fake sessions on loopback (`test/fake_relay.h`); nothing
+in a test calls Spotify, and fixtures are synthetic, never Nelson's data. Build with `-j 4` here.
 
 ## Conventions
 
+The world's C house rules (ix/c-checker and clang-tidy enforce them): every allocation through an
+allocator, and tests leave nothing allocated; a switch over an enum lists every case with no
+default; no pointer arithmetic; lines of 120 columns at most; non-static names prefixed `spt_`,
+statics with a per-file prefix; the OS only in a file marked `// house: os`; the environment read
+only through ix/platform's names; nothing sleeps outside ix/platform.
+
 ### Error handling
 
-- Return `anyhow::Result<T>` from fallible functions.
-- Add context with `.context("...")` / `.with_context(|| ...)`; early-exit with `anyhow::bail!("...")`.
-- Format error chains with `{err:#}` (alternate Display), never `{err}`.
-- At async task boundaries, log and continue — never let one failure crash a long-running task:
-  ```rust
-  if let Err(err) = do_something().await {
-      tracing::error!("Failed to ...: {err:#}");
-  }
-  ```
+A call that can fail returns `STATUS enum status` and fills a `struct error`. At a long-running
+loop's boundary, log and continue: one failure never ends the app.
 
 ### Logging
 
-Use `tracing` exclusively — never `println!`, `eprintln!`, or the `log` crate.
+`spt_log(level, ...)`, never printf: its lines go to the log file and the logs page.
 
-```rust
-tracing::info!("...");
-tracing::error!("...: {err:#}");
-tracing::debug!("{value:?}");
-```
-
-### Comments and doc comments
+### Comments
 
 - Reserve comments for non-obvious intent: invariants, ordering constraints, workarounds, edge cases.
-- Do not narrate the implementation. A doc comment states a type/function's purpose and contract (what callers need to know); leave the mechanics — which branch does what, field-by-field behaviour, control flow — to the code itself. Implementation rationale belongs in a focused inline comment at the relevant line, not in the doc comment.
-- Keep comments concise and clear, avoid long paragraphs and try to keep comments up to date with code changes.
+- A header comment states the purpose and contract, and names the Rust it ports; implementation
+  rationale belongs inline at the relevant line.
+- A difference from the Rust is listed on the work package, and in the code where it matters.
 
 ## Keeping docs up to date
 
@@ -139,15 +90,14 @@ tracing::debug!("{value:?}");
 
 - **New feature / config option** — describe it in `README.md` (`Features`, `Configuration`, …), document the field in `docs/config.md`, and update `examples/app.toml` if applicable.
 - **Changed / removed behaviour** — update affected tables, command descriptions, and usage examples in both files.
-- **New feature flag** — add it to the feature-flags table in `README.md`.
 - **New CLI subcommand** — document it under the CLI section of `README.md`.
 
-Keep `.github/copilot-instructions.md` and this `AGENTS.md` in sync when project structure, architecture, or conventions change significantly.
+Keep this `AGENTS.md` in sync when project structure, architecture, or conventions change significantly.
 
 ### Adding a new `Command`
 
-1. Add the variant to `Command` in `command.rs` and update `Command::desc()`.
-2. Add a default keybinding in `config/keymap.rs`.
+1. Add it to `SPT_COMMANDS` in `src/command.h`, with its name and description.
+2. Add a default keybinding in `src/config.c`'s keymap.
 3. Update the command table in `README.md`.
 4. Add it to the command palette's default menu, `examples/menu.yaml` (and the shared
    `\\NelsonNAS\spt-config\menu.yaml`, which overrides it on the home PCs).
@@ -208,12 +158,13 @@ Working on the fork:
   k3s's service load balancer on the cluster's address.
 
 - The repository lives on Forgejo (https://forgejo.romaine.life/ix/spotify-player,
-  FORGEJO-3); GitHub is its push mirror, with Actions off. CI is pipeline-templates' rust,
-  release and cluster-service suites, set by its entry in pipeline-templates' `fleet.json`;
-  the repository has no workflows of its own. Release assets are validated on PRs.
-- CI's Windows and Linux build jobs run on PRs and master. Once every check passes, the release job publishes the exact source revision as `v0.25.1.N` (pipeline-templates' release-version, numbered on the upstream version in `spotify_player/Cargo.toml`; PR builds show `v0.25.1.N-prPR.RUN`), then home-sync installs the PCs and the pin PR moves the session.
+  FORGEJO-3); GitHub is its push mirror, with Actions off. The repository has no workflows of
+  its own.
+- CI is pipeline-templates' C suite (topic `ci-c`) on every PR: the build and tests on Windows and
+  Linux under the sanitizers, clang-tidy and the house checker. spt ships inside ix.exe; the
+  installed `spotify_player.exe` stays the last Rust release until the world's birth.
 - On Windows the cast's output follows the system's default output through Windows'
-  default-device notice (`IMMNotificationClient`, in `cast/output.rs`). cpal 0.16 only
+  default-device notice (`IMMNotificationClient`, in `src/cast_os.c`). cpal 0.16, the Rust's, only
   opens a fixed device, never a stream that follows the default. Polling the default was
   rejected by Nelson; so was a hand-written WASAPI sink.
 - The home cast (decided 2026-10-25, OpenProject #71): spt on a PC has one mode. It never
@@ -262,12 +213,12 @@ Working on the fork:
   PCs visualize it; it's silent on a PC until play here is switched on there. The keeper
   takes the radio's position from the session and never removes the radio's song: it had
   trimmed a half-played one by Spotify's listening history, leaving the saved place on nothing.
-- The PCs' sync is snapclient's algorithm (`cast/stream.rs`), timed from cpal's callback
+- The PCs' sync is snapclient's algorithm (`src/cast_sync.c`), timed from the sound card's callback
   timestamps (when the buffer reaches the speaker). WASAPI shared mode takes only the
-  device's rate, so the 44.1 kHz stream is resampled to it on arrival (`cast/resample.rs`).
+  device's rate, so the 44.1 kHz stream is resampled to it on arrival (`src/cast_sync.c`).
 - To see the UI without touching the desktop or the music, run a test instance as
   TESTING.md's isolated check does: its own `-c`/`-C` folders, `client_port` and
   `session_file`, `cast_server` pointing at this PC, and `ONE_COPY_SCOPE` set (spt's
   terminal UI is one copy on a PC, FP-17), on a throwaway world.
-- nelsonpc is the gaming PC: local builds and Rust checks (`pull-request check` included) run at four
-  jobs (`-j 4`). The session's Linux build comes only from romaine-life/spt-session's release.
+- nelsonpc is the gaming PC: local builds run at four jobs (`-j 4`). The session's Linux build
+  comes only from romaine-life/spt-session's release.
