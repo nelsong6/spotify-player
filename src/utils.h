@@ -21,6 +21,11 @@ bool spt_query_matches(str lowercase_query, str text);
 // s in lower case as Rust's to_lowercase has it, appended to out.
 void spt_lowercase(struct buf *out, str s);
 
+// A stable sort (the Rust's sort_by): count items of size bytes each, by compare (below, at or
+// above zero) with ctx. The spare array it merges through comes from a.
+void spt_stable_sort(void *items, size_t count, size_t size, int (*compare)(const void *, const void *, void *),
+                     void *ctx, struct allocator *a);
+
 // to_bidi_string: s as a terminal shows it, reordered by the Unicode Bidirectional Algorithm when it
 // holds right-to-left letters (bidi.c says what it leaves out), else s itself. Appended to out.
 void spt_bidi(struct buf *out, str s);

@@ -1,6 +1,9 @@
 // Small helpers the pages share (utils.rs).
 #include "utils.h"
 
+#include <stddef.h>
+#include <string.h>
+
 #include "platform.h"
 #include "uniseg.h"
 
@@ -130,4 +133,38 @@ bool spt_query_matches(str query, str text) {
     }
     buf_drop(&lower);
     return all;
+}
+
+// A bottom-up merge sort: runs of width items merged pairwise from items into the spare array and
+// back, so equal items keep their order.
+void spt_stable_sort(void *items, size_t count, size_t size, int (*compare)(const void *, const void *, void *),
+                     void *ctx, struct allocator *a) {
+    if (count < 2) return;
+    char *from = items;
+    // aligned for any item, as compare reads the items where they are
+    char *to = alloc_grab(a, count, size, alignof(max_align_t), ALLOC_SITE);
+    char *spare = to;
+    for (size_t width = 1; width < count; width = width > count / 2 ? count : width * 2) {
+        for (size_t lo = 0; lo < count; lo += 2 * width) {
+            size_t mid = lo + width < count ? lo + width : count;
+            size_t hi = mid + width < count ? mid + width : count;
+            size_t i = lo, j = mid, k = lo;
+            while (i < mid && j < hi) {
+                // the right one goes first only when it is strictly smaller
+                if (compare(&from[j * size], &from[i * size], ctx) < 0) {
+                    memcpy(&to[k++ * size], &from[j++ * size], size);
+                } else {
+                    memcpy(&to[k++ * size], &from[i++ * size], size);
+                }
+            }
+            memcpy(&to[k * size], &from[i * size], (mid - i) * size);
+            k += mid - i;
+            memcpy(&to[k * size], &from[j * size], (hi - j) * size);
+        }
+        char *swap = from;
+        from = to;
+        to = swap;
+    }
+    if (from != items) memcpy(items, from, count * size);
+    alloc_drop(a, spare, count, size, alignof(max_align_t), ALLOC_SITE);
 }
