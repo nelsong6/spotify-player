@@ -81,7 +81,8 @@ DECL_CHOICE(spt_client_request_kind, SPT_CLIENT_REQUEST_KINDS);
 // - insert_index, range_start, range_length, snapshot_id: ReorderPlaylistItems.
 // - item: AddToLibrary's item, as a context of its kind (a track in tracks, a playlist, album,
 //   artist or show in its field); item_id: DeleteFromLibrary's.
-// - player: Player's request; playback: FollowSessionPlayback's.
+// - player: Player's request; playback: FollowSessionPlayback's, and progress_ahead_ms how far a
+//   playing one's progress has moved on since the session read it (follow_playback).
 #define SPT_CLIENT_REQUEST_FIELDS(X)                                                                                   \
     X(choice(spt_client_request_kind), kind, "kind")                                                                   \
     X(opt(record(spt_category)), category, "category")                                                                 \
@@ -99,7 +100,8 @@ DECL_CHOICE(spt_client_request_kind, SPT_CLIENT_REQUEST_KINDS);
     X(opt(record(spt_context)), item, "item")                                                                          \
     X(opt(record(spt_item_id)), item_id, "item_id")                                                                    \
     X(opt(record(spt_player_request)), player, "player")                                                               \
-    X(opt(record(spt_session_playback)), playback, "playback")
+    X(opt(record(spt_session_playback)), playback, "playback")                                                         \
+    X(i64, progress_ahead_ms, "progress_ahead_ms", .flags = DECL_DEFAULT)
 DECL_RECORD(spt_client_request, SPT_CLIENT_REQUEST_FIELDS);
 
 // What the request does, as the screen names it ("skip to the next song"), for one a person asked

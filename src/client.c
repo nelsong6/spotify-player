@@ -328,7 +328,7 @@ static bool client_apply_playback(struct spt_state *s, bool has, struct spt_play
 STATUS static enum status client_new_playback(struct spt_client *c, struct error *err);
 
 STATUS static enum status client_follow(struct spt_client *c, const struct spt_session_playback *pushed,
-                                        struct error *err) {
+                                        int64_t progress_ahead_ms, struct error *err) {
     struct spt_state *s = c->state;
     if (s->hooks.following != nullptr) s->hooks.following(s->hooks.ctx, pushed->following);
     struct spt_queue queue = {0};
@@ -345,6 +345,7 @@ STATUS static enum status client_follow(struct spt_client *c, const struct spt_s
             return status_failed;
         }
         has_playback = true;
+        if (playback.is_playing && playback.has_progress) playback.progress_ms += progress_ahead_ms;
     }
     spt_state_lock(s);
     spt_player_set_queue(&s->player, has_queue, &queue);
@@ -1162,7 +1163,7 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
     case spt_request_get_current_playback:
     case spt_request_get_current_user_queue: break;
     case spt_request_follow_session_playback:
-        if (r->playback.some) result = client_follow(c, &r->playback.value, err);
+        if (r->playback.some) result = client_follow(c, &r->playback.value, r->progress_ahead_ms, err);
         break;
     case spt_request_mute_pc: result = spt_relay_mute(&c->relay, buf_str(&r->uri), r->flag, err); break;
     case spt_request_refresh_library: {
