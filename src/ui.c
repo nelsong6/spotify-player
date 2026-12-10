@@ -4,6 +4,7 @@
 
 #include "key.h"
 #include "screen_pc.h"
+#include "viz.h"
 
 // Every style at its default, for a UI with no theme yet.
 static const struct spt_theme ui_default_theme;
@@ -182,8 +183,10 @@ void spt_ui_draw(const struct spt_view *v, struct tui_frame *f) {
     rect = spt_ui_shortcut_help(f, v, rect);
     bool page_active = true;
     struct tui_rect main_rect = spt_ui_popup(f, v, rect, &page_active);
-    // the page, or the visualization (chunk 8, which leaves the area empty until then)
-    if (!v->visualization) spt_ui_page(f, v, page_active, main_rect);
+    // the page, or the visualization; the analyzer skips its FFT while the visualization is hidden
+    if (v->viz != nullptr) spt_viz_bands_set_enabled(&v->viz->bands, v->visualization);
+    if (v->visualization) spt_ui_visualization(f, v, main_rect);
+    else spt_ui_page(f, v, page_active, main_rect);
 
     // drawn over the page, so after it
     spt_ui_palette(f, v, page_rect);

@@ -755,7 +755,8 @@ static void plays_the_session_from_the_cast_server(void) {
     // another PC mutes this one
     server_settings(&s, true);
     WAIT_FOR(!spt_cast_is_listening(c));
-    CHECK(file_is(buf_str(&dir), "play_here_off.json", "true"));
+    // muted is set before the file is saved, on the cast's thread
+    WAIT_FOR(file_is(buf_str(&dir), "play_here_off.json", "true"));
     spt_cast_toggle_listening(c);
     CHECK(server_got(&s, SPT_CAST_CLIENT_INFO, "\"muted\":false"));
 

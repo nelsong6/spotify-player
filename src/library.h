@@ -131,11 +131,19 @@ DECL_RECORD(spt_lyrics, SPT_LYRICS_FIELDS);
 #define SPT_GENRES_FIELDS(X) X(list(string), genres, "genres")
 DECL_RECORD(spt_genres, SPT_GENRES_FIELDS);
 
+// A cover, decoded: 8-bit RGB, rows top to bottom (image's DynamicImage, as the ASCII cover reads it).
+#define SPT_COVER_IMAGE_FIELDS(X)                                                                                      \
+    X(u32, width, "width")                                                                                             \
+    X(u32, height, "height")                                                                                           \
+    X(raw, rgb, "rgb")
+DECL_RECORD(spt_cover_image, SPT_COVER_IMAGE_FIELDS);
+
 struct spt_memory_caches {
     struct spt_cache context; // spt_context, by the context's URI
     struct spt_cache search;  // spt_search_entry, by the query
     struct spt_cache lyrics;  // spt_lyrics, by the track's URI
     struct spt_cache genres;  // spt_genres, by the artist's name
+    struct spt_cache images;  // spt_cover_image, by the cover's URL
 };
 
 void spt_memory_caches_init(struct spt_memory_caches *c, struct allocator *a);
