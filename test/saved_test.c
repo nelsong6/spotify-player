@@ -49,7 +49,8 @@ static struct spt_save sample_one(void) {
 }
 
 static struct spt_save sample_two(void) {
-    return (struct spt_save){.mouse_to_terminal = true};
+    static struct spt_save_handle cli = {.token = 7, .kind = platform_handle_socket};
+    return (struct spt_save){.mouse_to_terminal = true, .cli_socket = &cli};
 }
 
 static void the_kit(void) {

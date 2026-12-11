@@ -1,7 +1,7 @@
 // spotify-player's save (ORD-713, kb c-world-app-save-in-the-language), declared in gen/save/ and
-// kept by ix/save in spt's mapped file: whether spt was open, the theme chosen this run and the mouse
-// left to the terminal. It is written at a stopping spot after an event changes one of them, never
-// on a timer, and flushed at a clean end. Entry asks it whether spt was open (spt_saved_open) and
+// kept by ix/save in spt's mapped file: whether spt was open, the theme chosen this run, the mouse
+// left to the terminal, and the CLI's socket for a move to hand across. It is written at a stopping
+// spot after an event changes one of them, never on a timer, and flushed at a clean end. Entry asks it whether spt was open (spt_saved_open) and
 // starts it with --restore, which reads it back. The page shown is the shared screen's, which the
 // session hands back (gen/save/save.proto says why).
 #ifndef SPT_SAVED_H
@@ -32,6 +32,10 @@ struct spt_saving {
     bool was_open, was_mouse_to_terminal;
     const struct spt_theme *was_theme;
     bool failed; // a write that failed, said once
+    // The CLI's socket (ORD-698): its token while the save keeps it (0 for none), and the one the
+    // restore took from a move, until the socket's start holds it.
+    uint64_t cli_token, was_cli_token;
+    struct platform_handle cli_taken;
 };
 
 // Opens the save (in the saves folder, or at path when it isn't empty) and, with restore, takes it
@@ -45,6 +49,16 @@ void spt_saving_write(struct spt_saving *s, struct spt_state *state);
 // A clean end: the pages reach the disk now, and the file is let go. Closing a closed one does
 // nothing.
 void spt_saving_close(struct spt_saving *s);
+
+// The CLI's socket across a move (ix/save's handles, ORD-698). The socket a move handed across,
+// which the restore took: true once, with *out the caller's from then on.
+bool spt_saving_take_cli(struct spt_saving *s, struct platform_handle *out);
+// Keeps h, the CLI's socket, to be handed across in a move, and writes the save listing it at
+// once (a move can come before the next event). A save that isn't open keeps nothing.
+void spt_saving_keep_cli(struct spt_saving *s, struct platform_handle h, struct spt_state *state);
+// The socket's end: whether it went to the new build in a move that went through, so the end
+// leaves it (platform_udp_leave) rather than closing it. Either way the save keeps it no longer.
+bool spt_saving_let_go_cli(struct spt_saving *s);
 
 // Whether spt was open when its save was last written (for entry): false with no save.
 STATUS enum status spt_saved_open(str path, bool *open, struct allocator *a, struct error *err);

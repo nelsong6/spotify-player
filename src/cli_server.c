@@ -1345,14 +1345,8 @@ static void clis_run(void *arg) {
     ALLOC_DROP(s->a, request, SPT_CLI_MAX_REQUEST);
 }
 
-STATUS enum status spt_cli_server_start(struct spt_cli_server *s, const struct spt_configs *configs,
-                                        struct spt_client *client, struct spt_app *app, uint16_t port,
-                                        struct allocator *a, struct error *err) {
-    *s = (struct spt_cli_server){.a = a, .configs = configs, .client = client, .app = app};
-    atomic_init(&s->quit, false);
-    uint16_t bound = 0;
-    bool in_use = false;
-    if (platform_udp_bind(port, &s->udp, &bound, &in_use, err) != status_ok) return status_failed;
+// Answers on s->udp, bound or held, on a thread of its own.
+STATUS static enum status clis_serve(struct spt_cli_server *s, struct error *err) {
     if (platform_thread_start(clis_run, s, 0, "spt-cli", &s->thread, err) != status_ok) {
         platform_udp_close(&s->udp);
         return status_failed;
@@ -1361,11 +1355,38 @@ STATUS enum status spt_cli_server_start(struct spt_cli_server *s, const struct s
     return status_ok;
 }
 
+STATUS enum status spt_cli_server_start(struct spt_cli_server *s, const struct spt_configs *configs,
+                                        struct spt_client *client, struct spt_app *app, uint16_t port,
+                                        struct allocator *a, struct error *err) {
+    *s = (struct spt_cli_server){.a = a, .configs = configs, .client = client, .app = app};
+    atomic_init(&s->quit, false);
+    uint16_t bound = 0;
+    bool in_use = false;
+    if (platform_udp_bind(port, &s->udp, &bound, &in_use, err) != status_ok) return status_failed;
+    s->port = bound;
+    return clis_serve(s, err);
+}
+
+STATUS enum status spt_cli_server_hold(struct spt_cli_server *s, const struct spt_configs *configs,
+                                       struct spt_client *client, struct spt_app *app, struct platform_handle h,
+                                       struct allocator *a, struct error *err) {
+    *s = (struct spt_cli_server){.a = a, .configs = configs, .client = client, .app = app};
+    atomic_init(&s->quit, false);
+    if (platform_udp_held(h, &s->udp, err) != status_ok) return status_failed;
+    return clis_serve(s, err);
+}
+
 void spt_cli_server_stop(struct spt_cli_server *s) {
     if (!s->bound) return;
+    // a socket that went to the new build in a move goes on there
+    bool handed = s->app != nullptr && spt_saving_let_go_cli(&s->app->save);
     platform_udp_stop(&s->udp);
     platform_thread_join(s->thread);
-    platform_udp_close(&s->udp);
+    if (handed) {
+        platform_udp_leave(&s->udp);
+    } else {
+        platform_udp_close(&s->udp);
+    }
     s->bound = false;
     s->thread = nullptr;
 }
@@ -1373,9 +1394,23 @@ void spt_cli_server_stop(struct spt_cli_server *s) {
 void spt_cli_start_socket(void *ctx, struct spt_app *app) {
     struct spt_cli_server *s = ctx;
     uint16_t port = app->configs->app.client_port;
-    spt_log(spt_log_info, "Starting a client socket at 127.0.0.1:%u", (unsigned)port);
     struct error err;
-    if (spt_cli_server_start(s, app->configs, &app->client, app, port, app->a, &err) != status_ok) {
-        spt_log(spt_log_warn, "Failed to create a client socket for handling CLI commands: %s", err.text);
+    // a move's: the old build's socket, still bound at the port, which a new one couldn't bind yet
+    struct platform_handle h;
+    if (spt_saving_take_cli(&app->save, &h)) {
+        if (spt_cli_server_hold(s, app->configs, &app->client, app, h, app->a, &err) == status_ok) {
+            spt_log(spt_log_info, "Took the client socket across the move");
+        } else {
+            spt_log(spt_log_warn, "Failed to take the client socket across the move: %s", err.text);
+            platform_handle_close(h);
+        }
     }
+    if (!s->bound) {
+        spt_log(spt_log_info, "Starting a client socket at 127.0.0.1:%u", (unsigned)port);
+        if (spt_cli_server_start(s, app->configs, &app->client, app, port, app->a, &err) != status_ok) {
+            spt_log(spt_log_warn, "Failed to create a client socket for handling CLI commands: %s", err.text);
+            return;
+        }
+    }
+    spt_saving_keep_cli(&app->save, platform_udp_handle(&s->udp), &app->state);
 }
