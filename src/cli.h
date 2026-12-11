@@ -247,21 +247,29 @@ struct spt_cli_server {
     struct spt_client *client;
     struct spt_app *app; // or nullptr: no open app
     struct platform_udp udp;
+    uint16_t port; // the port it bound; 0 for one a move handed across
     struct platform_thread *thread;
     bool bound;
     // A quit with no app (the Rust's process::exit(0)): the subcommand ends with nothing printed.
     _Atomic bool quit;
 };
 
-// The app's hook (struct spt_app_hooks.start_socket, its ctx a struct spt_cli_server): binds
-// 127.0.0.1:client_port and answers on a thread of its own; a port that can't be bound is logged
-// and the app goes on without it.
+// The app's hook (struct spt_app_hooks.start_socket, its ctx a struct spt_cli_server): holds the
+// socket a move handed across, or binds 127.0.0.1:client_port, and answers on a thread of its own;
+// a port that can't be bound is logged and the app goes on without it. The app's save keeps the
+// socket for the next move (ORD-698).
 void spt_cli_start_socket(void *ctx, struct spt_app *app);
 // Binds and starts a socket for client (and app, or nullptr) on port.
 STATUS enum status spt_cli_server_start(struct spt_cli_server *s, const struct spt_configs *configs,
                                         struct spt_client *client, struct spt_app *app, uint16_t port,
                                         struct allocator *a, struct error *err);
-// Stops the thread and closes the socket; safe on one that never started.
+// Starts one on a socket a move handed across (platform_handle_take's): h is the server's once it
+// holds it, and the caller's when it fails.
+STATUS enum status spt_cli_server_hold(struct spt_cli_server *s, const struct spt_configs *configs,
+                                       struct spt_client *client, struct spt_app *app, struct platform_handle h,
+                                       struct allocator *a, struct error *err);
+// Stops the thread and closes the socket, or leaves it when it went to the new build in a move;
+// safe on one that never started.
 void spt_cli_server_stop(struct spt_cli_server *s);
 
 // Handles one request (handle_socket_request), appending the answer's bytes to data; err is the

@@ -2,7 +2,8 @@
 // a release or a crash needs, beyond what the session keeps. The page shown, its history, the popup,
 // the visualization and the cover mode are the shared screen's, which the session hands back to a
 // window restarted in control (screen_pc.c). Nothing in it names this PC. A restore never fails on
-// it: a theme that is gone falls back to app.toml's.
+// it: a theme that is gone falls back to app.toml's, and a socket that didn't come across is bound
+// again.
 syntax = "proto3";
 
 package spt;
@@ -15,4 +16,8 @@ message Save {
   string theme = 2;
   // The mouse is left to the terminal to select text (toggle_mouse_capture, `M`).
   bool mouse_to_terminal = 3;
+  // The CLI's socket at client_port (ORD-698), handed to the new build in a move, which answers
+  // `spt playback ...` there at once: while the old build still holds the port, a socket of its
+  // own couldn't bind it. Unset when spt has none (the port was taken).
+  SaveHandle cli_socket = 4;
 }
