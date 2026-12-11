@@ -95,7 +95,11 @@ void spt_saving_write(struct spt_saving *s, struct spt_state *state) {
 void spt_saving_close(struct spt_saving *s) {
     if (!s->open) return;
     struct error err;
-    if (save_flush(&s->file, &err) != status_ok) spt_log(spt_log_error, "The save wasn't flushed: %s", err.text);
+    // a move that went through ends the old world with its saves lent to the new build, their
+    // pages written already
+    if (!save_lent() && save_flush(&s->file, &err) != status_ok) {
+        spt_log(spt_log_error, "The save wasn't flushed: %s", err.text);
+    }
     save_close(&s->file);
     // taken across, and no socket held it
     platform_handle_close(s->cli_taken);
