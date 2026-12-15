@@ -109,14 +109,14 @@ static void the_folders_and_configs(void) {
     CHECK(RUN(STR("-c"), c, STR("-C"), k, STR("-o"), STR("no_such.key=1"), STR("features")) == 1);
     CHECK(text_is(&run_err, "Error: Config key 'no_such' not found in path 'no_such.key'\n") &&
           run_out.len == 0);
-    CHECK(RUN(STR("-c"), c, STR("-C"), k, STR("-o"), STR("client_port=8081"), STR("features")) == 0);
+    CHECK(RUN(STR("-c"), c, STR("-C"), k, STR("-o"), STR("genre_num=3"), STR("features")) == 0);
 
     // a broken app.toml is the run's error
     struct buf path;
     buf_init(&path, alloc_heap());
     platform_path_join(&path, c, STR("app.toml"));
     struct error err;
-    CHECK(platform_file_write(buf_str(&path), STR("client_port = \"x\"\n"), &err) == status_ok);
+    CHECK(platform_file_write(buf_str(&path), STR("genre_num = \"x\"\n"), &err) == status_ok);
     buf_drop(&path);
     CHECK(RUN(STR("-c"), c, STR("-C"), k, STR("features")) == 1);
     CHECK(str_find(buf_str(&run_err), STR("Error: ")) == 0);

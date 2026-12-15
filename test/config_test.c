@@ -10,7 +10,6 @@
 static const char rust_default_app_toml[] =
     "theme = \"dracula\"\n"
     "client_id = \"d420a117a32841c2b3474932e49fb54b\"\n"
-    "client_port = 8080\n"
     "login_redirect_uri = \"http://127.0.0.1:8989/login\"\n"
     "kept_playlists = []\n"
     "playback_format = \"\"\"\n"
@@ -98,6 +97,8 @@ static void app_toml_merges_onto_the_defaults(void) {
     struct error err;
     CHECK(spt_app_config_parse(STR("theme = \"nord\"\n"
                                    "unknown_key = 1\n"
+                                   // an older build's file still names it
+                                   "client_port = 8080\n"
                                    "pause_on_startup = true\n"
                                    "playback_metadata_fields = [\"volume\"]\n"
                                    "session_file = 'x/last_session.json'\n"
@@ -109,7 +110,6 @@ static void app_toml_merges_onto_the_defaults(void) {
                                    "id = \"abc\"\n"),
                                &c, alloc_heap(), &err) == status_ok);
     CHECK(str_eq(buf_str(&c.theme), STR("nord")));
-    CHECK(c.client_port == 8080);
     CHECK(c.playback_metadata_fields.len == 1);
     CHECK(c.layout.playback_window_height == 9);
     CHECK(c.layout.playback_window_position == spt_position_top);
@@ -135,7 +135,7 @@ static void an_optional_value_that_cant_be_read_is_left_out(void) {
     CHECK(str_eq(buf_str(&c.theme), STR("t")));
     spt_app_config_drop(&c);
     // any other value that can't be read fails
-    CHECK(spt_app_config_parse(STR("ap_port = \"x\"\nclient_port = \"x\"\n"), &c, alloc_heap(), &err) ==
+    CHECK(spt_app_config_parse(STR("ap_port = \"x\"\ngenre_num = \"x\"\n"), &c, alloc_heap(), &err) ==
           status_failed);
     CHECK(spt_app_config_parse(STR("border_type = \"Wavy\"\n"), &c, alloc_heap(), &err) == status_failed);
     CHECK(spt_app_config_parse(STR("layout = 5\n"), &c, alloc_heap(), &err) == status_failed);
@@ -217,8 +217,8 @@ static void overrides_set_one_key(void) {
     CHECK(has(&err, "Config key 'nope' not found in path 'nope.x'"));
     CHECK(spt_app_config_override(&c, STR("theme.x"), STR("1"), alloc_heap(), &err) == status_failed);
     CHECK(has(&err, "'theme.x' is not a valid config path"));
-    CHECK(spt_app_config_override(&c, STR("client_port"), STR("abc"), alloc_heap(), &err) == status_failed);
-    CHECK(c.client_port == 8080);
+    CHECK(spt_app_config_override(&c, STR("genre_num"), STR("abc"), alloc_heap(), &err) == status_failed);
+    CHECK(c.genre_num == 2);
     spt_app_config_drop(&c);
 }
 

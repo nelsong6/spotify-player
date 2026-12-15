@@ -95,7 +95,6 @@ static void app_defaults(void *value, struct allocator *a) {
     struct spt_app_config *c = value;
     set_string(&c->theme, STR("dracula"), a);
     set_string(&c->client_id, STR(SPT_NCSPOT_CLIENT_ID), a);
-    c->client_port = 8080;
     set_string(&c->login_redirect_uri, STR("http://127.0.0.1:8989/login"), a);
     set_string(&c->playback_format, STR("{status} {track} • {artists} {liked}\n{album} • {genres}\n{metadata}"), a);
     static const char *const fields[] = {"repeat", "shuffle", "volume", "device"};

@@ -1,6 +1,6 @@
 // The command line (cli/mod.rs's init_cli, cli/commands.rs, cli/handlers.rs): clap's table as
-// ix/decl's, and a subcommand's side of the socket: it finds the open spt (or starts its own
-// client when there is none), sends its request and prints the answer.
+// ix/decl's, and a subcommand's run: its request made, asked of the open spt (or answered from its
+// own client when there is none), and the answer printed.
 #include "cli.h"
 
 #include "buildinfo.h"
@@ -387,6 +387,28 @@ void spt_cli_line_drop(struct spt_cli_line *line) {
 
 // --- The request -------------------------------------------------------------------------------------
 
+void spt_cli_request_init(struct spt_cli_request *r, struct allocator *a) {
+    *r = (struct spt_cli_request){0};
+    buf_init(&r->target.text, a);
+    buf_init(&r->text, a);
+    buf_init(&r->desc, a);
+    buf_init(&r->id, a);
+    buf_init(&r->to, a);
+    buf_init(&r->track, a);
+    buf_init(&r->album, a);
+}
+
+void spt_cli_request_drop(struct spt_cli_request *r) {
+    buf_drop(&r->target.text);
+    buf_drop(&r->text);
+    buf_drop(&r->desc);
+    buf_drop(&r->id);
+    buf_drop(&r->to);
+    buf_drop(&r->track);
+    buf_drop(&r->album);
+    *r = (struct spt_cli_request){0};
+}
+
 void spt_cli_output_init(struct spt_cli_output *o, struct allocator *a) {
     *o = (struct spt_cli_output){0};
     buf_init(&o->out, a);
@@ -487,7 +509,7 @@ STATUS static enum status cli_playback_request(const struct spt_cli_line *line, 
     return status_failed;
 }
 
-// handle_playlist_subcommand; what it prints before sending goes to out.
+// handle_playlist_subcommand; what it prints before asking goes to out.
 STATUS static enum status cli_playlist_request(const struct spt_cli_line *line, struct spt_cli_request *r,
                                                struct buf *out, struct error *err) {
     const struct spt_cli_values *v = &line->values;
@@ -576,7 +598,7 @@ STATUS static enum status cli_playlist_request(const struct spt_cli_line *line, 
     return status_failed;
 }
 
-// The request a subcommand sends.
+// The request a subcommand makes.
 STATUS static enum status cli_request(const struct spt_cli_line *line, struct spt_cli_request *r, struct buf *out,
                                       struct error *err) {
     const struct spt_cli_values *v = &line->values;
@@ -625,7 +647,7 @@ STATUS static enum status cli_request(const struct spt_cli_line *line, struct sp
     return status_failed;
 }
 
-// --- The subcommand's side of the socket -------------------------------------------------------------
+// --- The subcommand ------------------------------------------------------------------------------------
 
 // print_features: the PC build's (cast, ascii-cover, media-control).
 static void cli_features(struct buf *out) {
@@ -643,65 +665,22 @@ static void cli_features(struct buf *out) {
     }
 }
 
-// The subcommand's own socket and, with no spt open, its own client and the socket answering it.
-struct cli_session {
-    struct allocator *a;
-    struct platform_udp udp;
-    bool own;
-    struct spt_client client;
-    struct spt_cli_server server;
-};
-
-// try_connect_to_client: an empty datagram to client_port asks whether an spt is there. Refused,
-// none is: this process starts a client on the relay and answers itself.
-STATUS static enum status cli_connect(struct cli_session *s, const struct spt_configs *configs, struct error *err) {
-    uint16_t port = configs->app.client_port;
-    if (platform_udp_connect(&s->udp, platform_udp_loopback(port), err) != status_ok) return status_failed;
-    if (platform_udp_send(&s->udp, STR(""), err) != status_ok) return status_failed;
-    char byte[1];
-    size_t got = 0;
-    struct platform_udp_peer from;
-    enum platform_udp_failure why = platform_udp_other;
-    struct error recv_err;
-    if (platform_udp_receive(&s->udp, byte, sizeof byte, &got, &from, &why, &recv_err) == status_ok) return status_ok;
-    if (why != platform_udp_refused) {
-        *err = recv_err;
-        return status_failed;
-    }
-    // no running spt: a client of this process's own, a PC's, on the session's relay
+// With no spt open: the request answered here, from a client of the subcommand's own, a PC's, on the
+// session's relay.
+STATUS static enum status cli_answer_itself(const struct spt_cli_request *r, const struct spt_configs *configs,
+                                            struct buf *data, struct allocator *a, struct error *err) {
     struct buf base, key_path;
-    buf_init(&base, s->a);
-    buf_init(&key_path, s->a);
+    buf_init(&base, a);
+    buf_init(&key_path, a);
     spt_relay_base_url(&base, buf_str(&configs->app.cast_server));
     spt_relay_key_path(&key_path, spt_session_folder(configs));
-    spt_client_init_at(&s->client, nullptr, buf_str(&base), buf_str(&key_path), s->a);
+    struct spt_client client;
+    spt_client_init_at(&client, nullptr, buf_str(&base), buf_str(&key_path), a);
     buf_drop(&base);
     buf_drop(&key_path);
-    s->own = true;
-    // bound before its thread starts, so the request sent next finds it
-    return spt_cli_server_start(&s->server, configs, &s->client, nullptr, port, s->a, err);
-}
-
-// receive_response: the answer's pieces until an empty one, then the Response they make.
-STATUS static enum status cli_receive(struct cli_session *s, bool *ok, struct buf *data, struct error *err) {
-    struct buf json;
-    buf_init(&json, s->a);
-    char *piece = ALLOC(s->a, char, SPT_CLI_MAX_REQUEST);
-    enum status result = status_ok;
-    for (;;) {
-        size_t got = 0;
-        struct platform_udp_peer from;
-        enum platform_udp_failure why;
-        if (platform_udp_receive(&s->udp, piece, SPT_CLI_MAX_REQUEST, &got, &from, &why, err) != status_ok) {
-            result = status_failed;
-            break;
-        }
-        if (got == 0) break;
-        buf_put(&json, (str){piece, got});
-    }
-    ALLOC_DROP(s->a, piece, SPT_CLI_MAX_REQUEST);
-    if (result == status_ok) result = spt_cli_response_read(buf_str(&json), ok, data, err);
-    buf_drop(&json);
+    struct spt_cli_server own = {.a = a, .configs = configs, .client = &client};
+    enum status result = spt_cli_handle_request(&own, r, data, err);
+    spt_client_drop(&client);
     return result;
 }
 
@@ -758,51 +737,28 @@ STATUS enum status spt_cli_handle_subcommand(const struct spt_cli_line *line, co
     case spt_cli_cmd_quit: break;
     }
 
-    struct cli_session s = {.a = a};
-    uint16_t bound = 0;
-    bool in_use = false;
-    if (platform_udp_bind(0, &s.udp, &bound, &in_use, err) != status_ok) return status_failed;
-    enum status result = cli_connect(&s, configs, err);
-    if (result != status_ok) {
-        struct error cause = *err;
-        error_set(err, "try to connect to a client\n\nCaused by:\n    %s", cause.text);
-    }
-
     struct spt_cli_request r;
     spt_cli_request_init(&r, a);
-    if (result == status_ok) result = cli_request(line, &r, &out->out, err);
-    struct buf request;
-    buf_init(&request, a);
-    if (result == status_ok) {
-        spt_cli_request_write(&r, &request);
-        if (request.len > SPT_CLI_MAX_REQUEST) {
-            error_set(err, "the request is %zu bytes, more than a datagram's %d", request.len, SPT_CLI_MAX_REQUEST);
-            result = status_failed;
-        }
+    if (cli_request(line, &r, &out->out, err) != status_ok) {
+        spt_cli_request_drop(&r);
+        return status_failed;
     }
-    if (result == status_ok) result = platform_udp_send(&s.udp, buf_str(&request), err);
-    bool ok = false;
+    // the open spt writes it on its own thread
     struct buf data;
-    buf_init(&data, a);
-    if (result == status_ok) result = cli_receive(&s, &ok, &data, err);
-    if (result == status_ok) {
-        if (s.own && atomic_load(&s.server.quit)) {
-            // the Rust's process::exit(0) from its own socket's thread: nothing printed
-        } else if (ok) {
-            cli_print_ok(buf_str(&data), &out->out);
-        } else {
-            buf_put(&out->err, buf_str(&data));
-            buf_put_byte(&out->err, '\n');
-            out->code = 1;
-        }
+    buf_init(&data, alloc_process());
+    enum spt_cli_answer answer = spt_cli_ask(&r, &data, err);
+    bool own = answer == spt_cli_nobody;
+    if (own) {
+        answer = cli_answer_itself(&r, configs, &data, a, err) == status_ok ? spt_cli_answered : spt_cli_refused;
+    }
+    if (answer == spt_cli_refused) {
+        buf_format(&out->err, "Bad request: %s\n", err->text);
+        out->code = 1;
+    } else if (answer == spt_cli_answered && !(own && r.kind == spt_cli_quit)) {
+        // a quit with no spt open ends with nothing printed, as the Rust's process::exit(0)
+        cli_print_ok(buf_str(&data), &out->out);
     }
     buf_drop(&data);
-    buf_drop(&request);
     spt_cli_request_drop(&r);
-    if (s.own) {
-        spt_cli_server_stop(&s.server);
-        spt_client_drop(&s.client);
-    }
-    platform_udp_close(&s.udp);
-    return result;
+    return answer == spt_cli_closed ? status_failed : status_ok;
 }

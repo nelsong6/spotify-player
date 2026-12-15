@@ -88,12 +88,11 @@ void spt_app_drop(struct spt_app *app) {
     *app = (struct spt_app){0};
 }
 
-STATUS enum status spt_app_start(struct spt_app *app, struct spt_app_hooks hooks, struct error *err) {
+STATUS enum status spt_app_start(struct spt_app *app, struct error *err) {
     if (spt_client_start(&app->client, APP_WORKERS, err) != status_ok) return status_failed;
     // a PC shows the library's copy on disk and loads each part when its page opens (the watcher)
     struct spt_client_request r = {.kind = spt_request_get_current_user};
     spt_client_send(&app->client, &r);
-    if (hooks.start_socket != nullptr) hooks.start_socket(hooks.ctx, app);
     struct error why;
     if (app->configs->app.enable_media_control &&
         spt_media_open(&app->media, &app->client, STR(""), app->a, &why) != status_ok) {
@@ -250,7 +249,11 @@ STATUS static enum status app_loop(struct spt_app *app, struct tui_terminal *t, 
         bool running = app->state.ui.is_running;
         bool mouse = spt_ui_takes_mouse(&app->state.ui);
         spt_state_unlock(&app->state);
-        if (!running) return status_ok;
+        if (!running) {
+            // quit by a command, which is no event: the save says closed, as after `q`
+            spt_saving_write(&app->save, &app->state);
+            return status_ok;
+        }
         if (console && mouse != app->mouse_captured) {
             app->mouse_captured = mouse;
             app_mouse(mouse);

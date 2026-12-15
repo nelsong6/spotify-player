@@ -1,6 +1,6 @@
-// The socket that answers the command line's requests (cli/client.rs): start_socket's loop and
-// handle_socket_request's handlers, against the open app's state when there is one, else against
-// Spotify through the relay.
+// What answers the command line's requests (cli/client.rs): handle_socket_request's handlers, against
+// the open app's state when there is one, else against Spotify through the relay; and how a
+// subcommand reaches the spt open in its process.
 #include "cli.h"
 
 #include "library.h"
@@ -1273,8 +1273,6 @@ STATUS enum status spt_cli_handle_request(struct spt_cli_server *s, const struct
             spt_state_lock(&s->app->state);
             s->app->state.ui.is_running = false;
             spt_state_unlock(&s->app->state);
-        } else {
-            atomic_store(&s->quit, true);
         }
         return status_ok;
     }
@@ -1282,135 +1280,88 @@ STATUS enum status spt_cli_handle_request(struct spt_cli_server *s, const struct
     return status_failed;
 }
 
-// send_response: the answer's JSON in pieces of SPT_CLI_MAX_REQUEST bytes, then an empty one.
-static void clis_send_response(struct spt_cli_server *s, bool ok, str data, struct platform_udp_peer to) {
-    struct buf json;
-    buf_init(&json, s->a);
-    spt_cli_response_write(ok, data, &json);
-    struct error err;
-    bool sent = true;
-    for (size_t at = 0; sent && at < json.len; at += SPT_CLI_MAX_REQUEST) {
-        size_t n = json.len - at < SPT_CLI_MAX_REQUEST ? json.len - at : SPT_CLI_MAX_REQUEST;
-        sent = platform_udp_send_to(&s->udp, to, (str){&json.ptr[at], n}, &err) == status_ok;
-    }
-    if (sent) (void)platform_udp_send_to(&s->udp, to, STR(""), &err);
-    buf_drop(&json);
-}
+// --- The open spt --------------------------------------------------------------------------------------
 
-static void clis_answer(struct spt_cli_server *s, str request, struct platform_udp_peer from) {
-    struct spt_cli_request r;
-    spt_cli_request_init(&r, s->a);
-    struct error err;
-    if (spt_cli_request_read(request, &r, &err) != status_ok) {
-        spt_log(spt_log_error, "Cannot deserialize the socket request: %s", err.text);
-        spt_cli_request_drop(&r);
-        return;
+// The one answering in this process, or nullptr. A subcommand touches it only under the lock, and
+// spt_cli_server_stop takes it away under the lock before it goes.
+static struct {
+    struct platform_mutex lock;
+    struct spt_cli_server *server;
+} clis_open = {.lock = PLATFORM_MUTEX_INIT};
+
+// A subcommand waiting for its answer: all of it the subcommand's, which stays until done has the
+// answer. done has a reference of the job's own, let go once it is sent.
+struct clis_job {
+    const struct spt_cli_request *request;
+    struct buf *data;
+    struct error *err;
+    struct platform_queue *done; // enum spt_cli_answer
+};
+
+static enum spt_cli_answer clis_answer(struct spt_cli_server *s, const struct clis_job *job) {
+    if (atomic_load(&s->closing)) {
+        error_set(job->err, "spt closed before it answered");
+        return spt_cli_closed;
     }
-    struct buf data;
-    buf_init(&data, s->a);
-    if (spt_cli_handle_request(s, &r, &data, &err) == status_ok) {
-        clis_send_response(s, true, buf_str(&data), from);
-    } else {
-        spt_log(spt_log_error, "Failed to handle socket request: %s", err.text);
-        buf_clear(&data);
-        buf_format(&data, "Bad request: %s", err.text);
-        clis_send_response(s, false, buf_str(&data), from);
-    }
-    spt_log(spt_log_info, "Successfully handled the socket request.");
-    buf_drop(&data);
-    spt_cli_request_drop(&r);
+    if (spt_cli_handle_request(s, job->request, job->data, job->err) == status_ok) return spt_cli_answered;
+    spt_log(spt_log_error, "Failed to handle a command: %s", job->err->text);
+    return spt_cli_refused;
 }
 
 static void clis_run(void *arg) {
     struct spt_cli_server *s = arg;
-    char *request = ALLOC(s->a, char, SPT_CLI_MAX_REQUEST);
-    for (;;) {
-        size_t got = 0;
-        struct platform_udp_peer from;
-        enum platform_udp_failure why = platform_udp_other;
-        struct error err;
-        if (platform_udp_receive(&s->udp, request, SPT_CLI_MAX_REQUEST, &got, &from, &why, &err) != status_ok) {
-            if (why == platform_udp_stopped) break;
-            // Windows' word that an answer's datagram found nobody (a subcommand gone) isn't news
-            if (why != platform_udp_refused) spt_log(spt_log_warn, "Failed to receive from the socket: %s", err.text);
-            continue;
-        }
-        if (got == 0) {
-            // a subcommand asking whether an spt is here
-            (void)platform_udp_send_to(&s->udp, from, STR(""), &err);
-            continue;
-        }
-        clis_answer(s, (str){request, got}, from);
+    struct clis_job job;
+    while (platform_queue_recv(s->asked, &job)) {
+        enum spt_cli_answer answer = clis_answer(s, &job);
+        (void)platform_queue_send(job.done, &answer);
+        platform_queue_unref(job.done);
     }
-    ALLOC_DROP(s->a, request, SPT_CLI_MAX_REQUEST);
-}
-
-// Answers on s->udp, bound or held, on a thread of its own.
-STATUS static enum status clis_serve(struct spt_cli_server *s, struct error *err) {
-    if (platform_thread_start(clis_run, s, 0, "spt-cli", &s->thread, err) != status_ok) {
-        platform_udp_close(&s->udp);
-        return status_failed;
-    }
-    s->bound = true;
-    return status_ok;
 }
 
 STATUS enum status spt_cli_server_start(struct spt_cli_server *s, const struct spt_configs *configs,
-                                        struct spt_client *client, struct spt_app *app, uint16_t port,
-                                        struct allocator *a, struct error *err) {
+                                        struct spt_client *client, struct spt_app *app, struct allocator *a,
+                                        struct error *err) {
     *s = (struct spt_cli_server){.a = a, .configs = configs, .client = client, .app = app};
-    atomic_init(&s->quit, false);
-    uint16_t bound = 0;
-    bool in_use = false;
-    if (platform_udp_bind(port, &s->udp, &bound, &in_use, err) != status_ok) return status_failed;
-    s->port = bound;
-    return clis_serve(s, err);
-}
-
-STATUS enum status spt_cli_server_hold(struct spt_cli_server *s, const struct spt_configs *configs,
-                                       struct spt_client *client, struct spt_app *app, struct platform_handle h,
-                                       struct allocator *a, struct error *err) {
-    *s = (struct spt_cli_server){.a = a, .configs = configs, .client = client, .app = app};
-    atomic_init(&s->quit, false);
-    if (platform_udp_held(h, &s->udp, err) != status_ok) return status_failed;
-    return clis_serve(s, err);
+    atomic_init(&s->closing, false);
+    s->asked = platform_queue_new(a, sizeof(struct clis_job));
+    if (platform_thread_start(clis_run, s, 0, "spt-cli", &s->thread, err) != status_ok) {
+        platform_queue_unref(s->asked);
+        *s = (struct spt_cli_server){0};
+        return status_failed;
+    }
+    platform_mutex_lock(&clis_open.lock);
+    bool first = clis_open.server == nullptr;
+    if (first) clis_open.server = s;
+    platform_mutex_unlock(&clis_open.lock);
+    if (first) return status_ok;
+    spt_cli_server_stop(s);
+    error_set(err, "another spt answers commands in this process");
+    return status_failed;
 }
 
 void spt_cli_server_stop(struct spt_cli_server *s) {
-    if (!s->bound) return;
-    // a socket that went to the new build in a move goes on there
-    bool handed = s->app != nullptr && spt_saving_let_go_cli(&s->app->save);
-    platform_udp_stop(&s->udp);
+    if (s->thread == nullptr) return;
+    platform_mutex_lock(&clis_open.lock);
+    if (clis_open.server == s) clis_open.server = nullptr;
+    platform_mutex_unlock(&clis_open.lock);
+    // nobody can ask now; the thread ends once each that did has its answer
+    atomic_store(&s->closing, true);
+    platform_queue_close(s->asked);
     platform_thread_join(s->thread);
-    if (handed) {
-        platform_udp_leave(&s->udp);
-    } else {
-        platform_udp_close(&s->udp);
-    }
-    s->bound = false;
-    s->thread = nullptr;
+    platform_queue_unref(s->asked);
+    *s = (struct spt_cli_server){0};
 }
 
-void spt_cli_start_socket(void *ctx, struct spt_app *app) {
-    struct spt_cli_server *s = ctx;
-    uint16_t port = app->configs->app.client_port;
-    struct error err;
-    // a move's: the old build's socket, still bound at the port, which a new one couldn't bind yet
-    struct platform_handle h;
-    if (spt_saving_take_cli(&app->save, &h)) {
-        if (spt_cli_server_hold(s, app->configs, &app->client, app, h, app->a, &err) == status_ok) {
-            spt_log(spt_log_info, "Took the client socket across the move");
-        } else {
-            spt_log(spt_log_warn, "Failed to take the client socket across the move: %s", err.text);
-            platform_handle_close(h);
-        }
-    }
-    if (!s->bound) {
-        spt_log(spt_log_info, "Starting a client socket at 127.0.0.1:%u", (unsigned)port);
-        if (spt_cli_server_start(s, app->configs, &app->client, app, port, app->a, &err) != status_ok) {
-            spt_log(spt_log_warn, "Failed to create a client socket for handling CLI commands: %s", err.text);
-            return;
-        }
-    }
-    spt_saving_keep_cli(&app->save, platform_udp_handle(&s->udp), &app->state);
+enum spt_cli_answer spt_cli_ask(const struct spt_cli_request *r, struct buf *data, struct error *err) {
+    // the process's: either side may let go of it last
+    struct platform_queue *done = platform_queue_new(alloc_process(), sizeof(enum spt_cli_answer));
+    struct clis_job job = {.request = r, .data = data, .err = err, .done = platform_queue_ref(done)};
+    platform_mutex_lock(&clis_open.lock);
+    bool asked = clis_open.server != nullptr && platform_queue_send(clis_open.server->asked, &job);
+    platform_mutex_unlock(&clis_open.lock);
+    enum spt_cli_answer answer = spt_cli_nobody;
+    if (asked) (void)platform_queue_recv(done, &answer);
+    else platform_queue_unref(job.done);
+    platform_queue_unref(done);
+    return answer;
 }

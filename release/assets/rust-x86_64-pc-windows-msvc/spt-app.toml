@@ -1,7 +1,6 @@
 theme = "dracula"
 client_id = "ef314e67c1d6463cad275eb0ace58c2b"
 session_file = '\\NelsonNAS\spt\last_session.json'
-client_port = 8080
 login_redirect_uri = "http://127.0.0.1:8989/login"
 playback_format = """
 {status} {track} • {artists} {liked}

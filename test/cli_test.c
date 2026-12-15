@@ -1,7 +1,7 @@
-// The command line (cli/*): the requests as serde_json writes them, clap's table, the socket's
-// handlers against the recorded relay (fake_relay.h), and a subcommand reaching a socket. The data is
-// synthetic; nothing calls Spotify. The home folder is a temporary one, so the imports' files (under
-// the default cache folder, as the Rust kept them) never touch a real one.
+// The command line (cli/*): clap's table, the requests' handlers against the recorded relay
+// (fake_relay.h), and a subcommand reaching the open spt by a call. The data is synthetic; nothing
+// calls Spotify. The home folder is a temporary one, so the imports' files (under the default cache
+// folder, as the Rust kept them) never touch a real one.
 #include "../src/cli.h"
 
 #include "check.h"
@@ -60,17 +60,6 @@ static bool fake_log_has(const char *text) {
     return has;
 }
 
-// A loopback UDP port nothing holds now.
-static uint16_t free_port(void) {
-    struct platform_udp u;
-    uint16_t port = 0;
-    bool in_use = false;
-    struct error err;
-    CHECK(platform_udp_bind(0, &u, &port, &in_use, &err) == status_ok);
-    platform_udp_close(&u);
-    return port;
-}
-
 static void cli_up(void) {
     buf_init(&home, alloc_heap());
     struct buf temp;
@@ -89,7 +78,9 @@ static void cli_up(void) {
 
     configs = (struct spt_configs){0};
     spt_app_config_default(&configs.app, alloc_heap());
-    configs.app.client_port = free_port();
+    // a subcommand's own client never reaches the real session
+    buf_clear(&configs.app.cast_server);
+    buf_put(&configs.app.cast_server, STR("127.0.0.1"));
     buf_init(&configs.config_folder, alloc_heap());
     buf_init(&configs.cache_folder, alloc_heap());
     platform_path_join(&configs.cache_folder, buf_str(&home), STR("cache"));
@@ -115,122 +106,6 @@ static void cli_down(void) {
     buf_drop(&configs.config_folder);
     buf_drop(&configs.cache_folder);
     buf_drop(&home);
-}
-
-// --- The wire ----------------------------------------------------------------------------------------
-
-// r written as expected, and read back to the same text.
-static bool wire_is(const struct spt_cli_request *r, const char *expected) {
-    struct buf out, again;
-    buf_init(&out, alloc_heap());
-    buf_init(&again, alloc_heap());
-    spt_cli_request_write(r, &out);
-    bool same = text_is(buf_str(&out), expected);
-    struct spt_cli_request back;
-    spt_cli_request_init(&back, alloc_heap());
-    struct error err;
-    if (spt_cli_request_read(buf_str(&out), &back, &err) != status_ok) {
-        (void)fprintf(stderr, "read back: %s\n", err.text);
-        same = false;
-    } else {
-        spt_cli_request_write(&back, &again);
-        same = text_is(buf_str(&again), expected) && same;
-    }
-    spt_cli_request_drop(&back);
-    buf_drop(&out);
-    buf_drop(&again);
-    return same;
-}
-
-static void the_wire_is_serdes(void) {
-    struct spt_cli_request r;
-    spt_cli_request_init(&r, alloc_heap());
-    r.kind = spt_cli_get_key;
-    r.key = spt_cli_key_user_followed_artists;
-    CHECK(wire_is(&r, "{\"Get\":{\"Key\":\"UserFollowedArtists\"}}"));
-
-    r.kind = spt_cli_get_item;
-    r.item_type = spt_cli_item_track;
-    r.has_target = true;
-    buf_put(&r.target.text, STR("x"));
-    CHECK(wire_is(&r, "{\"Get\":{\"Item\":[\"Track\",{\"Id\":\"x\"}]}}"));
-    r.target.is_name = true;
-    CHECK(wire_is(&r, "{\"Get\":{\"Item\":[\"Track\",{\"Name\":\"x\"}]}}"));
-
-    r.kind = spt_cli_playback;
-    r.playback = spt_cli_play_pause;
-    CHECK(wire_is(&r, "{\"Playback\":\"PlayPause\"}"));
-    r.playback = spt_cli_volume;
-    r.number = -5;
-    r.flag = true;
-    CHECK(wire_is(&r, "{\"Playback\":{\"Volume\":{\"percent\":-5,\"is_offset\":true}}}"));
-    r.playback = spt_cli_seek;
-    CHECK(wire_is(&r, "{\"Playback\":{\"Seek\":-5}}"));
-    r.playback = spt_cli_start_radio;
-    r.item_type = spt_cli_item_playlist;
-    CHECK(wire_is(&r, "{\"Playback\":{\"StartRadio\":[\"Playlist\",{\"Name\":\"x\"},true]}}"));
-    r.playback = spt_cli_start_context;
-    r.item_type = spt_cli_item_album;
-    CHECK(wire_is(&r, "{\"Playback\":{\"StartContext\":{\"context_type\":\"Album\",\"id_or_name\":{\"Name\":\"x\"},"
-                      "\"shuffle\":true}}}"));
-    r.playback = spt_cli_start_liked_tracks;
-    r.number = 200;
-    CHECK(wire_is(&r, "{\"Playback\":{\"StartLikedTracks\":{\"limit\":200,\"random\":true}}}"));
-
-    r.kind = spt_cli_like;
-    CHECK(wire_is(&r, "{\"Like\":{\"unlike\":true}}"));
-    r.kind = spt_cli_lyrics;
-    r.has_target = false;
-    CHECK(wire_is(&r, "{\"Lyrics\":{\"id_or_name\":null}}"));
-    r.kind = spt_cli_quit;
-    CHECK(wire_is(&r, "\"Quit\""));
-    r.kind = spt_cli_search;
-    buf_put(&r.text, STR("a \"b\""));
-    CHECK(wire_is(&r, "{\"Search\":{\"query\":\"a \\\"b\\\"\"}}"));
-
-    r.kind = spt_cli_playlist;
-    r.playlist = spt_cli_playlist_list;
-    CHECK(wire_is(&r, "{\"Playlist\":\"List\"}"));
-    r.playlist = spt_cli_playlist_sync;
-    r.has_id = false;
-    r.flag = false;
-    CHECK(wire_is(&r, "{\"Playlist\":{\"Sync\":{\"id\":null,\"delete\":false}}}"));
-    r.playlist = spt_cli_playlist_edit;
-    r.has_id = true;
-    buf_put(&r.id, STR(P1));
-    r.has_track = true;
-    buf_put(&r.track, STR(T1));
-    CHECK(wire_is(&r, "{\"Playlist\":{\"Edit\":{\"action\":\"Add\",\"playlist_id\":\"" P1 "\",\"track_id\":\"" T1
-                      "\",\"album_id\":null}}}"));
-    r.playlist = spt_cli_playlist_import;
-    buf_put(&r.to, STR(P2));
-    CHECK(wire_is(&r, "{\"Playlist\":{\"Import\":{\"from\":\"" P1 "\",\"to\":\"" P2 "\",\"delete\":false}}}"));
-    spt_cli_request_drop(&r);
-
-    // rspotify reads an id from its URI too
-    spt_cli_request_init(&r, alloc_heap());
-    struct error err;
-    CHECK(spt_cli_request_read(STR("{\"Playlist\":{\"Delete\":{\"id\":\"spotify:playlist:" P1 "\"}}}"), &r, &err) ==
-          status_ok);
-    CHECK(r.kind == spt_cli_playlist && r.playlist == spt_cli_playlist_delete && text_is(buf_str(&r.id), P1));
-    spt_cli_request_drop(&r);
-    spt_cli_request_init(&r, alloc_heap());
-    CHECK(spt_cli_request_read(STR("{\"Get\":{\"Nothing\":1}}"), &r, &err) == status_failed);
-    CHECK(spt_cli_request_read(STR("{\"Get\""), &r, &err) == status_failed);
-    spt_cli_request_drop(&r);
-
-    // a Response is its bytes as numbers
-    struct buf json, data;
-    buf_init(&json, alloc_heap());
-    buf_init(&data, alloc_heap());
-    spt_cli_response_write(true, STR("hi"), &json);
-    CHECK(text_is(buf_str(&json), "{\"Ok\":[104,105]}"));
-    bool ok = false;
-    CHECK(spt_cli_response_read(STR("{\"Err\":[110,111]}"), &ok, &data, &err) == status_ok);
-    CHECK(!ok && text_is(buf_str(&data), "no"));
-    CHECK(spt_cli_response_read(STR("{\"Ok\":[300]}"), &ok, &data, &err) == status_failed);
-    buf_drop(&json);
-    buf_drop(&data);
 }
 
 // --- The command line --------------------------------------------------------------------------------
@@ -444,11 +319,6 @@ static void requests_ask_spotify_through_the_relay(void) {
     r.has_target = true;
     CHECK(handle(&r, &data, &err) == status_failed && error_is(&err, "--random-song needs a playlist"));
 
-    // quit with no app: the subcommand ends quietly
-    r.kind = spt_cli_quit;
-    CHECK(handle(&r, &data, &err) == status_ok && atomic_load(&server.quit));
-    atomic_store(&server.quit, false);
-
     spt_cli_request_drop(&r);
     buf_drop(&data);
 }
@@ -563,13 +433,17 @@ static void playlist_commands_say_what_they_did(void) {
     spt_cli_request_drop(&r);
 }
 
-// --- The socket --------------------------------------------------------------------------------------
+// --- The open spt ------------------------------------------------------------------------------------
 
-static void a_subcommand_reaches_the_open_socket(void) {
+static void a_subcommand_reaches_the_open_spt(void) {
     struct error err;
     struct spt_cli_server open = {0};
-    CHECK(spt_cli_server_start(&open, &configs, &client, nullptr, configs.app.client_port, alloc_heap(), &err) ==
-          status_ok);
+    CHECK(spt_cli_server_start(&open, &configs, &client, nullptr, alloc_heap(), &err) == status_ok);
+    // one answers in a process
+    struct spt_cli_server second = {0};
+    CHECK(spt_cli_server_start(&second, &configs, &client, nullptr, alloc_heap(), &err) == status_failed);
+    CHECK(error_is(&err, "another spt answers commands in this process"));
+    spt_cli_server_stop(&second);
 
     ROUTES({"GET /v1/me/", 200, ME_JSON},
            {"GET /v1/me/playlists?market=from_token&limit=50&offset=0", 200,
@@ -585,7 +459,7 @@ static void a_subcommand_reaches_the_open_socket(void) {
     CHECK(out.code == 1 && text_is(buf_str(&out.err), "Bad request: Cannot find track with name='zz'\n"));
     spt_cli_output_drop(&out);
 
-    // an answer longer than a datagram comes in pieces; "\n" escapes become line breaks
+    // a long answer comes whole; "\n" escapes become line breaks
     static char line[3001];
     memset(line, 'a', sizeof line - 1);
     struct buf lyrics;
@@ -605,21 +479,78 @@ static void a_subcommand_reaches_the_open_socket(void) {
     spt_cli_server_stop(&open);
     spt_cli_server_stop(&open);
 
-    // nothing on the port: the subcommand answers itself, and its quit ends it quietly
+    // none open: the subcommand answers itself (an id that isn't one, which asks the relay nothing),
+    // and its quit ends it quietly
+    CHECK(RUN(&out, &err, STR("get"), STR("item"), STR("track"), STR("--id"), STR("not-an-id")) == status_ok);
+    CHECK(out.code == 1 && text_is(buf_str(&out.err), "Bad request: InvalidId\n"));
+    spt_cli_output_drop(&out);
     CHECK(RUN(&out, &err, STR("quit")) == status_ok);
     CHECK(out.code == 0 && out.out.len == 0 && out.err.len == 0);
     spt_cli_output_drop(&out);
 }
 
+// A subcommand on a thread of its own, as another pane's.
+struct asker {
+    struct platform_thread *thread;
+    struct spt_cli_request request;
+    struct buf data;
+    struct error err;
+    enum spt_cli_answer answer;
+};
+
+static void ask_run(void *arg) {
+    struct asker *q = arg;
+    q->answer = spt_cli_ask(&q->request, &q->data, &q->err);
+}
+
+// Many ask while spt closes: each is answered, refused, told it closed or finds nobody, and none is
+// left waiting or touches what has gone.
+static void an_spt_that_closes_answers_everyone_first(void) {
+    enum : size_t { ASKERS = 8, ROUNDS = 20 };
+    static struct asker askers[ASKERS];
+    ROUTES({"GET /v1/me/player/devices", 200, DEVICES});
+    struct error err;
+    for (size_t round = 0; round < ROUNDS; round++) {
+        struct spt_cli_server *open = ALLOC_ZEROED(alloc_heap(), struct spt_cli_server, 1);
+        CHECK(spt_cli_server_start(open, &configs, &client, nullptr, alloc_heap(), &err) == status_ok);
+        for (size_t i = 0; i < ASKERS; i++) {
+            struct asker *q = &askers[i];
+            spt_cli_request_init(&q->request, alloc_heap());
+            q->request.kind = spt_cli_get_key;
+            q->request.key = spt_cli_key_devices;
+            buf_init(&q->data, alloc_process());
+            CHECK(platform_thread_start(ask_run, q, 0, "ask", &q->thread, &err) == status_ok);
+        }
+        // one round in two waits for the first answer, so the close comes among the others
+        if (round % 2 == 0) platform_thread_join(askers[0].thread);
+        spt_cli_server_stop(open);
+        ALLOC_DROP(alloc_heap(), open, 1);
+        for (size_t i = 0; i < ASKERS; i++) {
+            struct asker *q = &askers[i];
+            if (i > 0 || round % 2 != 0) platform_thread_join(q->thread);
+            CHECK(q->answer != spt_cli_refused);
+            CHECK(i > 0 || round % 2 != 0 || q->answer == spt_cli_answered);
+            if (q->answer == spt_cli_answered) {
+                CHECK(str_find(buf_str(&q->data), STR("\"Phone\"")) < q->data.len);
+            } else {
+                CHECK(q->data.len == 0);
+            }
+            if (q->answer == spt_cli_closed) CHECK(error_is(&q->err, "spt closed before it answered"));
+            buf_drop(&q->data);
+            spt_cli_request_drop(&q->request);
+        }
+    }
+}
+
 int main(void) {
     fake_start();
     cli_up();
-    the_wire_is_serdes();
     the_command_line_is_clap_s();
     features_and_authenticate_need_no_spt();
     requests_ask_spotify_through_the_relay();
     playlist_commands_say_what_they_did();
-    a_subcommand_reaches_the_open_socket();
+    a_subcommand_reaches_the_open_spt();
+    an_spt_that_closes_answers_everyone_first();
     cli_down();
     fake_stop();
     spt_problems_finish();

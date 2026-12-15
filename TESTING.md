@@ -66,7 +66,6 @@ New-Item -ItemType Directory -Path $sptQaConfig, $sptQaCache, "$sptQa\sets" | Ou
 Copy-Item '\\NelsonNAS\spt-config\menu.yaml' $sptQaConfig
 $sptQaToml = Get-Content '\\NelsonNAS\spt-config\app.toml' | ForEach-Object {
     if ($_ -like 'session_file*') { "session_file = '$sptQa\last_session.json'" }
-    elseif ($_ -like 'client_port*') { 'client_port = 18080' }
     else { $_ }
 }
 @('cast_server = "127.0.0.1"') + $sptQaToml | Set-Content (Join-Path $sptQaConfig 'app.toml') -Encoding utf8

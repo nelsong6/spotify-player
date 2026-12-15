@@ -58,13 +58,6 @@ static bool fake_got(const char *line) {
     return got;
 }
 
-static struct spt_app *socket_app;
-
-static void record_socket(void *ctx, struct spt_app *app) {
-    (void)ctx;
-    socket_app = app;
-}
-
 static void push_key(struct spt_app *app, uint32_t ch) {
     struct tui_event ev = {.kind = tui_event_key, .key = tui_key_new(tui_char(ch), 0)};
     CHECK(platform_queue_send(app->inputs, &ev));
@@ -132,7 +125,7 @@ static size_t screen_rows(struct spt_app *app) {
     return n;
 }
 
-// Starting asks for the user and starts the socket; the loop's first step loads the library, as a
+// Starting asks for the user; the loop's first step loads the library, as a
 // PC does the first time the page is seen; it draws, takes the keys queued, and ends at `q`, which
 // writes spt closed in its save (with the mouse left to the terminal by `M`).
 static void runs(void) {
@@ -143,9 +136,7 @@ static void runs(void) {
     struct spt_app app;
     spt_app_init_at(&app, &configs, buf_str(&base), buf_str(&key_path), alloc_heap());
     struct error err;
-    socket_app = nullptr;
-    CHECK(spt_app_start(&app, (struct spt_app_hooks){.start_socket = record_socket}, &err) == status_ok);
-    CHECK(socket_app == &app);
+    CHECK(spt_app_start(&app, &err) == status_ok);
     CHECK(screen_rows(&app) == 0);
     struct buf path;
     save_path(&path);

@@ -180,10 +180,15 @@ static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs
     if (spt_app_save(&app, path, run_restores(restore, w, path), &err) != status_ok) {
         spt_log(spt_log_error, "Failed to open the save: %s", err.text);
     }
-    struct spt_cli_server server = {0};
-    struct spt_app_hooks app_hooks = {.start_socket = spt_cli_start_socket, .ctx = &server};
-    enum status s = spt_app_start(&app, app_hooks, &err);
+    enum status s = spt_app_start(&app, &err);
     if (s == status_ok) s = spt_app_attach(&app, &err);
+    // once the app is whole, since a command reads all of it
+    struct spt_cli_server server = {0};
+    struct error why;
+    if (s == status_ok &&
+        spt_cli_server_start(&server, configs, &app.client, &app, alloc_heap(), &why) != status_ok) {
+        spt_log(spt_log_warn, "Commands won't reach this spt: %s", why.text);
+    }
     if (s == status_ok) s = w == nullptr ? spt_app_run(&app, &err) : spt_app_run_in(&app, w, &err);
     spt_cli_server_stop(&server);
     spt_app_drop(&app);

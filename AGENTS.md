@@ -36,7 +36,7 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `cast*.c`                     | The home cast: Snapcast client, clock sync, outputs (`cast_os.c`: the OS)   |
 | `screen_pc.c`, `screen_wire.c`| The shared screen, a PC's side                                              |
 | `media.c`                     | OS media keys, through ix/platform's media controls                         |
-| `cli*.c`                      | Subcommands, and the socket the open copy answers them on                   |
+| `cli*.c`                      | Subcommands, and the thread the open copy answers them on                   |
 | `saved.c`, `gen/save/`        | spt's save (ix/save), for the world's restore                               |
 
 ### Concurrency model
@@ -49,7 +49,7 @@ Threads share the state behind its lock; nothing polls between them.
 - **Cast threads** (the Snapcast connection, its time sync, the sound card's callback) and the
   visualization's analyzer.
 - **Screen threads** keep the shared screen's connection to the session.
-- **The CLI's socket** answers subcommands from another process.
+- **The CLI's thread** answers the subcommands run in this process, one at a time.
 
 ## Verifying changes
 
@@ -218,7 +218,7 @@ Working on the fork:
   timestamps (when the buffer reaches the speaker). WASAPI shared mode takes only the
   device's rate, so the 44.1 kHz stream is resampled to it on arrival (`src/cast_sync.c`).
 - To see the UI without touching the desktop or the music, run a test instance as
-  TESTING.md's isolated check does: its own `-c`/`-C` folders, `client_port` and
+  TESTING.md's isolated check does: its own `-c`/`-C` folders and
   `session_file`, `cast_server` pointing at this PC, and `ONE_COPY_SCOPE` set (spt's
   terminal UI is one copy on a PC, FP-17), on a throwaway world.
 - nelsonpc is the gaming PC: local builds run at four jobs (`-j 4`). The session's Linux build

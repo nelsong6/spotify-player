@@ -4,6 +4,7 @@
 // publishes on a screen of cells. The relay is the recorded one (fake_relay.h); the session's
 // screen and cast are at a loopback address where nothing listens, so no audio device is ever
 // opened (CI's Windows runs in session 0, with none). Every wait is bounded.
+#include "cli.h"
 #include "fake_relay.h"
 #include "language.h"
 #include "logline.h"
@@ -357,6 +358,32 @@ static void a_stop_leaves_it_open(void) {
     CHECK(!saved_open());
 }
 
+// A command run in the same process reaches the open spt: it reads what is on its screen, and quits
+// it as `q` does.
+static void a_command_reaches_it(void) {
+    library_routes();
+    struct spt_thread t;
+    spt_start(&t);
+    CHECK(core_wait_shows("Playlists"));
+    struct spt_cli_request r;
+    spt_cli_request_init(&r, alloc_heap());
+    r.kind = spt_cli_get_key;
+    r.key = spt_cli_key_app;
+    struct buf data;
+    buf_init(&data, alloc_process());
+    struct error err;
+    CHECK(spt_cli_ask(&r, &data, &err) == spt_cli_answered);
+    CHECK(str_find(buf_str(&data), STR("Playlists")) < data.len);
+    const str quit[] = {STR("-c"), buf_str(&config_folder), STR("-C"), buf_str(&cache_folder), STR("quit")};
+    CHECK(spt_run_world(sizeof quit / sizeof quit[0], quit, nullptr, nullptr) == 0);
+    CHECK(spt_join(&t) == 0);
+    CHECK(!saved_open());
+    // closed: nobody answers
+    CHECK(spt_cli_ask(&r, &data, &err) == spt_cli_nobody);
+    buf_drop(&data);
+    spt_cli_request_drop(&r);
+}
+
 // One spt in the process: a second start while one runs ends at once with 1; and a pane the world
 // refuses ends spt with 1 rather than taking ix.exe's console.
 static void one_in_the_process(void) {
@@ -418,11 +445,11 @@ static void folders_up(void) {
     platform_path_join(&key_file, buf_str(&folder), STR("relay.key"));
     platform_path_join(&save_file, buf_str(&folder), STR("spotify-player.save"));
     CHECK(platform_dir_create_all(buf_str(&config_folder), &err) == status_ok);
-    // the session where nothing listens, and the CLI's socket on a port the OS picks
+    // the session where nothing listens
     struct buf app_toml;
     buf_init(&app_toml, alloc_heap());
     platform_path_join(&app_toml, buf_str(&config_folder), STR("app.toml"));
-    CHECK(platform_file_write(buf_str(&app_toml), STR("cast_server = \"127.0.0.1\"\nclient_port = 0\n"), &err) ==
+    CHECK(platform_file_write(buf_str(&app_toml), STR("cast_server = \"127.0.0.1\"\n"), &err) ==
           status_ok);
     buf_drop(&app_toml);
     CHECK(platform_file_write(buf_str(&key_file), STR("key-one"), &err) == status_ok);
@@ -453,6 +480,7 @@ int main(void) {
     draws_in_its_pane();
     held_at_its_turn();
     a_stop_leaves_it_open();
+    a_command_reaches_it();
     one_in_the_process();
     outside_the_world();
 

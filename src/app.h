@@ -18,16 +18,6 @@
 #include "tui.h"
 #include "utils.h"
 
-struct spt_app;
-
-// What the host adds to the app.
-struct spt_app_hooks {
-    // Starts the CLI's socket for app (cli::start_socket), or nullptr for none. It logs its own
-    // failures, as the Rust's task did.
-    void (*start_socket)(void *ctx, struct spt_app *app);
-    void *ctx;
-};
-
 struct spt_app {
     struct allocator *a;
     const struct spt_configs *configs;
@@ -71,8 +61,8 @@ void spt_app_init_at(struct spt_app *app, const struct spt_configs *configs, str
 // Stops what it started and lets everything go.
 void spt_app_drop(struct spt_app *app);
 
-// Starts the client's request loop, asks for the user, and starts the CLI's socket.
-STATUS enum status spt_app_start(struct spt_app *app, struct spt_app_hooks hooks, struct error *err);
+// Starts the client's request loop, and asks for the user.
+STATUS enum status spt_app_start(struct spt_app *app, struct error *err);
 // Attaches to the session: play here ("attach to the session: ...") and the shared screen
 // ("follow the shared screen: ..."), each in the background.
 STATUS enum status spt_app_attach(struct spt_app *app, struct error *err);

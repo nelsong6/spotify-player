@@ -1,8 +1,8 @@
 // spotify-player's command line (cli/*): the subcommands (`spt playback next`, `spt get key
-// playback`, `spt playlist list`, ...) and the UDP socket on 127.0.0.1:client_port they reach the
-// open spt by. A subcommand sends one request and prints the answer; with no spt open it starts a
-// client of its own, on the session's relay, to answer it (a PC signs in to nothing, kb
-// spt-one-spotify-sign-in). The process around it (main.c, then the core's app table) is the seam.
+// playback`, `spt playlist list`, ...). A subcommand asks the spt open in this process by a call,
+// and prints the answer; with none open it answers from a client of its own, on the session's relay
+// (a PC signs in to nothing, kb spt-one-spotify-sign-in). The process around it (main.c, then the
+// core's app table) is the seam.
 #ifndef SPT_CLI_H
 #define SPT_CLI_H
 
@@ -11,15 +11,11 @@
 #include "client.h"
 #include "config.h"
 #include "decl.h"
-#include "platform/ipc.h"
 #include "platform/thread.h"
-
-// The largest request a datagram carries (MAX_REQUEST_SIZE), and the size of each piece of an answer.
-#define SPT_CLI_MAX_REQUEST 4096
 
 // --- The request -----------------------------------------------------------------------------------
 //
-// cli/mod.rs's Request, as serde_json writes it: externally tagged, its words the Rust's.
+// cli/mod.rs's Request: what a subcommand asks for.
 
 enum spt_cli_key : uint8_t {
     spt_cli_key_playback,
@@ -123,15 +119,6 @@ struct spt_cli_request {
 void spt_cli_request_init(struct spt_cli_request *r, struct allocator *a);
 void spt_cli_request_drop(struct spt_cli_request *r);
 
-// The request as serde_json writes it, appended to out.
-void spt_cli_request_write(const struct spt_cli_request *r, struct buf *out);
-// A request read from its JSON (into an initialized r); err says why one isn't.
-STATUS enum status spt_cli_request_read(str json, struct spt_cli_request *r, struct error *err);
-
-// Response: {"Ok":[bytes]} or {"Err":[bytes]}, a byte array as serde_json writes a Vec<u8>.
-void spt_cli_response_write(bool ok, str data, struct buf *out);
-STATUS enum status spt_cli_response_read(str json, bool *ok, struct buf *data, struct error *err);
-
 // --- The command line ------------------------------------------------------------------------------
 
 // What the command line asks for: the app (none), one of the subcommands, or for the process to
@@ -232,48 +219,49 @@ void spt_cli_output_init(struct spt_cli_output *o, struct allocator *a);
 void spt_cli_output_drop(struct spt_cli_output *o);
 
 // Runs the subcommand line chose (handle_cli_subcommand) with configs, its output in out. A failure
-// that isn't the answer's (no socket, a reply that isn't one) is status_failed, which the process
-// prints as "Error: <err>" and exits 1 with, as the Rust's run did.
+// that isn't the answer's (a request that can't be made, an spt that closed first) is
+// status_failed, which the process prints as "Error: <err>" and exits 1 with, as the Rust's run did.
 STATUS enum status spt_cli_handle_subcommand(const struct spt_cli_line *line, const struct spt_configs *configs,
                                              struct spt_cli_output *out, struct allocator *a, struct error *err);
 
-// --- The socket ------------------------------------------------------------------------------------
+// --- Answering -------------------------------------------------------------------------------------
 
-// The socket that answers requests (start_socket): the open app's, or a subcommand's own when no
-// spt is open, with its own client on the relay.
+// What answers requests: the open app's, or a subcommand's own when no spt is open, with its own
+// client on the relay (a, configs and client set, the rest zero, and never started).
 struct spt_cli_server {
     struct allocator *a;
     const struct spt_configs *configs;
     struct spt_client *client;
     struct spt_app *app; // or nullptr: no open app
-    struct platform_udp udp;
-    uint16_t port; // the port it bound; 0 for one a move handed across
+    // Once started: what subcommands asked, and the app's own thread that answers it.
+    struct platform_queue *asked;
     struct platform_thread *thread;
-    bool bound;
-    // A quit with no app (the Rust's process::exit(0)): the subcommand ends with nothing printed.
-    _Atomic bool quit;
+    _Atomic bool closing;
 };
 
-// The app's hook (struct spt_app_hooks.start_socket, its ctx a struct spt_cli_server): holds the
-// socket a move handed across, or binds 127.0.0.1:client_port, and answers on a thread of its own;
-// a port that can't be bound is logged and the app goes on without it. The app's save keeps the
-// socket for the next move (ORD-698).
-void spt_cli_start_socket(void *ctx, struct spt_app *app);
-// Binds and starts a socket for client (and app, or nullptr) on port.
+// Starts answering this process's subcommands for client (and app, or nullptr), one at a time in the
+// order they asked, on a thread of the caller's app. One answers at a time in a process: a second
+// fails. What s points at must outlive it.
 STATUS enum status spt_cli_server_start(struct spt_cli_server *s, const struct spt_configs *configs,
-                                        struct spt_client *client, struct spt_app *app, uint16_t port,
-                                        struct allocator *a, struct error *err);
-// Starts one on a socket a move handed across (platform_handle_take's): h is the server's once it
-// holds it, and the caller's when it fails.
-STATUS enum status spt_cli_server_hold(struct spt_cli_server *s, const struct spt_configs *configs,
-                                       struct spt_client *client, struct spt_app *app, struct platform_handle h,
-                                       struct allocator *a, struct error *err);
-// Stops the thread and closes the socket, or leaves it when it went to the new build in a move;
-// safe on one that never started.
+                                        struct spt_client *client, struct spt_app *app, struct allocator *a,
+                                        struct error *err);
+// Stops it: no subcommand finds it from now on, the one being answered is waited for, and those
+// still waiting are told spt closed. Safe on one that never started.
 void spt_cli_server_stop(struct spt_cli_server *s);
 
-// Handles one request (handle_socket_request), appending the answer's bytes to data; err is the
-// request's failure, which the socket answers as "Bad request: <err>".
+enum spt_cli_answer : uint8_t {
+    spt_cli_nobody,   // no spt is open in this process
+    spt_cli_answered, // data holds the answer
+    spt_cli_refused,  // the request failed: err says why
+    spt_cli_closed,   // spt closed before it answered: err says so
+};
+// Asks the spt open in this process, from any thread but the one that answers, and waits for the
+// answer. data is written on the app's thread, so its allocator must be safe from any
+// (alloc_process()).
+enum spt_cli_answer spt_cli_ask(const struct spt_cli_request *r, struct buf *data, struct error *err);
+
+// Handles one request (handle_socket_request) on this thread, appending the answer's bytes to data;
+// err is the request's failure.
 STATUS enum status spt_cli_handle_request(struct spt_cli_server *s, const struct spt_cli_request *r, struct buf *data,
                                           struct error *err);
 

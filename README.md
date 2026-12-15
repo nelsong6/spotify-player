@@ -171,7 +171,7 @@ For more details, run `spotify_player -h` or `spotify_player {command} -h`.
 **Notes**
 
 - A PC reaches Spotify only through the session's relay, so no command signs in.
-- CLI commands communicate with a client socket on port `client_port` (default: `8080`). If no instance is running, the command makes its own client, which sends its requests through the relay too and may increase latency. In the world the socket goes across a move with spt (its save keeps it), so commands keep working while a new build takes over.
+- A command asks the `spotify_player` open in the same process by a call: in the world, a command in any pane reaches the open one, which answers one command at a time. No port is opened for it, so a command typed outside the world doesn't reach the one inside. If none is open, the command makes its own client, which sends its requests through the relay too and may increase latency. One that is closing finishes the command it is on, and any waiting behind it fail with `spt closed before it answered`.
 
 #### Scripting
 

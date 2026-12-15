@@ -81,7 +81,6 @@ DECL_RECORD(spt_device, SPT_DEVICE_FIELDS);
     X(string, theme, "theme")                                                                                          \
     X(string, client_id, "client_id")                                                                                  \
     X(opt(record(spt_exec)), client_id_command, "client_id_command")                                                   \
-    X(u16, client_port, "client_port")                                                                                 \
     X(string, login_redirect_uri, "login_redirect_uri")                                                                \
     X(opt(string), log_folder, "log_folder")                                                                           \
     X(opt(string), session_file, "session_file")                                                                       \
