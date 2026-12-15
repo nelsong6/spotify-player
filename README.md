@@ -52,13 +52,14 @@ Checkout [examples/README.md](https://github.com/aome510/spotify-player/blob/mas
 
 A Spotify Premium account is **required**, for the session's sign-in.
 
-C, built by [Ammon](https://forgejo.romaine.life/romaine-life/ammon) with its pinned toolchain.
+C, built by [anvil/builder](https://forgejo.romaine.life/anvil/builder) with its pinned toolchain.
 spotify-player uses the world's components listed in `uses` (ix/base, ix/decl, ix/platform,
 ix/tui, ix/tcell-types, ix/uniseg, ix/language, ix/fzt, ix/buildinfo, ix/logline, ix/netclient,
 ix/save, ix/one-copy and ix/stb-image-world, with what those use in turn) and outside libraries
-(tomlc17, yyjson, libyaml and kissfft) pinned on the world's list (ix/ix `release/outside.pin`). Beside checkouts of each, one `--with` apiece:
+(tomlc17, yyjson, libyaml and kissfft) pinned on the world's list (ix/ix `release/outside.pin`). In
+an ix/ix checkout (its ix.md, §8.1), naming this one's folder:
 
-    ammon . --name ix/spotify-player --with ix/base=<ix/base> --with ix/tui=<ix/tui> ... --outside <release/outside.pin>
+    bootstrap test ix/spotify-player=<this checkout>
 
 That builds the program (`out/debug/bin/ix.spotify-player`) and the tests under ASan and UBSan,
 and runs them. Keep local builds to four cores (`-j 4`). The tests run against a recorded Web API

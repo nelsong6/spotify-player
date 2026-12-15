@@ -35,8 +35,8 @@ them only while the session sends audio and closes them 10 seconds after it stop
 
 CI runs the C suite on every PR (README, How it ships): the build and tests under the
 sanitizers on Windows and Linux, clang-tidy and the house checker. The tests use a recorded
-Web API and fake sessions on loopback, so none touches his music. nelsonpc is the gaming PC:
-cap any local build at four jobs (`ammon ... -j 4`).
+Web API and fake sessions on loopback, so none touches his music. nelsonpc is the gaming PC,
+whose builds keep to the budget in ix/house.
 
 The installed copy (`C:\Program Files\at-home\spt\current\spotify_player.exe`) is the last
 Rust release, and stays so until the world's birth, when spt runs inside ix.exe; what follows
@@ -139,8 +139,8 @@ remove `$sptQa` after checking it is the `spt-qa-*` folder under `$env:TEMP`.
 ## Previewing a change for Nelson
 
 A change to what he sees is shown to him before it ships. Run the PR's build in the
-isolated check above in place of the installed one: build the PR's head with Ammon (README,
-Build and verify; `-j 4`) and take its program:
+isolated check above in place of the installed one: build the PR's head (README,
+Build and verify) and take its program:
 
 ```powershell
 $sptQaExe = '"' + (Resolve-Path 'out\debug\bin\ix.spotify-player.exe') + '"'
