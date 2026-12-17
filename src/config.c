@@ -628,7 +628,8 @@ static void put_path_debug(struct buf *out, str path) {
     buf_put_byte(out, '"');
 }
 
-// A config file's text, or the Rust's warning when it can't be opened (*missing set).
+// A config file's text, *missing set when there is none to read: it may not be there, and is warned of when it is and
+// can't be opened.
 STATUS static enum status read_optional(str folder, str name, str what, struct buf *text, struct buf *warning,
                                         bool *missing, struct allocator *a) {
     struct buf path;
@@ -636,7 +637,7 @@ STATUS static enum status read_optional(str folder, str name, str what, struct b
     platform_path_join(&path, folder, name);
     struct error err;
     *missing = platform_file_read(buf_str(&path), text, &err) != status_ok;
-    if (*missing) {
+    if (*missing && platform_file_exists(buf_str(&path))) {
         buf_format(warning, "Failed to open the %.*s config file (path=", (int)what.len, what.ptr);
         put_path_debug(warning, buf_str(&path));
         buf_format(warning, "): %s. Use the default configurations instead", err.text);
