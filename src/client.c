@@ -27,6 +27,7 @@ str spt_client_request_action(const struct spt_client_request *r) {
     case spt_request_get_current_user:
     case spt_request_get_current_playback:
     case spt_request_get_current_user_queue:
+    case spt_request_show_saved_radio:
     case spt_request_follow_session_playback: return (str){0};
     case spt_request_mute_pc: return STR("mute a PC");
     case spt_request_get_browse_categories:
@@ -720,8 +721,9 @@ static void client_open_radio_page(struct spt_state *s, str seed_uri, str seed_n
     decl_drop(&spt_tracks_id_decl, &radio);
 }
 
-void spt_show_radio_page(struct spt_state *s, str seed_uri, str seed_name, struct spt_track *tracks, size_t count,
-                         bool has_source, str source_playlist) {
+// spt_show_radio_page, its page opened only when open says so.
+static void client_take_radio(struct spt_state *s, str seed_uri, str seed_name, struct spt_track *tracks, size_t count,
+                              bool has_source, str source_playlist, bool open) {
     struct spt_tracks_id radio = {0};
     client_radio_id(&radio, seed_uri, seed_name, s->a);
     // the session keeps a copy; the cache takes the tracks
@@ -742,14 +744,21 @@ void spt_show_radio_page(struct spt_state *s, str seed_uri, str seed_name, struc
                              source_playlist);
     spt_cache_insert(&s->data.caches.context, buf_str(&radio.uri), &context, SPT_TTL_MS, client_now());
     decl_drop(&spt_context_decl, &context);
-    client_open_tracks_page(s, &radio);
+    if (open) client_open_tracks_page(s, &radio);
     decl_drop(&spt_tracks_id_decl, &radio);
+}
+
+void spt_show_radio_page(struct spt_state *s, str seed_uri, str seed_name, struct spt_track *tracks, size_t count,
+                         bool has_source, str source_playlist) {
+    client_take_radio(s, seed_uri, seed_name, tracks, count, has_source, source_playlist, true);
 }
 
 void spt_show_saved_radio_page(struct spt_state *s) {
     struct spt_saved_session saved = {0};
     if (!spt_session_load(buf_str(&s->session.path), &saved, s->a)) return;
-    if (saved.radio.some) {
+    spt_state_lock(s);
+    // A radio started here meanwhile is the newer one.
+    if (saved.radio.some && !s->session.session.radio.some) {
         struct spt_saved_radio *radio = &saved.radio.value;
         str uri = buf_str(&radio->uri), kind = buf_str(&radio->kind);
         if (uri.len >= 6 && str_eq(str_slice(uri, 0, 6), STR("radio:"))) {
@@ -757,10 +766,12 @@ void spt_show_saved_radio_page(struct spt_state *s) {
             if (kind.len >= 6 && str_eq(str_slice(kind, kind.len - 6, 6), STR(" Radio"))) {
                 seed_name = str_slice(kind, 0, kind.len - 6);
             }
-            spt_show_radio_page(s, str_slice(uri, 6, uri.len - 6), seed_name, radio->tracks.items, radio->tracks.len,
-                                radio->source_playlist.some, buf_str(&radio->source_playlist.value));
+            client_take_radio(s, str_slice(uri, 6, uri.len - 6), seed_name, radio->tracks.items, radio->tracks.len,
+                              radio->source_playlist.some, buf_str(&radio->source_playlist.value),
+                              !s->screen_came && s->ui.screen.history.len == 1 && !s->ui.screen.popup.some);
         }
     }
+    spt_state_unlock(s);
     decl_drop(&spt_saved_session_decl, &saved);
 }
 
@@ -1261,6 +1272,7 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
         break;
     case spt_request_reorder_playlist_items: result = client_reorder(c, r, err); break;
     case spt_request_create_playlist: result = client_create_playlist(c, r, err); break;
+    case spt_request_show_saved_radio: spt_show_saved_radio_page(s); break;
     }
     if (result == status_ok) {
         spt_log(spt_log_info, "Successfully handled the client request, took: %llums",

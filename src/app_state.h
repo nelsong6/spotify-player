@@ -32,6 +32,7 @@ struct spt_state {
     struct spt_session_state session;
     struct spt_request_tracker requests;
     struct spt_state_hooks hooks;
+    bool screen_came; // the session's screen has been shown here
 };
 
 // A PC's state: the UI, an empty player, the library from the cache folder, and the session file

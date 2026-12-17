@@ -272,6 +272,7 @@ static void screen_show(struct spt_screen_link *l, struct spt_screen *screen) {
     s->ui.local_popup = spt_popup_shared;
     decl_drop(&spt_screen_decl, &s->ui.screen);
     s->ui.screen = *screen;
+    s->screen_came = true;
     *screen = (struct spt_screen){0};
     struct spt_client_request request;
     bool send = screen_data_request(s, &request);

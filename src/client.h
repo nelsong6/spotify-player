@@ -66,7 +66,8 @@ DECL_RECORD(spt_player_request, SPT_PLAYER_REQUEST_FIELDS);
     X(spt_request_player, "Player")                                                                                    \
     X(spt_request_get_current_user_queue, "GetCurrentUserQueue")                                                       \
     X(spt_request_get_lyrics, "GetLyrics")                                                                             \
-    X(spt_request_create_playlist, "CreatePlaylist")
+    X(spt_request_create_playlist, "CreatePlaylist")                                                                   \
+    X(spt_request_show_saved_radio, "ShowSavedRadio")
 DECL_CHOICE(spt_client_request_kind, SPT_CLIENT_REQUEST_KINDS);
 
 // The kind and its fields:
@@ -160,7 +161,9 @@ void spt_client_page_events(struct spt_client *c, bool settled, bool visualizati
 // session as the radio about to play.
 void spt_show_radio_page(struct spt_state *s, str seed_uri, str seed_name, struct spt_track *tracks, size_t count,
                          bool has_source, str source_playlist);
-// Opens the previous run's radio page, when its session was a radio.
+// Takes in the previous run's radio, when its session was one, and opens its page while nothing has
+// been opened here or come from the session. Reads the session file, on the NAS for a PC whose
+// app.toml says so, with the lock not held: a worker's, never the screen's thread.
 void spt_show_saved_radio_page(struct spt_state *s);
 
 #endif
