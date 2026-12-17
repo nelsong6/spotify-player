@@ -655,12 +655,12 @@ static void evpop_info(struct spt_event *c) {
     struct timespec now = {0};
     (void)timespec_get(&now, TIME_UTC);
     struct buildinfo_lines lines;
-    buildinfo_read(now, c->a, &lines);
+    buildinfo_read(STR("ix/spotify-player"), now, c->a, &lines);
     platform_buf_list_drop(&ui->info_labels);
     platform_buf_list_drop(&ui->info_values);
     platform_buf_list_init(&ui->info_labels, ui->a);
     platform_buf_list_init(&ui->info_values, ui->a);
-    for (size_t i = 0; i < BUILDINFO_LINES; i++) {
+    for (size_t i = 0; i < lines.len; i++) {
         platform_buf_list_push(&ui->info_labels, lines.line[i].label);
         platform_buf_list_push(&ui->info_values, lines.line[i].value);
     }
