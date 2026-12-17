@@ -10,6 +10,7 @@
 #include "config.h"
 #include "platform/core.h"
 #include "platform/file.h"
+#include "platform/streams.h"
 #include "platform/system.h"
 #include "platform/text.h"
 #include "spotify_player.h"
@@ -321,6 +322,11 @@ static void run_process_write(void *ctx, bool to_stderr, str text) {
 
 int spt_world_app(const str *args, size_t count, struct lang_world *w) {
     // in process exactly when w is the thread's World, as ix/tui's tui_init_native takes it
-    if (w != nullptr && w == lang_world_current()) return spt_run_world(count, args, w, nullptr);
+    if (w != nullptr && w == lang_world_current()) {
+        // Started with streams of its own (typed in the shell, or in a pane), its words go there.
+        if (platform_stdio_current() != nullptr)
+            return run_main(count, args, (struct spt_run_hooks){.write = run_process_write}, w, nullptr);
+        return spt_run_world(count, args, w, nullptr);
+    }
     return spt_run(count, args, (struct spt_run_hooks){.write = run_process_write});
 }
