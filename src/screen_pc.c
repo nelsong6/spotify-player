@@ -379,7 +379,9 @@ static bool screen_stopping(struct spt_screen_link *l) {
 STATUS static enum status screen_connect(struct spt_screen_link *l, struct platform_stream *out, struct error *err) {
     struct error why;
     // Its door (doors.h): the name looked up, and each of its addresses tried.
-    enum status result = spt_door_screen_dial(nullptr, buf_str(&l->server), l->port, SCREEN_DIAL_MS, out, &why);
+    enum platform_stream_failure failure;
+    enum status result =
+        spt_door_screen_dial(nullptr, buf_str(&l->server), l->port, SCREEN_DIAL_MS, 0, out, &failure, &why);
     if (result != status_ok) {
         error_set(err, "connect to %.*s:%u: %s", (int)l->server.len, l->server.ptr, (unsigned)l->port, why.text);
     }

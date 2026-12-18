@@ -494,7 +494,8 @@ static void cast_connect(struct spt_cast *c, struct cast_failure *f) {
     buf_format(&addr, "%.*s:%u", (int)host.len, host.ptr, (unsigned)port);
     struct platform_stream s = {0};
     // Its door (doors.h): the name looked up, and each of its addresses tried.
-    enum status dialed = spt_door_cast_dial(nullptr, host, port, CAST_CONNECT_MS, &s, &f->root);
+    enum platform_stream_failure why;
+    enum status dialed = spt_door_cast_dial(nullptr, host, port, CAST_CONNECT_MS, 0, &s, &why, &f->root);
     if (dialed != status_ok) {
         buf_clear(&f->context);
         buf_format(&f->context, "connect to %.*s", (int)addr.len, addr.ptr);
