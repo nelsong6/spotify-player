@@ -52,7 +52,7 @@ Checkout [examples/README.md](https://github.com/aome510/spotify-player/blob/mas
 
 A Spotify Premium account is **required**, for the session's sign-in.
 
-C, built by [anvil/builder](https://forgejo.romaine.life/anvil/builder) with its pinned toolchain.
+C, built by [ix/builder](https://forgejo.romaine.life/ix/builder) with its pinned toolchain.
 spotify-player uses the world's components listed in `uses` (ix/base, ix/decl, ix/platform,
 ix/tui, ix/tcell-types, ix/uniseg, ix/language, ix/fzt, ix/buildinfo, ix/logline, ix/netclient,
 ix/save, ix/one-copy and ix/stb-image-world, with what those use in turn) and outside libraries
