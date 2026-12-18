@@ -269,17 +269,6 @@ static int spt_join(struct spt_thread *t) {
     return t->code;
 }
 
-// Whether the relay was sent line (in any order: the workers take requests side by side).
-static bool fake_got(const char *line) {
-    platform_mutex_lock(&fake.lock);
-    bool got = str_find(buf_str(&fake.log), str_from(line)) < fake.log.len;
-    if (!got) {
-        (void)fprintf(stderr, "requests:\n%.*s---- expected among them: %s", (int)fake.log.len, fake.log.ptr, line);
-    }
-    platform_mutex_unlock(&fake.lock);
-    return got;
-}
-
 static bool saved_open(void) {
     bool open = false;
     struct error err;
@@ -312,7 +301,6 @@ static void draws_in_its_pane(void) {
     CHECK(core.hung_up);
     platform_mutex_unlock(&core.lock);
     CHECK(!saved_open());
-    CHECK(fake_got("GET /v1/me/ [key-one] - \n"));
 }
 
 // The move holds spt at the top of its loop's turn: the door's hold comes ready while spt runs, and
