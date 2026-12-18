@@ -33,7 +33,7 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `events*.c`                   | Keys, mouse and resizes; pages, popups and the command palette              |
 | `ui*.c`                       | The screen: problems row, playback window, pages, popups, palette, info     |
 | `viz.c`, `ui_viz.c`           | The audio visualization and the ASCII cover                                 |
-| `cast*.c`                     | The home cast: Snapcast client, clock sync, outputs (`cast_os.c`: the OS)   |
+| `cast*.c`                     | The home cast: Snapcast client, clock sync, outputs (`cast_os.c`: platform)  |
 | `screen_pc.c`, `screen_wire.c`| The shared screen, a PC's side                                              |
 | `media.c`                     | OS media keys, through ix/platform's media controls                         |
 | `cli*.c`                      | Subcommands, and the thread the open copy answers them on                   |
@@ -165,7 +165,7 @@ Working on the fork:
   Linux under the sanitizers, clang-tidy and the house checker. spt ships inside ix.exe; the
   installed `spotify_player.exe` stays the last Rust release until the world's birth.
 - On Windows the cast's output follows the system's default output through Windows'
-  default-device notice (`IMMNotificationClient`, in `src/cast_os.c`). cpal 0.16, the Rust's, only
+  default-device notice (`IMMNotificationClient`, ix/platform's audio watch, used in `src/cast_os.c`). cpal 0.16, the Rust's, only
   opens a fixed device, never a stream that follows the default. Polling the default was
   rejected by Nelson; so was a hand-written WASAPI sink.
 - The home cast (decided 2026-10-25, OpenProject #71): spt on a PC has one mode. It never
