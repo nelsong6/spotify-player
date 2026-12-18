@@ -3,6 +3,7 @@
 
 #include "library.h"
 #include "netclient.h"
+#include "spt_doors.h"
 #include "platform/core.h"
 #include "platform/file.h"
 #include "utils.h"
@@ -109,7 +110,7 @@ STATUS static enum status relay_send_once(struct spt_relay *r, const struct netc
     for (;;) {
         struct netclient_response *response = nullptr;
         struct netclient_error failure;
-        if (netclient_send(r->http, &request, &response, &failure) == status_ok) {
+        if (spt_door_relay(nullptr, r->http, &request, &response, &failure) == status_ok) { // its door (doors.h)
             *out = (struct spt_relay_answer){.status = netclient_response_status(response)};
             buf_init(&out->status_line, r->a);
             buf_put(&out->status_line, netclient_response_status_line(response));

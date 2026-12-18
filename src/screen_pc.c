@@ -1,5 +1,6 @@
 // A PC's side of the shared screen (screen/pc.rs).
 #include "screen_pc.h"
+#include "spt_doors.h"
 
 #include "platform/core.h"
 #include "platform/system.h"
@@ -376,20 +377,9 @@ static bool screen_stopping(struct spt_screen_link *l) {
 
 // Connects to the session at one of the host's addresses.
 STATUS static enum status screen_connect(struct spt_screen_link *l, struct platform_stream *out, struct error *err) {
-    struct platform_buf_list addresses;
-    platform_buf_list_init(&addresses, l->a);
-    enum platform_lookup_failure lookup;
     struct error why;
-    enum status result = platform_net_lookup(buf_str(&l->server), &addresses, &lookup, &why);
-    if (result == status_ok) {
-        result = status_failed;
-        for (size_t i = 0; i < addresses.len && result != status_ok; i++) {
-            enum platform_stream_failure failure;
-            result = platform_tcp_dial(buf_str(&addresses.items[i]), l->port, SCREEN_DIAL_MS, 0, out, &failure, &why);
-        }
-        if (addresses.len == 0) error_set(&why, "no address");
-    }
-    platform_buf_list_drop(&addresses);
+    // Its door (doors.h): the name looked up, and each of its addresses tried.
+    enum status result = spt_door_screen_dial(nullptr, buf_str(&l->server), l->port, SCREEN_DIAL_MS, out, &why);
     if (result != status_ok) {
         error_set(err, "connect to %.*s:%u: %s", (int)l->server.len, l->server.ptr, (unsigned)l->port, why.text);
     }

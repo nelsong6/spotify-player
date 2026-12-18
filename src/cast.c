@@ -2,6 +2,7 @@
 #include "cast.h"
 
 #include "cast_os.h"
+#include "spt_doors.h"
 #include "platform/core.h"
 #include "platform/file.h"
 #include "platform/system.h"
@@ -488,31 +489,12 @@ static void cast_connect(struct spt_cast *c, struct cast_failure *f) {
             return;
         }
     }
-    struct platform_buf_list ips;
-    platform_buf_list_init(&ips, c->a);
-    enum platform_lookup_failure lookup_why = platform_lookup_other;
-    if (platform_net_lookup(host, &ips, &lookup_why, &f->root) != status_ok) {
-        buf_clear(&f->context);
-        buf_format(&f->context, "resolve %.*s", (int)server.len, server.ptr);
-        platform_buf_list_drop(&ips);
-        return;
-    }
-    if (ips.len == 0) {
-        cast_fail(f, "");
-        error_set(&f->root, "%.*s has no address", (int)server.len, server.ptr);
-        platform_buf_list_drop(&ips);
-        return;
-    }
-    str ip = buf_str(&ips.items[0]);
     struct buf addr;
     buf_init(&addr, c->a);
-    bool v6 = false;
-    for (size_t i = 0; i < ip.len; i++) v6 = v6 || ip.ptr[i] == ':';
-    buf_format(&addr, v6 ? "[%.*s]:%u" : "%.*s:%u", (int)ip.len, ip.ptr, (unsigned)port);
+    buf_format(&addr, "%.*s:%u", (int)host.len, host.ptr, (unsigned)port);
     struct platform_stream s = {0};
-    enum platform_stream_failure dial_why = platform_stream_other;
-    enum status dialed = platform_tcp_dial(ip, port, CAST_CONNECT_MS, 0, &s, &dial_why, &f->root);
-    platform_buf_list_drop(&ips);
+    // Its door (doors.h): the name looked up, and each of its addresses tried.
+    enum status dialed = spt_door_cast_dial(nullptr, host, port, CAST_CONNECT_MS, &s, &f->root);
     if (dialed != status_ok) {
         buf_clear(&f->context);
         buf_format(&f->context, "connect to %.*s", (int)addr.len, addr.ptr);
