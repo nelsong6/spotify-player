@@ -1,6 +1,6 @@
-// The home cast's calls to the OS, in spt's own OS file (kb c-world-app-os-files): a microsecond
-// clock, Nagle off on the cast connection, and the audio outputs through WASAPI with Windows'
-// device notices, as cpal played them. Off Windows there is no audio, and the outputs say so.
+// The home cast's reach into the OS, through ix/platform: a microsecond clock, Nagle off on the cast
+// connection, and the audio outputs through platform's audio with Windows' device notices, as cpal
+// played them. Off Windows there is no audio, and the outputs say so.
 #ifndef SPT_CAST_OS_H
 #define SPT_CAST_OS_H
 
