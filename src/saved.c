@@ -36,15 +36,10 @@ void spt_save_fill(struct spt_save *s, const struct spt_state *state) {
                                            : (struct spt_settings *)settings};
 }
 
-STATUS static enum status saved_file_open_held(str path, struct save_file *f, bool *held, struct error *err) {
-    *held = false;
-    return path.len == 0 ? save_open(STR(SPT_SAVE_APP), spt_save_declaration, f, held, err)
-                         : save_open_at(path, spt_save_declaration, f, held, err);
-}
-
 STATUS static enum status saved_file_open(str path, struct save_file *f, struct error *err) {
-    bool held;
-    return saved_file_open_held(path, f, &held, err);
+    bool held = false;
+    return path.len == 0 ? save_open(STR(SPT_SAVE_APP), spt_save_declaration, f, &held, err)
+                         : save_open_at(path, spt_save_declaration, f, &held, err);
 }
 
 void spt_saved_read(str path, struct spt_save *out, struct allocator *a) {
@@ -52,9 +47,11 @@ void spt_saved_read(str path, struct spt_save *out, struct allocator *a) {
     struct save_file f;
     bool held;
     struct error err;
-    if (saved_file_open_held(path, &f, &held, &err) != status_ok) {
-        // held: by the open spt, whose settings are these too
-        if (!held) spt_log(spt_log_warn, "The save can't be opened, so the settings are the defaults: %s", err.text);
+    // a second run (a subcommand, or the world's run before it opens its own) reads the save the open spt holds
+    enum status opened = path.len == 0 ? save_open_shared(STR(SPT_SAVE_APP), spt_save_declaration, &f, &held, &err)
+                                       : save_open_shared_at(path, spt_save_declaration, &f, &held, &err);
+    if (opened != status_ok) {
+        spt_log(spt_log_warn, "The save can't be opened, so the settings are the defaults: %s", err.text);
         return;
     }
     enum save_got got = save_got_none;

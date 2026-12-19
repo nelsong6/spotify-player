@@ -1,8 +1,8 @@
 // spt's save (saved.c, ORD-713): ix/save's kit on it (every field, save -> restore -> save the same
 // bytes, every kept save restored), a restore that never fails (a theme that is gone), the
 // checkpoint: written as the state changes, read back by --restore, and saying to entry whether spt
-// was open; and the settings in it: Nelson's values as the defaults, a change kept, and kept
-// through the checkpoint.
+// was open; and the settings in it: Nelson's values as the defaults, a change kept, kept through
+// the checkpoint, and read by a subcommand beside the open spt that holds the save.
 #include "check.h"
 #include "config.h"
 #include "platform.h"
@@ -239,11 +239,22 @@ static void settings_kept(void) {
     struct spt_saving saving;
     CHECK(spt_saving_open(&saving, buf_str(&path), false, &s, heap, &err) == status_ok);
     spt_saving_close(&saving);
+
+    // a subcommand beside the open spt reads the settings it holds, and the open spt goes on writing its save
+    CHECK(spt_saving_open(&saving, buf_str(&path), false, &s, heap, &err) == status_ok);
+    spt_saved_read(buf_str(&path), &saved, heap);
+    CHECK(saved.settings != nullptr && saved.settings->has_cast_server);
+    lang_clear(heap, &spt_save_desc, &saved);
+    s.ui.mouse_capture = !s.ui.mouse_capture;
+    spt_saving_write(&saving, &s);
+    CHECK(!saving.failed);
+    spt_saving_close(&saving);
     spt_state_drop(&s);
     spt_configs_drop(&c);
 
     spt_saved_read(buf_str(&path), &saved, heap);
     CHECK(saved.settings != nullptr && saved.settings->has_cast_server && !saved.settings->has_theme);
+    CHECK(saved.mouse_to_terminal);
     CHECK(saved.settings != nullptr && str_eq(saved.settings->cast_server, STR("127.0.0.1")));
     CHECK(spt_configs_load(&c, saved.settings, STR("cache"), heap, &err) == status_ok);
     CHECK(str_eq(c.app.cast_server, STR("127.0.0.1")));

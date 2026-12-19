@@ -47,9 +47,9 @@ void spt_saving_write(struct spt_saving *s, struct spt_state *state);
 // nothing.
 void spt_saving_close(struct spt_saving *s);
 
-// The save as last written, for the settings in it (spt_configs_load): zeroed when there is none, or
-// when it can't be read now (another open holds it: the open spt, whose settings are the same; else
-// it is logged). Cleared with lang_clear from a.
+// The save as last written, for the settings in it (spt_configs_load): read beside the open spt when
+// one holds it (save_open_shared), so a subcommand has the settings it runs with. Zeroed when there
+// is none, or when it can't be read (logged). Cleared with lang_clear from a.
 void spt_saved_read(str path, struct spt_save *out, struct allocator *a);
 
 // Whether spt was open when its save was last written (for entry): false with no save.
