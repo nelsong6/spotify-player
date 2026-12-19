@@ -14,12 +14,9 @@
 
 DECL_DESCRIBE(spt_radio_ids, SPT_RADIO_IDS_FIELDS);
 
-// The secret spt reads (ix/secrets' declaration, secrets/declare.h), here rather than in a header,
-// where the declaration's own macros would be names without spt's prefix.
-#define SECRETS_PREFIX spt
-#define SECRETS_APP "spotify-player"
+// The secret spt reads (ix/secrets' declaration, secrets/declare.h).
 #define SPT_SECRETS(ONE, EACH) ONE(relay_key, "spotify-player/relay-key")
-SECRETS_DECLARE(SPT_SECRETS);
+SECRETS_DECLARE(spt, "spotify-player", SPT_SECRETS);
 
 struct secrets_one spt_relay_key_secret(void) {
     return spt_secret_relay_key;
