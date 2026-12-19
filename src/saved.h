@@ -17,9 +17,10 @@
 struct spt_save;
 
 // Takes a save into the state, under its lock: the theme it names when the configs still have it
-// (else app.toml's stays), and the mouse capture.
+// (else the settings' stays), and the mouse capture.
 void spt_save_restore(const struct spt_save *s, struct spt_state *state);
-// The save as the state is now, under its lock (its theme's name points into the configs).
+// The save as the state is now, under its lock (its theme's name and its settings point into the
+// configs).
 void spt_save_fill(struct spt_save *s, const struct spt_state *state);
 
 // The save, open while spt runs.
@@ -45,6 +46,11 @@ void spt_saving_write(struct spt_saving *s, struct spt_state *state);
 // A clean end: the pages reach the disk now, and the file is let go. Closing a closed one does
 // nothing.
 void spt_saving_close(struct spt_saving *s);
+
+// The save as last written, for the settings in it (spt_configs_load): zeroed when there is none, or
+// when it can't be read now (another open holds it: the open spt, whose settings are the same; else
+// it is logged). Cleared with lang_clear from a.
+void spt_saved_read(str path, struct spt_save *out, struct allocator *a);
 
 // Whether spt was open when its save was last written (for entry): false with no save.
 STATUS enum status spt_saved_open(str path, bool *open, struct allocator *a, struct error *err);

@@ -19,8 +19,6 @@ struct spt_events_hooks {
     // The clipboard: puts text on it, or appends its text to out.
     STATUS enum status (*copy)(void *ctx, str text, struct error *err);
     STATUS enum status (*paste)(void *ctx, struct buf *out, struct error *err);
-    // Opens a file as the desktop opens it (the palette's "edit menu").
-    STATUS enum status (*open)(void *ctx, str path, struct error *err);
     void *ctx;
 };
 

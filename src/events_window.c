@@ -13,7 +13,7 @@
 static void evwin_item_text(struct spt_event *c, enum spt_ev_item_kind kind, const void *item, struct buf *out) {
     switch (kind) {
     case spt_ev_item_track:
-        spt_track_display(out, item, buf_str(&c->s->configs->app.explicit_icon));
+        spt_track_display(out, item, c->s->configs->app.explicit_icon);
         return;
     case spt_ev_item_album: spt_album_display(out, item); return;
     case spt_ev_item_artist: buf_put(out, buf_str(&((const struct spt_artist *)item)->name)); return;

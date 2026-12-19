@@ -1,20 +1,100 @@
 // spotify-player's save (ORD-713, kb c-world-app-save-in-the-language): what spt brought back after
-// a release or a crash needs, beyond what the session keeps. The page shown, its history, the popup,
-// the visualization and the cover mode are the shared screen's, which the session hands back to a
-// window restarted in control (screen_pc.c). Nothing in it names this PC. A restore never fails on
-// it: a theme that is gone falls back to app.toml's.
+// a release or a crash needs, beyond what the session keeps, and its settings. The page shown, its
+// history, the popup, the visualization and the cover mode are the shared screen's, which the
+// session hands back to a window restarted in control (screen_pc.c). Nothing in it names this PC. A
+// restore never fails on it: a theme that is gone falls back to the settings' theme.
 syntax = "proto3";
 
 package spt;
+
+// The layout's playback window: above the page or below it.
+enum Position {
+  POSITION_TOP = 0;
+  POSITION_BOTTOM = 1;
+}
+
+enum BorderType {
+  BORDER_HIDDEN = 0;
+  BORDER_PLAIN = 1;
+  BORDER_ROUNDED = 2;
+  BORDER_DOUBLE = 3;
+  BORDER_THICK = 4;
+}
+
+enum ProgressBarType {
+  PROGRESS_BAR_LINE = 0;
+  PROGRESS_BAR_RECTANGLE = 1;
+}
+
+enum ProgressBarPosition {
+  PROGRESS_BAR_AT_BOTTOM = 0;
+  PROGRESS_BAR_AT_RIGHT = 1;
+}
+
+// The ASCII cover beside the visualization: a pulse, still, or none.
+enum AsciiCoverMode {
+  ASCII_COVER_PULSE = 0;
+  ASCII_COVER_STILL = 1;
+  ASCII_COVER_OFF = 2;
+}
+
+// spt's settings (kb config-is-ix-source-not-config-repos), once app.toml in the config folder: each
+// default is Nelson's value from it (ix/ix's data/spotify-player/config/app.toml), the rest the
+// Rust's AppConfig::default. A setting changed while ix runs is kept in the save. What app.toml held
+// for the session alone (client_id, kept_playlists, the hooks, the proxy) is spt-session's, not a
+// PC's; the metadata fields, a list, are config.c's SPT_PLAYBACK_METADATA_FIELDS.
+message Settings {
+  // The theme by its name; one the themes don't have is the first of them.
+  string theme = 1 [(default) = "dracula"];
+  // The log file's folder in a process of its own; empty for the cache folder.
+  string log_folder = 2;
+  // The saved playback session, shared by the PCs; its folder holds the session's own files.
+  string session_file = 3 [(default) = "\\\\NelsonNAS\\spt\\last_session.json"];
+  // The home cast's session: Snapcast's host (and port), whose host also has the relay and the
+  // shared screen.
+  string cast_server = 4 [(default) = "spt.home.romaine.life"];
+  // The device this PC's player asks for, by its name.
+  string device_name = 5 [(default) = "Home"];
+  string playback_format = 6 [(default) = "{status} {track} • {artists} {liked}\n{album} • {genres}\n{metadata}"];
+  uint32 tracks_playback_limit = 7 [(default) = 50];
+  uint32 top_tracks_limit = 8 [(default) = 100];
+  uint64 app_refresh_duration_in_ms = 9 [(default) = 32];
+  uint32 page_size_in_rows = 10 [(default) = 20];
+  string play_icon = 11 [(default) = "▶"];
+  string pause_icon = 12 [(default) = "▌▌"];
+  string liked_icon = 13 [(default) = "♥"];
+  string explicit_icon = 14 [(default) = "(E)"];
+  BorderType border_type = 15 [(default) = BORDER_PLAIN];
+  ProgressBarType progress_bar_type = 16 [(default) = PROGRESS_BAR_RECTANGLE];
+  ProgressBarPosition progress_bar_position = 17 [(default) = PROGRESS_BAR_AT_BOTTOM];
+  Position playback_window_position = 18 [(default) = POSITION_TOP];
+  uint32 playback_window_height = 19 [(default) = 6];
+  // The library page's playlists and albums, in percent of its width; together at most 99.
+  uint32 library_playlist_percent = 20 [(default) = 40];
+  uint32 library_album_percent = 21 [(default) = 40];
+  uint32 genre_num = 22 [(default) = 2];
+  // Windows' default (the Rust's is true on Linux).
+  bool enable_media_control = 23 [(default) = false];
+  bool enable_audio_visualization = 24 [(default) = false];
+  AsciiCoverMode ascii_cover = 25 [(default) = ASCII_COVER_PULSE];
+  bool enable_cover_image_cache = 26 [(default) = true];
+  uint32 seek_duration_secs = 27 [(default) = 5];
+  bool sort_artist_albums_by_type = 28 [(default) = false];
+  uint32 volume_scroll_step = 29 [(default) = 5];
+  bool enable_mouse_scroll_volume = 30 [(default) = false];
+  bool enable_relative_line_number = 31 [(default) = false];
+}
 
 message Save {
   // spt was running and wasn't quit with `q`: a release or a crash leaves it set, so entry starts
   // spt again.
   bool open = 1;
-  // The theme chosen in the theme list this run, by its name; empty for the one app.toml names.
+  // The theme chosen in the theme list this run, by its name; empty for the settings' theme.
   string theme = 2;
   // The mouse is left to the terminal to select text (toggle_mouse_capture, `M`).
   bool mouse_to_terminal = 3;
   // SaveHandle cli_socket: the socket commands once reached spt by, gone with it.
   reserved 4;
+  // The settings changed while ix ran; the rest are this build's defaults.
+  Settings settings = 5;
 }

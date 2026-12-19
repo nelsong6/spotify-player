@@ -1,15 +1,33 @@
 // The relay (relay/pc.rs): the session's address and the key, sent with every request.
 #include "relay.h"
 
+#include <retry.h>
+#include <secrets/declare.h>
+
+#include "base/codec.h"
 #include "library.h"
 #include "netclient.h"
 #include "spt_doors.h"
 #include "platform/core.h"
-#include "platform/file.h"
 #include "utils.h"
 #include "yyjson.h"
 
 DECL_DESCRIBE(spt_radio_ids, SPT_RADIO_IDS_FIELDS);
+
+// The secret spt reads (ix/secrets' declaration, secrets/declare.h), here rather than in a header,
+// where the declaration's own macros would be names without spt's prefix.
+#define SECRETS_PREFIX spt
+#define SECRETS_APP "spotify-player"
+#define SPT_SECRETS(ONE, EACH) ONE(relay_key, "spotify-player/relay-key")
+SECRETS_DECLARE(SPT_SECRETS);
+
+struct secrets_one spt_relay_key_secret(void) {
+    return spt_secret_relay_key;
+}
+
+struct secrets_app spt_relay_secrets(void) {
+    return spt_secrets;
+}
 
 // How long a request may take: the session holds one while Spotify has asked it to wait, which
 // outlasts rspotify's own 10 s.
@@ -30,11 +48,7 @@ void spt_relay_base_url(struct buf *out, str cast_server) {
     buf_format(out, "http://%.*s:%d", (int)host.len, host.ptr, SPT_RELAY_PORT);
 }
 
-void spt_relay_key_path(struct buf *out, str session_folder) {
-    platform_path_join(out, session_folder, STR("relay.key"));
-}
-
-void spt_relay_init(struct spt_relay *r, str base, str key_path, struct allocator *a) {
+void spt_relay_init(struct spt_relay *r, str base, struct allocator *a) {
     *r = (struct spt_relay){
         .a = a,
         .reconnect_ms = RELAY_RECONNECT_MS,
@@ -45,8 +59,6 @@ void spt_relay_init(struct spt_relay *r, str base, str key_path, struct allocato
     r->http = netclient_client_new(&(struct netclient_options){.headers_ms = RELAY_TIMEOUT_MS, .no_retry = true});
     buf_init(&r->base, a);
     buf_put(&r->base, base);
-    buf_init(&r->key_path, a);
-    buf_put(&r->key_path, key_path);
     buf_init(&r->key, a);
     platform_mutex_init(&r->lock);
 }
@@ -54,7 +66,6 @@ void spt_relay_init(struct spt_relay *r, str base, str key_path, struct allocato
 void spt_relay_drop(struct spt_relay *r) {
     netclient_client_free(r->http);
     buf_drop(&r->base);
-    buf_drop(&r->key_path);
     buf_drop(&r->key);
     platform_mutex_finish(&r->lock);
     *r = (struct spt_relay){0};
@@ -70,20 +81,20 @@ static bool relay_is_space(char c) {
     return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v';
 }
 
-// Reads the key from its file, trimmed, and keeps it; out gets a copy.
+// Reads the key from ix/secrets, trimmed (it was relay.key's text), and keeps it; out gets a copy.
 STATUS static enum status relay_read_key(struct spt_relay *r, struct buf *out, struct error *err) {
-    struct buf text;
-    buf_init(&text, r->a);
+    struct secrets_value value;
     struct error why;
-    if (platform_file_read(buf_str(&r->key_path), &text, &why) != status_ok) {
-        error_set(err, "read the relay's key from %.*s: %s", (int)r->key_path.len, r->key_path.ptr, why.text);
-        buf_drop(&text);
+    if (secrets_read(spt_secret_relay_key, &value, &why) != status_ok) {
+        error_set(err, "read the relay's key: %s", why.text);
+        secrets_value_drop(&value);
         return status_failed;
     }
+    str text = buf_str(&value.text);
     size_t start = 0, end = text.len;
     while (start < end && relay_is_space(text.ptr[start])) start++;
     while (end > start && relay_is_space(text.ptr[end - 1])) end--;
-    str key = str_slice(buf_str(&text), start, end - start);
+    str key = str_slice(text, start, end - start);
     platform_mutex_lock(&r->lock);
     buf_clear(&r->key);
     buf_put(&r->key, key);
@@ -91,11 +102,65 @@ STATUS static enum status relay_read_key(struct spt_relay *r, struct buf *out, s
     platform_mutex_unlock(&r->lock);
     buf_clear(out);
     buf_put(out, key);
-    buf_drop(&text);
+    secrets_value_drop(&value);
     return status_ok;
 }
 
-// One send of the request with the key, again while the session is out of reach.
+// One try of a send (relay_send_once's), for ix/retry.
+struct relay_try {
+    struct spt_relay *r;
+    const struct netclient_request *request;
+    bool get;
+    struct spt_relay_answer *out;
+};
+
+static enum retry_try relay_try_once(void *context, uint32_t attempt, struct error *err) {
+    (void)attempt;
+    struct relay_try *t = context;
+    struct spt_relay *r = t->r;
+    struct netclient_response *response = nullptr;
+    struct netclient_error failure;
+    if (spt_door_relay(nullptr, r->http, t->request, &response, &failure) == status_ok) { // its door (doors.h)
+        struct spt_relay_answer *out = t->out;
+        *out = (struct spt_relay_answer){.status = netclient_response_status(response)};
+        buf_init(&out->status_line, r->a);
+        buf_put(&out->status_line, netclient_response_status_line(response));
+        buf_init(&out->body, r->a);
+        str retry_after = {0};
+        if (netclient_response_header(response, STR("retry-after"), &retry_after) && retry_after.len > 0) {
+            uint64_t seconds = 0;
+            bool digits = true;
+            for (size_t i = 0; i < retry_after.len; i++) {
+                if (retry_after.ptr[i] < '0' || retry_after.ptr[i] > '9') digits = false;
+                else seconds = seconds * 10 + (uint64_t)(retry_after.ptr[i] - '0');
+            }
+            out->has_retry_after = digits;
+            out->retry_after_s = seconds;
+        }
+        enum status read = netclient_response_read_all(response, &out->body, &failure);
+        netclient_response_free(response);
+        if (read != status_ok) {
+            str why = netclient_error_text(&failure);
+            error_set(err, "%.*s", (int)why.len, why.ptr);
+            spt_relay_answer_drop(out);
+            return retry_refused;
+        }
+        return retry_done;
+    }
+    enum netclient_fault fault = failure.fault;
+    bool unsent = fault == netclient_fault_dial || fault == netclient_fault_lookup || fault == netclient_fault_tls ||
+                  fault == netclient_fault_tls_timeout;
+    bool dropped = t->get && (fault == netclient_fault_eof || fault == netclient_fault_unexpected_eof ||
+                              fault == netclient_fault_io || fault == netclient_fault_header_timeout);
+    str why = netclient_error_text(&failure);
+    error_set(err, "%.*s", (int)why.len, why.ptr);
+    if (!unsent && !dropped) return retry_refused;
+    spt_log(spt_log_info, "The session is out of reach; trying again: %.*s", (int)why.len, why.ptr);
+    return retry_again;
+}
+
+// One send of the request with the key, again while the session is out of reach: every
+// reconnect_interval_ms, for reconnect_ms.
 STATUS static enum status relay_send_once(struct spt_relay *r, const struct netclient_request *base, str key,
                                           struct spt_relay_answer *out, struct error *err) {
     struct netclient_header headers[2] = {{STR(RELAY_KEY_HEADER), key}};
@@ -105,52 +170,13 @@ STATUS static enum status relay_send_once(struct spt_relay *r, const struct netc
     struct netclient_request request = *base;
     request.headers = headers;
     request.header_count = header_count;
-    bool get = request.method.len == 0 || str_eq(request.method, STR("GET"));
-    uint64_t deadline = platform_timer_ms() + r->reconnect_ms;
-    for (;;) {
-        struct netclient_response *response = nullptr;
-        struct netclient_error failure;
-        if (spt_door_relay(nullptr, r->http, &request, &response, &failure) == status_ok) { // its door (doors.h)
-            *out = (struct spt_relay_answer){.status = netclient_response_status(response)};
-            buf_init(&out->status_line, r->a);
-            buf_put(&out->status_line, netclient_response_status_line(response));
-            buf_init(&out->body, r->a);
-            str retry_after = {0};
-            if (netclient_response_header(response, STR("retry-after"), &retry_after) && retry_after.len > 0) {
-                uint64_t seconds = 0;
-                bool digits = true;
-                for (size_t i = 0; i < retry_after.len; i++) {
-                    if (retry_after.ptr[i] < '0' || retry_after.ptr[i] > '9') digits = false;
-                    else seconds = seconds * 10 + (uint64_t)(retry_after.ptr[i] - '0');
-                }
-                out->has_retry_after = digits;
-                out->retry_after_s = seconds;
-            }
-            enum status read = netclient_response_read_all(response, &out->body, &failure);
-            netclient_response_free(response);
-            if (read != status_ok) {
-                str why = netclient_error_text(&failure);
-                error_set(err, "%.*s", (int)why.len, why.ptr);
-                spt_relay_answer_drop(out);
-                return status_failed;
-            }
-            return status_ok;
-        }
-        enum netclient_fault fault = failure.fault;
-        bool unsent = fault == netclient_fault_dial || fault == netclient_fault_lookup ||
-                      fault == netclient_fault_tls || fault == netclient_fault_tls_timeout;
-        bool dropped = get && (fault == netclient_fault_eof || fault == netclient_fault_unexpected_eof ||
-                               fault == netclient_fault_io || fault == netclient_fault_header_timeout);
-        if ((unsent || dropped) && platform_timer_ms() < deadline) {
-            str why = netclient_error_text(&failure);
-            spt_log(spt_log_info, "The session is out of reach; trying again: %.*s", (int)why.len, why.ptr);
-            platform_retry_pause_ms(r->reconnect_interval_ms);
-            continue;
-        }
-        str why = netclient_error_text(&failure);
-        error_set(err, "%.*s", (int)why.len, why.ptr);
-        return status_failed;
-    }
+    struct relay_try t = {
+        .r = r, .request = &request, .get = request.method.len == 0 || str_eq(request.method, STR("GET")), .out = out};
+    const struct retry_plan plan = {.what = STR("the session"),
+                                    .limit_ms = r->reconnect_ms,
+                                    .first_pause_ms = r->reconnect_interval_ms,
+                                    .steady = true};
+    return retry_run(&plan, nullptr, relay_try_once, &t, err);
 }
 
 STATUS enum status spt_relay_send(struct spt_relay *r, str method, str path, const str *json,
@@ -332,7 +358,6 @@ STATUS enum status spt_relay_image(struct spt_relay *r, str url, struct buf *out
 }
 
 void spt_form_encode(struct buf *out, str s) {
-    static const char hex[] = "0123456789ABCDEF";
     for (size_t i = 0; i < s.len; i++) {
         unsigned char c = (unsigned char)s.ptr[i];
         bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '*' ||
@@ -343,8 +368,7 @@ void spt_form_encode(struct buf *out, str s) {
             buf_put_byte(out, '+');
         } else {
             buf_put_byte(out, '%');
-            buf_put_byte(out, hex[c >> 4]);
-            buf_put_byte(out, hex[c & 15]);
+            hex_encode_upper(out, str_slice(s, i, 1));
         }
     }
 }

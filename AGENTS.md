@@ -26,9 +26,9 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `library.c`, `session.c`      | The library's cache files; the saved session                                |
 | `ui_state.c`                  | Pages and their history, the popup, each window's place                     |
 | `client.c`, `web_api.c`       | The app's requests, on a pool of workers, as Web API calls                  |
-| `relay.c`                     | The session's relay: a PC's only way to Spotify, behind relay.key           |
+| `relay.c`                     | The session's relay: a PC's only way to Spotify, its key ix/secrets'        |
 | `requests.c`, `problem.c`     | Requests in flight and failed; what's wrong, for the problems row           |
-| `config.c`                    | app.toml, keymap.toml and theme.toml                                        |
+| `config.c`, `gen/save/`       | The settings (the save's Settings, defaults in source), keymaps, themes     |
 | `command.c`, `key.c`          | Commands and actions; keys and key sequences                                |
 | `events*.c`                   | Keys, mouse and resizes; pages, popups and the command palette              |
 | `ui*.c`                       | The screen: problems row, playback window, pages, popups, palette, info     |
@@ -37,7 +37,7 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `screen_pc.c`, `screen_wire.c`| The shared screen, a PC's side                                              |
 | `media.c`                     | OS media keys, through ix/platform's media controls                         |
 | `cli*.c`                      | Subcommands, and the thread the open copy answers them on                   |
-| `saved.c`, `gen/save/`        | spt's save (ix/save), for the world's restore                               |
+| `saved.c`                     | spt's save (ix/save): the world's restore, and the settings changed         |
 
 ### Concurrency model
 
@@ -89,7 +89,7 @@ loop's boundary, log and continue: one failure never ends the app.
 
 `README.md` and `docs/config.md` are the primary user-facing references. Update them on any user-visible change:
 
-- **New feature / config option** — describe it in `README.md` (`Features`, `Configuration`, …), document the field in `docs/config.md`, and update `examples/app.toml` if applicable.
+- **New feature / setting** — describe it in `README.md` (`Features`, `Configuration`, …); a setting is a field of `Settings` in `gen/save/save.proto`, with its default beside it (kb config-is-ix-source-not-config-repos).
 - **Changed / removed behaviour** — update affected tables, command descriptions, and usage examples in both files.
 - **New CLI subcommand** — document it under the CLI section of `README.md`.
 
@@ -100,8 +100,7 @@ Keep this `AGENTS.md` in sync when project structure, architecture, or conventio
 1. Add it to `SPT_COMMANDS` in `src/command.h`, with its name and description.
 2. Add a default keybinding in `src/config.c`'s keymap.
 3. Update the command table in `README.md`.
-4. Add it to the command palette's default menu, `examples/menu.yaml` (and the shared
-   `\\NelsonNAS\spt-config\menu.yaml`, which overrides it on the home PCs).
+4. Add it to the command palette's menu, `src/menu.yaml`.
 
 ## Writing PR descriptions
 
@@ -185,8 +184,8 @@ Working on the fork:
   (`relay/`, port 1707), which sends them on as its own; the session asks for its playback
   only on its player's events and pushes it to the PCs over the screen connection. The relay
   takes only requests carrying `relay.key`, which the session keeps beside the saved session
-  in the NAS's `spt` share, where only Nelson's account and the NAS admins can read it: a PC proves itself
-  through his Windows login and never signs in. The keeper runs in the slot that holds the
+  in the NAS's `spt` share; a PC has it from ix/secrets (`spotify-player/relay-key`, which a
+  birth brings from the wad) and never signs in. The keeper runs in the slot that holds the
   relay's port, so only one slot keeps playlists.
 - Our radio (decided 2026-10-26, OpenProject #86): spt is a radio built on Spotify, not a
   Spotify client. The PCs show only the radio: the session's own player while it plays, the

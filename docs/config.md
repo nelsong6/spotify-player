@@ -1,5 +1,10 @@
 # Configuration Documentation
 
+In the C port no file below is read: the settings PCs use are `Settings` in
+[`gen/save/save.proto`](../gen/save/save.proto), with Nelson's values as their defaults; the keymaps
+and themes are `src/config.c`'s, and the palette's menu is `src/menu.yaml`. What follows says
+what each option means, and is the Rust release's and the session's configuration.
+
 Home releases are installed automatically by home-sync on the PCs. romaine-life/spt-session pins its
 session release on the home cluster, whose stager checks the release's commit and checksums
 before staging it. The waiting slot restarts and takes over between songs; the shared

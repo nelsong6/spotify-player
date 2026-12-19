@@ -1,7 +1,9 @@
 // The pages (ui/page.rs): the library, search, context, browse, lyrics, queue, command help and logs
 // pages, each drawn into the screen's main area.
 #include "ui.h"
+#include "base/utf8.h"
 
+#include "base/dates.h"
 #include "command.h"
 #include "key.h"
 
@@ -62,9 +64,7 @@ static void page_table_render(struct tui_frame *f, const struct tui_table *table
 
 // How many characters s has (chars().count()).
 static size_t page_chars(str s) {
-    size_t n = 0;
-    for (size_t i = 0; i < s.len; i++) n += ((unsigned char)s.ptr[i] & 0xC0) != 0x80;
-    return n;
+    return utf8_count(s);
 }
 
 static uint16_t page_u16(size_t n) {
@@ -80,11 +80,6 @@ static str page_number(struct tui_frame *f, size_t id, bool relative, size_t sel
 // duration_cell: "m:ss", aligned right so the colons line up.
 static struct tui_table_cell page_duration_cell(struct tui_frame *f, uint64_t secs) {
     return page_cell(f, tui_arena_format(f->arena, "%zu:%02zu", (size_t)(secs / 60), (size_t)(secs % 60)), true);
-}
-
-static int64_t page_floor_div(int64_t a, int64_t b) {
-    int64_t q = a / b;
-    return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
 }
 
 void spt_ui_human_time(struct buf *out, int64_t at_ms, int64_t now_ms) {
@@ -141,19 +136,7 @@ static str page_added(struct tui_frame *f, uint64_t added_at, int64_t now_ms) {
     struct buf out;
     buf_init(&out, &f->arena->base);
     if (now_ms > at_ms + (int64_t)30 * 86400 * 1000) {
-        static const char *const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                             "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-        // days since the epoch to the civil date (Howard Hinnant's civil_from_days)
-        int64_t z = page_floor_div((int64_t)added_at, 86400) + 719468;
-        int64_t era = page_floor_div(z, 146097);
-        int64_t doe = z - era * 146097;
-        int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-        int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        int64_t mp = (5 * doy + 2) / 153;
-        int64_t d = doy - (153 * mp + 2) / 5 + 1;
-        int64_t m = mp < 10 ? mp + 3 : mp - 9;
-        int64_t y = yoe + era * 400 + (m <= 2);
-        buf_format(&out, "%s %02lld, %lld", months[m - 1], (long long)d, (long long)y);
+        date_format(&out, (struct date_moment){.unix = (int64_t)added_at}, "Jan 02, 2006");
     } else {
         spt_ui_human_time(&out, at_ms, now_ms);
     }
@@ -172,10 +155,10 @@ static struct tui_row *page_header(struct tui_frame *f, const struct spt_view *v
 // The URI of what the playback plays, when it is of the kind, and the play or pause icon for it.
 static str page_playing(struct tui_frame *f, const struct spt_view *v, enum spt_playable_kind kind, str *icon) {
     const struct spt_player_state *p = &v->state->player;
-    const struct spt_app_config *app = &v->state->configs->app;
+    const struct spt_settings *app = &v->state->configs->app;
     *icon = (str){0};
     if (!p->has_playback || !p->playback.has_item || p->playback.item.kind != kind) return (str){0};
-    *icon = buf_str(p->playback.is_playing ? &app->play_icon : &app->pause_icon);
+    *icon = p->playback.is_playing ? app->play_icon : app->pause_icon;
     if (kind == spt_playable_track) return buf_str(&p->playback.item.uri);
     struct buf uri;
     buf_init(&uri, &f->arena->base);
@@ -189,7 +172,7 @@ static str page_playing(struct tui_frame *f, const struct spt_view *v, enum spt_
 static void page_track_table(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect, bool active,
                              const struct spt_track *const *tracks, size_t n, struct spt_table_state *s) {
     struct allocator *a = &f->arena->base;
-    const struct spt_app_config *app = &v->state->configs->app;
+    const struct spt_settings *app = &v->state->configs->app;
     const struct spt_theme *theme = spt_ui_theme(v);
     const struct spt_user_data *data = &v->state->data.user_data;
     str icon = {0};
@@ -208,12 +191,12 @@ static void page_track_table(struct tui_frame *f, const struct spt_view *v, stru
         buf_init(&artists, a);
         buf_init(&album, a);
         spt_id_uri(&uri, spt_id_track, buf_str(&t->id.id));
-        spt_track_display_name(&name, t, buf_str(&app->explicit_icon));
+        spt_track_display_name(&name, t, app->explicit_icon);
         spt_track_artists_info(&artists, t);
         spt_track_album_info(&album, t);
         bool playing = playing_uri.len > 0 && str_eq(playing_uri, buf_str(&uri));
         struct tui_table_cell *cells = ALLOC(a, struct tui_table_cell, 8);
-        cells[0] = page_cell(f, spt_user_data_is_liked(data, t) ? buf_str(&app->liked_icon) : STR(""), false);
+        cells[0] = page_cell(f, spt_user_data_is_liked(data, t) ? app->liked_icon : STR(""), false);
         if (spt_user_data_is_liked(data, t)) cells[0].style = spt_theme_component(theme, spt_component_like);
         cells[1] = page_cell(f, page_number(f, i, relative, selected), true);
         cells[2] = page_cell(f, playing ? icon : STR(""), false);
@@ -226,11 +209,11 @@ static void page_track_table(struct tui_frame *f, const struct spt_view *v, stru
         if (playing) rows[i].style = spt_theme_component(theme, spt_component_current_playing);
     }
 
-    size_t play = page_chars(buf_str(&app->play_icon)), pause = page_chars(buf_str(&app->pause_icon));
+    size_t play = page_chars(app->play_icon), pause = page_chars(app->pause_icon);
     size_t digits = 1;
     for (size_t k = n; k >= 10; k /= 10) digits++;
     struct tui_constraint *widths = ALLOC(a, struct tui_constraint, 8);
-    widths[0] = TUI_LENGTH(page_u16(page_chars(buf_str(&app->liked_icon))));
+    widths[0] = TUI_LENGTH(page_u16(page_chars(app->liked_icon)));
     widths[1] = TUI_LENGTH(page_u16(digits));
     widths[2] = TUI_LENGTH(page_u16(play > pause ? play : pause));
     widths[3] = TUI_FILL(4);
@@ -304,7 +287,7 @@ static size_t page_filter_tracks(struct tui_frame *f, const struct spt_view *v, 
     for (size_t i = 0; i < n; i++) {
         struct buf text;
         buf_init(&text, a);
-        spt_track_display(&text, &tracks[i], buf_str(&v->state->configs->app.explicit_icon));
+        spt_track_display(&text, &tracks[i], v->state->configs->app.explicit_icon);
         if (spt_query_matches(query, buf_str(&text))) (*out)[count++] = &tracks[i];
     }
     return count;
@@ -340,7 +323,7 @@ static void page_artist(struct tui_frame *f, const struct spt_view *v, bool acti
     for (size_t i = 0; i < n_liked_all; i++) {
         struct buf text;
         buf_init(&text, a);
-        spt_track_display(&text, liked_all[i], buf_str(&v->state->configs->app.explicit_icon));
+        spt_track_display(&text, liked_all[i], v->state->configs->app.explicit_icon);
         if (spt_query_matches(query, buf_str(&text))) liked[n_liked++] = liked_all[i];
     }
     if (!cv->state.some || !cv->state.value.artist.some) return;
@@ -506,7 +489,7 @@ static void page_search_items(struct tui_frame *f, const struct spt_view *v, con
     page_items_init(f, &items[0], r->tracks.len);
     for (size_t i = 0; i < r->tracks.len; i++) {
         buf_init(&text, a);
-        spt_track_display(&text, &r->tracks.items[i], buf_str(&v->state->configs->app.explicit_icon));
+        spt_track_display(&text, &r->tracks.items[i], v->state->configs->app.explicit_icon);
         page_items_push(f, &items[0], &text);
     }
     page_items_init(f, &items[1], r->albums.len);
@@ -612,7 +595,7 @@ static void page_library(struct tui_frame *f, const struct spt_view *v, bool act
                          struct spt_library_page *lp) {
     struct allocator *a = &f->arena->base;
     const struct spt_user_data *data = &v->state->data.user_data;
-    const struct spt_library_layout *layout = &v->state->configs->app.layout.library;
+    const struct spt_settings *layout = &v->state->configs->app;
     struct spt_context_id playing = {0};
     struct buf playing_uri;
     buf_init(&playing_uri, a);
@@ -622,8 +605,9 @@ static void page_library(struct tui_frame *f, const struct spt_view *v, bool act
     // the playlists, the saved albums and the followed artists, side by side or stacked
     bool horizontal = v->state->ui.orientation == spt_orientation_horizontal;
     struct tui_constraint constraints[3] = {
-        TUI_PERCENTAGE(layout->playlist_percent), TUI_PERCENTAGE(layout->album_percent),
-        TUI_PERCENTAGE((uint16_t)(100 - (layout->album_percent + layout->playlist_percent)))};
+        TUI_PERCENTAGE((uint16_t)layout->library_playlist_percent),
+        TUI_PERCENTAGE((uint16_t)layout->library_album_percent),
+        TUI_PERCENTAGE((uint16_t)(100 - (layout->library_album_percent + layout->library_playlist_percent)))};
     struct tui_layout split = tui_layout(horizontal ? tui_horizontal : tui_vertical, constraints, 3);
     struct tui_rect chunks[3];
     tui_layout_split(a, &split, rect, chunks);

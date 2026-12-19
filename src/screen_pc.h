@@ -10,6 +10,7 @@
 #include "decl.h"
 #include "platform/ipc.h"
 #include "platform/thread.h"
+#include "retry.h"
 #include "problem.h"
 #include "screen_wire.h"
 
@@ -44,6 +45,7 @@ struct spt_screen_link {
     struct spt_pc_list pcs;
     struct spt_problems problems; // what's wrong on the session, as it last said while connected
     bool stopping;
+    struct retry_ready *stopped; // told when stopping is set (ix/retry's)
     // The threads, and the wake that sends the screen after a key press.
     struct platform_queue *wake; // bool
     struct platform_thread *follower;

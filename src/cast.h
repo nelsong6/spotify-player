@@ -8,6 +8,8 @@
 #include "config.h"
 #include "platform/ipc.h"
 
+#include <retry.h>
+
 // Snapcast's port for audio clients, unless cast_server names another.
 #define SPT_CAST_STREAM_PORT ((uint16_t)1704)
 
@@ -53,9 +55,9 @@ struct spt_cast {
     struct buf default_output;
     bool has_default_output;
     struct spt_cast_outputs outputs;
-    // Ending: the threads' waits end at once.
+    // Ending: the threads' waits end at once (stopped is told of both, ix/retry's).
     struct platform_mutex stop_lock;
-    struct platform_cond stop_cond;
+    struct retry_ready *stopped;
     bool stopping;
     bool connection_ended; // this connection's, for its time sync
     atomic_uint_least16_t next_id;

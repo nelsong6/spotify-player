@@ -58,7 +58,7 @@ void spt_ui_idle_text(const struct spt_view *v, struct buf *out) {
         }
     }
     if (track != nullptr) {
-        buf_put(out, buf_str(&v->state->configs->app.pause_icon));
+        buf_put(out, v->state->configs->app.pause_icon);
         buf_put_byte(out, ' ');
         buf_put(out, buf_str(&track->name));
         buf_put(out, STR(" \xE2\x80\xA2 "));
@@ -72,23 +72,23 @@ void spt_ui_idle_text(const struct spt_view *v, struct buf *out) {
 // What a {...} of playback_format stands for, and its style; false when it shows nothing.
 static bool playback_field(struct tui_frame *f, const struct spt_view *v, const struct spt_playable *item,
                            const struct spt_playback_metadata *m, str field, str *text, enum spt_component *style) {
-    const struct spt_app_config *app = &v->state->configs->app;
+    const struct spt_settings *app = &v->state->configs->app;
     struct spt_app_data *data = &v->state->data;
     bool track = item->kind == spt_playable_track, episode = item->kind == spt_playable_episode;
     struct buf b;
     buf_init(&b, alloc_heap());
     bool shown = true;
     if (str_eq(field, STR("{status}"))) {
-        buf_put(&b, buf_str(m->is_playing ? &app->play_icon : &app->pause_icon));
+        buf_put(&b, m->is_playing ? app->play_icon : app->pause_icon);
         *style = spt_component_playback_status;
     } else if (str_eq(field, STR("{liked}"))) {
         shown = track && spt_user_data_is_liked_uri(&data->user_data, buf_str(&item->uri));
-        buf_put(&b, buf_str(&app->liked_icon));
+        buf_put(&b, app->liked_icon);
         *style = spt_component_like;
     } else if (str_eq(field, STR("{track}"))) {
         struct buf name;
         buf_init(&name, alloc_heap());
-        if (track) spt_track_display_name(&name, &item->track, buf_str(&app->explicit_icon));
+        if (track) spt_track_display_name(&name, &item->track, app->explicit_icon);
         if (episode) buf_put(&name, buf_str(&item->episode.name));
         spt_bidi(&b, buf_str(&name));
         buf_drop(&name);
@@ -133,8 +133,8 @@ static bool playback_field(struct tui_frame *f, const struct spt_view *v, const 
         *style = spt_component_playback_genres;
     } else if (str_eq(field, STR("{metadata}"))) {
         const char *sep = "";
-        for (size_t i = 0; i < app->playback_metadata_fields.len; i++) {
-            str name = buf_str(&app->playback_metadata_fields.items[i]);
+        for (size_t i = 0; i < spt_playback_metadata_field_count; i++) {
+            str name = spt_playback_metadata_fields[i];
             const char *before = sep;
             sep = " | ";
             if (str_eq(name, STR("repeat"))) {
@@ -172,7 +172,7 @@ static void playback_text(struct tui_frame *f, const struct spt_view *v, const s
                           const struct spt_playback_metadata *m, struct tui_text *out) {
     struct allocator *a = &f->arena->base;
     const struct spt_theme *theme = spt_ui_theme(v);
-    str format = buf_str(&v->state->configs->app.playback_format);
+    str format = v->state->configs->app.playback_format;
     tui_text_init(out, a);
     struct tui_line line;
     tui_line_init(&line, a);
@@ -255,13 +255,13 @@ static void playback_wrapped(struct tui_frame *f, str s, struct tui_rect rect) {
 
 struct tui_rect spt_ui_playback(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect) {
     struct allocator *a = &f->arena->base;
-    const struct spt_app_config *app = &v->state->configs->app;
+    const struct spt_settings *app = &v->state->configs->app;
     // the window's rows and its borders: the top and bottom, or only one with the bar at the right
     size_t borders = app->progress_bar_position == spt_progress_bar_at_bottom ? 2 : 1;
-    size_t rows = app->layout.playback_window_height + borders;
+    size_t rows = app->playback_window_height + borders;
     uint16_t height = rows > UINT16_MAX ? UINT16_MAX : (uint16_t)rows;
     struct tui_rect parts[2], window, other;
-    if (app->layout.playback_window_position == spt_position_top) {
+    if (app->playback_window_position == spt_position_top) {
         TUI_SPLIT(a, rect, tui_vertical, parts, TUI_LENGTH(height), TUI_FILL(0));
         window = parts[0];
         other = parts[1];

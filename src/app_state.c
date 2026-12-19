@@ -5,14 +5,14 @@ void spt_state_init(struct spt_state *s, const struct spt_configs *configs, stru
     *s = (struct spt_state){.a = a, .configs = configs};
     platform_mutex_init(&s->lock);
     spt_ui_state_init(&s->ui, a);
-    // the theme app.toml names, else the default (always the first)
-    s->ui.theme = spt_theme_find(&configs->theme, buf_str(&configs->app.theme));
+    // the theme the settings name, else the default (always the first)
+    s->ui.theme = spt_theme_find(&configs->theme, configs->app.theme);
     if (s->ui.theme == nullptr && configs->theme.themes.len > 0) s->ui.theme = &configs->theme.themes.items[0];
     spt_player_state_init(&s->player, a);
     spt_app_data_init(&s->data, buf_str(&configs->cache_folder), a);
     struct buf path;
     buf_init(&path, a);
-    str session_file = configs->app.session_file.some ? buf_str(&configs->app.session_file.value) : (str){0};
+    str session_file = configs->app.session_file;
     spt_session_path(&path, session_file, buf_str(&configs->cache_folder));
     spt_session_state_init(&s->session, buf_str(&path), a);
     buf_drop(&path);

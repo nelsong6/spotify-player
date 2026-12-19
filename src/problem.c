@@ -62,24 +62,17 @@ int64_t spt_problem_now_ms(void) {
 // The process's list (a watch channel in the Rust): every thread reports to it.
 static struct {
     struct platform_mutex lock;
-    bool ready;
-    struct platform_cond changed;
     uint64_t version;
     struct spt_problems list;
 } problems = {.lock = PLATFORM_MUTEX_INIT};
 
 static void lock(void) {
     platform_mutex_lock(&problems.lock);
-    if (!problems.ready) {
-        platform_cond_init(&problems.changed);
-        problems.ready = true;
-    }
 }
 
 static void unlock_changed(bool changed) {
     if (changed) {
         problems.version++;
-        platform_cond_broadcast(&problems.changed);
     }
     platform_mutex_unlock(&problems.lock);
 }
@@ -193,19 +186,6 @@ void spt_problems_current(struct spt_problems *out, struct allocator *a) {
 
 uint64_t spt_problems_version(void) {
     lock();
-    uint64_t v = problems.version;
-    unlock_changed(false);
-    return v;
-}
-
-uint64_t spt_problems_wait_change(uint64_t seen, uint64_t timeout_ms) {
-    lock();
-    uint64_t deadline = platform_timer_ms() + timeout_ms;
-    while (problems.version == seen) {
-        uint64_t now = platform_timer_ms();
-        if (now >= deadline) break;
-        (void)platform_cond_wait_ms(&problems.changed, &problems.lock, deadline - now);
-    }
     uint64_t v = problems.version;
     unlock_changed(false);
     return v;

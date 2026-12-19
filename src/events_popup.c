@@ -10,6 +10,7 @@
 #include <time.h>
 
 #include "buildinfo.h"
+#include "base/utf8.h"
 #include "events_internal.h"
 #include "fzt.h"
 #include "platform/file.h"
@@ -75,9 +76,9 @@ static bool evpop_plain(const struct spt_key_sequence *seq, enum tui_key code) {
 
 // The query's last character taken off.
 static void evpop_pop_char(struct buf *b) {
-    size_t len = b->len;
-    while (len > 0 && ((unsigned char)b->ptr[len - 1] & 0xC0) == 0x80) len--;
-    b->len = len > 0 ? len - 1 : 0;
+    size_t width = 0;
+    (void)utf8_decode_last(buf_str(b), b->len, &width);
+    b->len -= width;
 }
 
 // Typing into a query: a character is added, backspace takes one off or (on an empty query) closes
@@ -89,7 +90,7 @@ static bool evpop_query_key(struct spt_event *c, const struct spt_key_sequence *
     struct tui_key_code code = seq->keys[0].code;
     if (code.key == tui_key_char) {
         if (query->a == nullptr) buf_init(query, c->a);
-        spt_utf8_put(query, code.ch);
+        utf8_encode(query, code.ch);
         *changed = true;
         return true;
     }
@@ -444,17 +445,12 @@ enum status spt_event_popup_keys(struct spt_event *c, const struct spt_key_seque
 // --- The command palette ----------------------------------------------------------------------------------
 
 #define PALETTE_MENU_FILE "menu.yaml"
-#define PALETTE_EDIT_MENU "edit-menu"
 #define PALETTE_INFO "info"
 
-// The menu used until menu.yaml exists, and copied there by "edit menu".
-static const unsigned char evpop_default_menu[] = {
-#embed "../examples/menu.yaml"
+// The menu, spt's source (menu.yaml beside this file).
+static const unsigned char evpop_menu[] = {
+#embed "menu.yaml"
 };
-
-static str evpop_default_menu_text(void) {
-    return (str){(const char *)evpop_default_menu, sizeof evpop_default_menu};
-}
 
 struct spt_palette_session {
     struct fzt_host host;
@@ -471,27 +467,6 @@ void spt_event_drop_palette(struct spt_events *e) {
     buf_drop(&p->shown);
     ALLOC_DROP(e->state->a, p, 1);
     e->palette = nullptr;
-}
-
-static void evpop_menu_path(struct spt_event *c, struct buf *out) {
-    platform_path_join(out, buf_str(&c->s->configs->config_folder), STR(PALETTE_MENU_FILE));
-}
-
-// The menu: menu.yaml, read fresh so edits show up without a restart, else the default.
-STATUS static enum status evpop_read_menu(struct spt_event *c, struct buf *out, struct error *err) {
-    struct buf path;
-    buf_init(&path, &c->scratch.base);
-    evpop_menu_path(c, &path);
-    if (!platform_file_exists(buf_str(&path))) {
-        buf_put(out, evpop_default_menu_text());
-        return status_ok;
-    }
-    struct error read;
-    if (platform_file_read(buf_str(&path), out, &read) != status_ok) {
-        error_set(err, "read %.*s: %s", (int)path.len, path.ptr, read.text);
-        return status_failed;
-    }
-    return status_ok;
 }
 
 static void evpop_command(struct fzt_host_options *o, str name, str description, str action) {
@@ -514,23 +489,20 @@ static void evpop_show_frame(struct spt_event *c) {
 }
 
 STATUS static enum status evpop_open_session(struct spt_event *c, struct error *err) {
-    struct buf menu;
-    buf_init(&menu, &c->scratch.base);
-    if (evpop_read_menu(c, &menu, err) != status_ok) return status_failed;
+    str menu = {(const char *)evpop_menu, sizeof evpop_menu};
     struct fzt_host_options opts = {0};
     fzt_set(&opts.title, STR("spt"));
     opts.width = 100;
     opts.height = 40;
     fzt_set(&opts.frontend, STR("spt"));
     fzt_set(&opts.version, buildinfo_version());
-    evpop_command(&opts, STR("edit menu"), STR("Open " PALETTE_MENU_FILE " in your editor"), STR(PALETTE_EDIT_MENU));
     evpop_command(&opts, STR("info"), STR("Show this app's repo, build, install path and checkout"),
                   STR(PALETTE_INFO));
     struct spt_palette_session *palette = ALLOC(c->a, struct spt_palette_session, 1);
     *palette = (struct spt_palette_session){0};
     buf_init(&palette->shown, c->a);
     struct error opened;
-    enum status s = fzt_host_open(&palette->host, buf_str(&menu), &opts, buildinfo_version(), &palette->frame, &opened);
+    enum status s = fzt_host_open(&palette->host, menu, &opts, buildinfo_version(), &palette->frame, &opened);
     fzt_host_options_drop(&opts);
     if (s != status_ok) {
         fzt_host_frame_drop(&palette->frame);
@@ -569,7 +541,7 @@ static bool evpop_fzt_key(struct spt_key key, struct fzt_key_event *ev) {
         fzt_set(&ev->key, STR("char"));
         struct buf ch;
         buf_init(&ch, alloc_heap());
-        spt_utf8_put(&ch, key.code.ch);
+        utf8_encode(&ch, key.code.ch);
         fzt_set(&ev->ch, buf_str(&ch));
         buf_drop(&ch);
         return true;
@@ -624,28 +596,6 @@ static void evpop_search_spotify(struct spt_event *c, str text) {
         buf_put(&r.text, query);
         spt_event_send(c, &r);
     }
-}
-
-// edit_menu: menu.yaml opened with the system's default app, the default menu written there first.
-STATUS static enum status evpop_edit_menu(struct spt_event *c, struct error *err) {
-    struct buf path;
-    buf_init(&path, &c->scratch.base);
-    evpop_menu_path(c, &path);
-    struct error inner;
-    if (!platform_file_exists(buf_str(&path)) &&
-        platform_file_write(buf_str(&path), evpop_default_menu_text(), &inner) != status_ok) {
-        error_set(err, "write %.*s: %s", (int)path.len, path.ptr, inner.text);
-        return status_failed;
-    }
-    if (c->e->hooks.open == nullptr) {
-        error_set(err, "open %.*s: nothing opens files here", (int)path.len, path.ptr);
-        return status_failed;
-    }
-    if (c->e->hooks.open(c->e->hooks.ctx, buf_str(&path), &inner) != status_ok) {
-        error_set(err, "open %.*s: %s", (int)path.len, path.ptr, inner.text);
-        return status_failed;
-    }
-    return status_ok;
 }
 
 // The info panel's lines, as buildinfo reads them now.
@@ -810,7 +760,6 @@ STATUS static enum status evpop_pick(struct spt_event *c, str kind, str action, 
         return status_ok;
     }
     if (str_eq(kind, STR("command"))) {
-        if (str_eq(action, STR(PALETTE_EDIT_MENU))) return evpop_edit_menu(c, err);
         if (str_eq(action, STR(PALETTE_INFO))) evpop_info(c);
     }
     return status_ok;

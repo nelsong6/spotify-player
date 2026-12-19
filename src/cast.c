@@ -166,7 +166,7 @@ void spt_cast_init_at(struct spt_cast *c, str server, str cache_folder, str host
     platform_mutex_init(&c->default_lock);
     buf_init(&c->default_output, a);
     platform_mutex_init(&c->stop_lock);
-    platform_cond_init(&c->stop_cond);
+    c->stopped = retry_ready_new();
     cast_load_muted(c);
     cast_load_chosen(c);
     c->outputs = (struct spt_cast_outputs){
@@ -190,7 +190,7 @@ void spt_cast_init(struct spt_cast *c, const struct spt_configs *configs, str ve
     struct buf host;
     buf_init(&host, a);
     platform_hostname(&host);
-    spt_cast_init_at(c, buf_str(&configs->app.cast_server), buf_str(&configs->cache_folder), buf_str(&host), version,
+    spt_cast_init_at(c, configs->app.cast_server, buf_str(&configs->cache_folder), buf_str(&host), version,
                      spt_cast_os_devices(a), hooks, a);
     buf_drop(&host);
 }
@@ -202,28 +202,35 @@ static bool cast_stopping(struct spt_cast *c) {
     return stopping;
 }
 
+// What a pause waits for: the cast ending, or with for_connection the connection.
+struct cast_pause_for {
+    struct spt_cast *c;
+    bool for_connection;
+};
+
+static bool cast_pause_over(void *context) {
+    const struct cast_pause_for *p = context;
+    platform_mutex_lock(&p->c->stop_lock);
+    bool over = p->c->stopping || (p->for_connection && p->c->connection_ended);
+    platform_mutex_unlock(&p->c->stop_lock);
+    return over;
+}
+
 // Waits ms, or less when the cast ends (or, with for_connection, the connection does); whether it
 // waited it all.
 static bool cast_pause(struct spt_cast *c, uint64_t ms, bool for_connection) {
-    uint64_t until = platform_timer_ms() + ms;
-    platform_mutex_lock(&c->stop_lock);
-    for (;;) {
-        if (c->stopping || (for_connection && c->connection_ended)) break;
-        uint64_t now = platform_timer_ms();
-        if (now >= until) break;
-        (void)platform_cond_wait_ms(&c->stop_cond, &c->stop_lock, until - now);
-    }
-    bool waited = !c->stopping && !(for_connection && c->connection_ended);
-    platform_mutex_unlock(&c->stop_lock);
-    return waited;
+    struct cast_pause_for p = {.c = c, .for_connection = for_connection};
+    struct error err;
+    // the wait's time running out is the pause done
+    return retry_ready_wait(c->stopped, STR("the cast's end"), ms, nullptr, cast_pause_over, &p, &err) != status_ok;
 }
 
 void spt_cast_drop(struct spt_cast *c) {
     if (c == nullptr) return;
     platform_mutex_lock(&c->stop_lock);
     c->stopping = true;
-    platform_cond_broadcast(&c->stop_cond);
     platform_mutex_unlock(&c->stop_lock);
+    retry_ready_tell(c->stopped);
     platform_mutex_lock(&c->writer_lock);
     if (c->has_writer) platform_stream_shutdown(c->writer);
     platform_mutex_unlock(&c->writer_lock);
@@ -248,7 +255,7 @@ void spt_cast_drop(struct spt_cast *c) {
     platform_mutex_finish(&c->default_lock);
     platform_mutex_finish(&c->chosen_lock);
     platform_mutex_finish(&c->writer_lock);
-    platform_cond_finish(&c->stop_cond);
+    retry_ready_free(c->stopped);
     platform_mutex_finish(&c->stop_lock);
     buf_drop(&c->server);
     buf_drop(&c->cache_folder);
@@ -552,8 +559,8 @@ static void cast_connect(struct spt_cast *c, struct cast_failure *f) {
     // the time sync stops with the connection
     platform_mutex_lock(&c->stop_lock);
     c->connection_ended = true;
-    platform_cond_broadcast(&c->stop_cond);
     platform_mutex_unlock(&c->stop_lock);
+    retry_ready_tell(c->stopped);
     platform_queue_close(sync.answers);
     if (sync_thread != nullptr) platform_thread_join(sync_thread);
     platform_queue_unref(sync.answers);

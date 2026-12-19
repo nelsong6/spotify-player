@@ -1,55 +1,6 @@
 // Keys and key sequences (key.rs).
 #include "key.h"
-
-uint32_t spt_utf8_first(str s, size_t *size) {
-    if (s.len == 0) {
-        *size = 0;
-        return 0;
-    }
-    uint8_t b0 = (uint8_t)s.ptr[0];
-    size_t n = b0 < 0x80 ? 1 : (b0 >> 5) == 0x6 ? 2 : (b0 >> 4) == 0xE ? 3 : (b0 >> 3) == 0x1E ? 4 : 1;
-    if (n > s.len) n = 1;
-    if (n == 1) {
-        *size = 1;
-        return b0;
-    }
-    uint32_t ch = b0 & (0x7Fu >> n);
-    for (size_t i = 1; i < n; i++) {
-        ch = (ch << 6) | ((uint8_t)s.ptr[i] & 0x3Fu);
-    }
-    *size = n;
-    return ch;
-}
-
-void spt_utf8_put(struct buf *out, uint32_t ch) {
-    if (ch < 0x80) {
-        buf_put_byte(out, (char)ch);
-    } else if (ch < 0x800) {
-        buf_put_byte(out, (char)(0xC0 | (ch >> 6)));
-        buf_put_byte(out, (char)(0x80 | (ch & 0x3F)));
-    } else if (ch < 0x10000) {
-        buf_put_byte(out, (char)(0xE0 | (ch >> 12)));
-        buf_put_byte(out, (char)(0x80 | ((ch >> 6) & 0x3F)));
-        buf_put_byte(out, (char)(0x80 | (ch & 0x3F)));
-    } else {
-        buf_put_byte(out, (char)(0xF0 | (ch >> 18)));
-        buf_put_byte(out, (char)(0x80 | ((ch >> 12) & 0x3F)));
-        buf_put_byte(out, (char)(0x80 | ((ch >> 6) & 0x3F)));
-        buf_put_byte(out, (char)(0x80 | (ch & 0x3F)));
-    }
-}
-
-// How many code points s holds.
-static size_t chars_count(str s) {
-    size_t count = 0;
-    while (s.len > 0) {
-        size_t n;
-        (void)spt_utf8_first(s, &n);
-        s = str_slice(s, n, s.len - n);
-        count++;
-    }
-    return count;
-}
+#include "base/utf8.h"
 
 // The named keys, as key.rs spells them.
 static const struct {
@@ -88,9 +39,9 @@ static bool parse_key_code(str s, struct tui_key_code *out) {
             return true;
         }
     }
-    if (chars_count(s) != 1) return false;
+    if (utf8_count(s) != 1) return false;
     size_t n;
-    uint32_t ch = spt_utf8_first(s, &n);
+    uint32_t ch = utf8_decode(s, 0, &n);
     if (ch == ' ') return false;
     *out = tui_char(ch);
     return true;
@@ -98,7 +49,7 @@ static bool parse_key_code(str s, struct tui_key_code *out) {
 
 bool spt_key_parse(str s, struct spt_key *out) {
     // M-<key> for alt-<key> and C-<key> for ctrl-<key>, when a third character follows
-    if (chars_count(s) > 2 && s.ptr[1] == '-' && s.ptr[2] != ' ') {
+    if (utf8_count(s) > 2 && s.ptr[1] == '-' && s.ptr[2] != ' ') {
         enum spt_key_mod mod;
         if (s.ptr[0] == 'C') {
             mod = spt_key_ctrl;
@@ -127,7 +78,7 @@ static bool write_key_code(struct buf *out, struct tui_key_code code) {
         if (code.ch == ' ') {
             buf_put(out, STR("space"));
         } else {
-            spt_utf8_put(out, code.ch);
+            utf8_encode(out, code.ch);
         }
         return true;
     case tui_key_f:

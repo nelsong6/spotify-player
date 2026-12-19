@@ -1,5 +1,5 @@
 // The OS's media controls (media_control.rs): the media keys and the OS's now-playing panel,
-// through platform's (SMTC on Windows, MPRIS on Linux), when app.toml's enable_media_control says so.
+// through platform's (SMTC on Windows, MPRIS on Linux), when the settings' enable_media_control says so.
 //
 // Not as the Rust: what plays is given to the OS from the app's watch step, at most once a second as
 // the Rust's thread slept, rather than from a thread of its own; Windows' window and its messages

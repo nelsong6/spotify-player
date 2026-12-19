@@ -207,10 +207,6 @@ STATUS static enum status cli_home_folder(struct buf *out, const char *under, st
     return status_ok;
 }
 
-STATUS enum status spt_cli_default_config_folder(struct buf *out, struct error *err) {
-    return cli_home_folder(out, ".config/spotify-player", err);
-}
-
 STATUS enum status spt_cli_default_cache_folder(struct buf *out, struct error *err) {
     return cli_home_folder(out, ".cache/spotify-player", err);
 }
@@ -304,38 +300,27 @@ static void cli_check(struct spt_cli_line *line) {
 STATUS enum status spt_cli_parse(size_t count, const str *args, struct spt_cli_line *line, struct allocator *a,
                                  struct error *err) {
     *line = (struct spt_cli_line){0};
-    buf_init(&line->config_folder, a);
     buf_init(&line->cache_folder, a);
     buf_init(&line->text, a);
-    line->values.overrides.a = a;
     // CI's release tag, else dev (buildinfo::tag)
     static char version[64];
     str tag = buildinfo_tag();
     if (tag.len == 0) tag = STR("dev");
     (void)snprintf(version, sizeof version, "%.*s", (int)tag.len, tag.ptr);
-    // the folders' defaults, which the help shows (init_cli fails without a home folder)
-    struct buf default_config, default_cache;
-    buf_init(&default_config, a);
+    // the cache folder's default, which the help shows (init_cli fails without a home folder)
+    struct buf default_cache;
     buf_init(&default_cache, a);
-    if (spt_cli_default_config_folder(&default_config, err) != status_ok ||
-        spt_cli_default_cache_folder(&default_cache, err) != status_ok) {
-        buf_drop(&default_config);
+    if (spt_cli_default_cache_folder(&default_cache, err) != status_ok) {
         buf_drop(&default_cache);
         return status_failed;
     }
-    buf_put_byte(&default_config, '\0');
     buf_put_byte(&default_cache, '\0');
     const struct decl_arg root_args[] = {
         {.kind = decl_arg_str, .long_name = "theme", .short_name = 't', .value_name = "THEME",
          .help = "Application theme", .offset = CLI_V(theme)},
-        {.kind = decl_arg_str, .long_name = "config-folder", .short_name = 'c', .value_name = "FOLDER",
-         .default_value = default_config.ptr, .help = "Path to the application's config folder",
-         .offset = CLI_V(config_folder)},
         {.kind = decl_arg_str, .long_name = "cache-folder", .short_name = 'C', .value_name = "FOLDER",
          .default_value = default_cache.ptr, .help = "Path to the application's cache folder",
          .offset = CLI_V(cache_folder)},
-        {.kind = decl_arg_list, .long_name = "config-override", .short_name = 'o', .value_name = "KEY=VALUE",
-         .help = "Override a config option (e.g. -o device.volume=80 -o theme=dracula)", .offset = CLI_V(overrides)},
     };
     const struct decl_command root = {
         .name = "spotify_player",
@@ -352,12 +337,9 @@ STATUS enum status spt_cli_parse(size_t count, const str *args, struct spt_cli_l
     if (decl_args_parse(&root, count, args, &line->values, a, &parsed, err) != status_ok) {
         fault("spt: its command line table is wrong: %s", err->text);
     }
-    // the values may point at the defaults, which go now
-    buf_put(&line->config_folder, line->values.config_folder);
+    // the value may point at the default, which goes now
     buf_put(&line->cache_folder, line->values.cache_folder);
-    line->values.config_folder = buf_str(&line->config_folder);
     line->values.cache_folder = buf_str(&line->cache_folder);
-    buf_drop(&default_config);
     buf_drop(&default_cache);
     if (parsed.exit) {
         line->exit = true;
@@ -378,8 +360,6 @@ STATUS enum status spt_cli_parse(size_t count, const str *args, struct spt_cli_l
 }
 
 void spt_cli_line_drop(struct spt_cli_line *line) {
-    decl_strs_drop(&line->values.overrides);
-    buf_drop(&line->config_folder);
     buf_drop(&line->cache_folder);
     buf_drop(&line->text);
     *line = (struct spt_cli_line){0};
@@ -669,15 +649,12 @@ static void cli_features(struct buf *out) {
 // session's relay.
 STATUS static enum status cli_answer_itself(const struct spt_cli_request *r, const struct spt_configs *configs,
                                             struct buf *data, struct allocator *a, struct error *err) {
-    struct buf base, key_path;
+    struct buf base;
     buf_init(&base, a);
-    buf_init(&key_path, a);
-    spt_relay_base_url(&base, buf_str(&configs->app.cast_server));
-    spt_relay_key_path(&key_path, spt_session_folder(configs));
+    spt_relay_base_url(&base, configs->app.cast_server);
     struct spt_client client;
-    spt_client_init_at(&client, nullptr, buf_str(&base), buf_str(&key_path), a);
+    spt_client_init_at(&client, nullptr, buf_str(&base), a);
     buf_drop(&base);
-    buf_drop(&key_path);
     struct spt_cli_server own = {.a = a, .configs = configs, .client = &client};
     enum status result = spt_cli_handle_request(&own, r, data, err);
     spt_client_drop(&client);

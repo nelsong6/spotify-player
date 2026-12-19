@@ -1,9 +1,9 @@
 // The relay (relay/mod.rs, relay/pc.rs): a PC's only way to Spotify. The session holds the house's
 // one Spotify sign-in; a PC sends it the Web API requests it would have sent Spotify, plus the
-// lyrics, radios and covers that need the session's sign-in or reach. Every request carries a key
-// the session keeps beside the saved session, in a folder only Nelson's NAS account can read, so a
-// PC proves itself through his Windows login. Deleting the key revokes it; the session makes a new
-// one.
+// lyrics, radios and covers that need the session's sign-in or reach. Every request carries the
+// key the session keeps beside the saved session; a PC has it from ix/secrets
+// (spotify-player/relay-key, which a birth brings from the wad). Deleting the key revokes it; the
+// session makes a new one.
 #ifndef SPT_RELAY_H
 #define SPT_RELAY_H
 
@@ -11,6 +11,7 @@
 #include "decl.h"
 #include "netclient.h"
 #include "platform/thread.h"
+#include "secrets.h"
 
 // The session's port for the relay.
 #define SPT_RELAY_PORT 1707
@@ -18,8 +19,7 @@
 struct spt_relay {
     struct allocator *a;
     struct netclient_client *http;
-    struct buf base;     // "http://<host>:1707"
-    struct buf key_path; // relay.key, beside the saved session
+    struct buf base; // "http://<host>:1707"
     struct platform_mutex lock;
     bool has_key;
     struct buf key;
@@ -28,15 +28,19 @@ struct spt_relay {
     uint64_t reconnect_interval_ms;
 };
 
+// The secret the key is (spotify-player/relay-key, which a birth brings from the wad: genesis-wad
+// reads relay.key beside session_file on the NAS, from outside ix), and spt's declaration of its
+// secrets, for secrets_check.
+struct secrets_one spt_relay_key_secret(void);
+struct secrets_app spt_relay_secrets(void);
+
 // The relay's address on the session's host: cast_server's host (its port is Snapcast's) at the
 // relay's port.
 void spt_relay_base_url(struct buf *out, str cast_server);
-// The key's file in the session folder.
-void spt_relay_key_path(struct buf *out, str session_folder);
 
-// A relay at base (spt_relay_base_url) with the key in key_path. Its requests may wait 3 minutes
-// for an answer: the session holds one while Spotify has asked it to wait.
-void spt_relay_init(struct spt_relay *r, str base, str key_path, struct allocator *a);
+// A relay at base (spt_relay_base_url), its key ix/secrets'. Its requests may wait 3 minutes for an
+// answer: the session holds one while Spotify has asked it to wait.
+void spt_relay_init(struct spt_relay *r, str base, struct allocator *a);
 void spt_relay_drop(struct spt_relay *r);
 
 // An answer from the relay: its status, the Retry-After the session passed on from Spotify, and its
@@ -53,8 +57,9 @@ void spt_relay_answer_drop(struct spt_relay_answer *answer);
 // Sends method to path (from the relay's root: "/v1/me/", "/spt/resume") with the key, and a JSON
 // body when json isn't nullptr. A refused key is read again once and the request sent again with a
 // new one. While the session is out of reach (a new release taking it over), the request goes again
-// every second for 30 s; one the session dropped part-way goes again only when it is a GET, since
-// the session may have passed it on. Fails only when no answer came; any status is an answer.
+// every second for 30 s (ix/retry); one the session dropped part-way goes again only when it is a
+// GET, since the session may have passed it on. Fails only when no answer came; any status is an
+// answer.
 STATUS enum status spt_relay_send(struct spt_relay *r, str method, str path, const str *json,
                                   struct spt_relay_answer *out, struct error *err);
 

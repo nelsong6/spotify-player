@@ -6,7 +6,7 @@
 #include "base.h"
 #include "decl.h"
 
-// Each command: its name (as keymap.toml and Debug name it) and what it does (desc). VolumeChange,
+// Each command: its name (as the keymaps and Debug name it) and what it does (desc). VolumeChange,
 // SeekForward and SeekBackward carry a value and describe themselves.
 #define SPT_COMMANDS(X)                                                                                                \
     X(none, "None", "do nothing")                                                                                      \
@@ -126,7 +126,7 @@ void spt_command_desc(struct buf *out, struct spt_command c);
 // for a name that isn't a command's.
 bool spt_command_from_name(str name, struct spt_command *out);
 
-// A command as keymap.toml has it: "NextTrack", or { VolumeChange = { offset = 5 } }.
+// A command as the keymaps' JSON has it: "NextTrack", or { VolumeChange = { offset = 5 } }.
 extern const struct decl_type spt_command_decl;
 
 #define SPT_ACTIONS(X)                                                                                                 \

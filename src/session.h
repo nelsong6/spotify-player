@@ -1,5 +1,5 @@
 // The last playback, saved so a restart picks up where it left off (state/session.rs):
-// last_session.json in the cache folder, or the session_file app.toml names. Several instances may
+// last_session.json in the cache folder, or the session_file the settings name. Several instances may
 // share the file; each takes in what another wrote.
 #ifndef SPT_SESSION_H
 #define SPT_SESSION_H

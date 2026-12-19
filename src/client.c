@@ -96,22 +96,19 @@ static str client_reason(const struct error *err) {
 
 // --- The client --------------------------------------------------------------------------------------
 
-void spt_client_init_at(struct spt_client *c, struct spt_state *state, str base, str key_path, struct allocator *a) {
+void spt_client_init_at(struct spt_client *c, struct spt_state *state, str base, struct allocator *a) {
     // the throttle counts from the start, as PlayerEventHandlerState::new sets it
     *c = (struct spt_client){.a = a, .state = state, .last_get_context_ms = platform_timer_ms()};
-    spt_relay_init(&c->relay, base, key_path, a);
+    spt_relay_init(&c->relay, base, a);
     c->web = (struct spt_web){.relay = &c->relay, .a = a};
 }
 
 void spt_client_init(struct spt_client *c, struct spt_state *state, struct allocator *a) {
-    struct buf base, key_path;
+    struct buf base;
     buf_init(&base, a);
-    buf_init(&key_path, a);
-    spt_relay_base_url(&base, buf_str(&state->configs->app.cast_server));
-    spt_relay_key_path(&key_path, spt_session_folder(state->configs));
-    spt_client_init_at(c, state, buf_str(&base), buf_str(&key_path), a);
+    spt_relay_base_url(&base, state->configs->app.cast_server);
+    spt_client_init_at(c, state, buf_str(&base), a);
     buf_drop(&base);
-    buf_drop(&key_path);
 }
 
 void spt_client_drop(struct spt_client *c) {
@@ -235,7 +232,7 @@ STATUS enum status spt_client_handle_player(struct spt_client *c, const struct s
 // device name.
 STATUS static enum status client_session_device(struct spt_client *c, struct buf *id, struct error *err) {
     bool found = false;
-    if (spt_web_find_device(&c->web, buf_str(&client_configs(c)->app.device.name), id, &found, err) != status_ok) {
+    if (spt_web_find_device(&c->web, client_configs(c)->app.device_name, id, &found, err) != status_ok) {
         return status_failed;
     }
     if (!found) {

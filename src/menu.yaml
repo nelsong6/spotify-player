@@ -1,9 +1,10 @@
-# The command palette's menu (`/` opens it), in fzt's tree format. Put your own copy in the
-# config folder as menu.yaml; the palette reads it each time it opens.
+# The command palette's menu (`/` opens it), in fzt's tree format: spt's source, as Nelson's
+# menu.yaml had it (kb config-is-ix-source-not-config-repos); a change to it is a change here.
 #
 # Each entry has a name, a description and either children or an action:
-# - a command, as named in the keymap config: NextTrack
+# - a command, as named in the keymaps: NextTrack
 # - action:<Action>, an action on the playing track: action:GoToRadio
+# - play:<uri>, a context played from where it left off: play:spotify:playlist:<id>
 # - radio:<playlist id>, a radio from a random song of that playlist
 # - prompt:search or prompt:filter, which take a search term for Spotify or for the list on screen
 - name: "playback"
@@ -19,6 +20,9 @@
 - name: "radio"
   description: "Radios, and what plays when a list runs out"
   children:
+    - {name: "ambient electronic", description: "The rolling ambient electronic radio (spt radio), from where you left off", action: "play:spotify:playlist:7surudSXNGQsQLp3Fh7DtY"}
+    - {name: "fresh ambient radio", description: "A one-off radio from a random song in ambient electronic", action: "radio:0vg39Xm6TsRJNoie3g1JtP"}
+    - {name: "bike", description: "The Bike playlist, from where you left off", action: "play:spotify:playlist:44kbHrTDEDUHAtPn5OolDW"}
     - {name: "from this song", description: "Radio from the song playing now", action: "action:GoToRadio"}
     - {name: "continue mode", description: "Cycle what plays when the list runs out", action: "CycleContinueMode"}
 - name: "search"

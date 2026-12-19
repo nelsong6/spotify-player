@@ -1,6 +1,7 @@
 // What is drawn over the page (ui/palette.rs and ui/info.rs): the command palette, from the frame
 // fzt returned, and the info panel, as plain text the terminal can select.
 #include "ui.h"
+#include "base/utf8.h"
 
 #include "key.h"
 #include "yyjson.h"
@@ -14,7 +15,7 @@ static size_t palette_chars(str s) {
     size_t n = 0;
     for (size_t at = 0; at < s.len; n++) {
         size_t size = 0;
-        (void)spt_utf8_first(str_slice(s, at, s.len - at), &size);
+        (void)utf8_decode(s, at, &size);
         at += size > 0 ? size : 1;
     }
     return n;
@@ -37,7 +38,7 @@ static void palette_highlight(struct tui_line *line, str text, yyjson_val *indic
     bool run_matched = false;
     for (size_t at = 0; at < text.len; place++) {
         size_t size = 0;
-        (void)spt_utf8_first(str_slice(text, at, text.len - at), &size);
+        (void)utf8_decode(text, at, &size);
         bool matched = palette_matched(indices, place);
         if (at > start && matched != run_matched) {
             tui_line_push(line, tui_span_styled(str_slice(text, start, at - start), run_matched ? match_style : style));

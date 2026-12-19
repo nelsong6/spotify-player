@@ -1,5 +1,6 @@
 // What the screen shows (state/ui).
 #include "ui_state.h"
+#include "base/utf8.h"
 
 #include "yyjson.h"
 
@@ -317,9 +318,9 @@ void spt_line_input_set(struct spt_line_input *in, str text, struct allocator *a
     decl_drop(&spt_line_input_decl, in);
     *in = (struct spt_line_input){0};
     for (size_t i = 0; i < text.len;) {
-        // one character: a lead byte and its continuation bytes
-        size_t n = 1;
-        while (i + n < text.len && ((uint8_t)text.ptr[i + n] & 0xC0) == 0x80) n++;
+        // one character (a bad byte alone)
+        size_t n = 0;
+        (void)utf8_decode(text, i, &n);
         struct buf *c = DECL_PUSH(in->line, a);
         buf_init(c, a);
         buf_put(c, str_slice(text, i, n));

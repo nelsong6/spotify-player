@@ -158,9 +158,7 @@ enum spt_cli_command : uint8_t {
 // The values the command table writes, pointing into the command line; a str not given has a null
 // ptr.
 struct spt_cli_values {
-    struct decl_strs overrides; // each -o KEY=VALUE, in order
     str theme;
-    str config_folder;
     str cache_folder;
     str key;
     str item_type; // get item's and radio's item_type, context's context_type
@@ -188,8 +186,7 @@ struct spt_cli_values {
 struct spt_cli_line {
     enum spt_cli_command command;
     struct spt_cli_values values;
-    // The folders: -c and -C, else ~/.config/spotify-player and ~/.cache/spotify-player.
-    struct buf config_folder;
+    // The cache folder: -C, else ~/.cache/spotify-player.
     struct buf cache_folder;
     // Set when the process prints text to stderr (else stdout) and exits with code.
     bool exit;
@@ -205,8 +202,7 @@ STATUS enum status spt_cli_parse(size_t count, const str *args, struct spt_cli_l
                                  struct error *err);
 void spt_cli_line_drop(struct spt_cli_line *line);
 
-// The default folders, under the home folder.
-STATUS enum status spt_cli_default_config_folder(struct buf *out, struct error *err);
+// The default cache folder, under the home folder.
 STATUS enum status spt_cli_default_cache_folder(struct buf *out, struct error *err);
 
 // What a subcommand prints and its exit code.

@@ -161,7 +161,7 @@ static void uiviz_transport(struct tui_frame *f, const struct spt_view *v, const
                             struct tui_rect rect) {
     struct allocator *a = &f->arena->base;
     struct spt_state *s = v->state;
-    const struct spt_app_config *app = &s->configs->app;
+    const struct spt_settings *app = &s->configs->app;
     // what a PC shows is the playback the session sent, also with none loaded
     struct spt_playback_metadata m;
     bool owned = false;
@@ -194,7 +194,7 @@ static void uiviz_transport(struct tui_frame *f, const struct spt_view *v, const
     struct tui_line left;
     tui_line_init(&left, a);
     tui_line_push(&left, tui_span(STR(" ")));
-    tui_line_push(&left, tui_span_styled(buf_str(m.is_playing ? &app->play_icon : &app->pause_icon),
+    tui_line_push(&left, tui_span_styled((m.is_playing ? app->play_icon : app->pause_icon),
                                          tui_style_add(uiviz_fg(accent), TUI_BOLD)));
     buf_put(&text, STR("  "));
     spt_format_duration(&text, progress_ms);
@@ -208,11 +208,11 @@ static void uiviz_transport(struct tui_frame *f, const struct spt_view *v, const
     spt_format_duration(&text, duration_ms);
     tui_line_push(&right, tui_span_styled(tui_arena_copy(f->arena, buf_str(&text)), quiet));
     // repeat and shuffle show only while they're on
-    for (size_t i = 0; i <= app->playback_metadata_fields.len + 3; i++) {
+    for (size_t i = 0; i <= spt_playback_metadata_field_count + 3; i++) {
         const char *label = nullptr;
         buf_clear(&text);
-        if (i < app->playback_metadata_fields.len) {
-            str field = buf_str(&app->playback_metadata_fields.items[i]);
+        if (i < spt_playback_metadata_field_count) {
+            str field = spt_playback_metadata_fields[i];
             if (str_eq(field, STR("volume"))) {
                 label = "vol";
                 if (m.has_mute) buf_format(&text, "%u%% muted", (unsigned)m.mute_state);
@@ -227,13 +227,13 @@ static void uiviz_transport(struct tui_frame *f, const struct spt_view *v, const
                 label = "shuffle";
                 buf_put(&text, STR("on"));
             }
-        } else if (i == app->playback_metadata_fields.len) {
+        } else if (i == spt_playback_metadata_field_count) {
             label = "next";
             buf_put(&text, spt_continue_label(s->session.session.continue_mode));
-        } else if (i == app->playback_metadata_fields.len + 1 && !s->ui.mouse_capture) {
+        } else if (i == spt_playback_metadata_field_count + 1 && !s->ui.mouse_capture) {
             label = "mouse";
             buf_put(&text, STR("off (select text)"));
-        } else if (i == app->playback_metadata_fields.len + 2 && v->cast != nullptr && !spt_cast_is_listening(v->cast)) {
+        } else if (i == spt_playback_metadata_field_count + 2 && v->cast != nullptr && !spt_cast_is_listening(v->cast)) {
             label = "play here";
             buf_put(&text, STR("off"));
         }

@@ -1,7 +1,6 @@
 // The app's commands, actions and their targets (command.rs).
 #include "command.h"
 
-#include "tomlc17.h"
 #include "yyjson.h"
 
 DECL_DESCRIBE_CHOICE(spt_action, SPT_ACTIONS);
@@ -145,46 +144,6 @@ static str field_key(enum spt_command_kind kind) {
     return kind == spt_command_volume_change ? STR("offset") : STR("duration");
 }
 
-// The TOML hook: a message in err starts with where in the file, as decl's own do.
-STATUS static enum status command_read_toml(void *value, const toml_datum_t *d, struct allocator *a,
-                                            struct error *err) {
-    (void)a;
-    struct spt_command *c = value;
-    *c = (struct spt_command){0};
-    struct error why;
-    bool ok = false;
-    if (d->type == TOML_STRING) {
-        ok = command_named((str){d->u.str.ptr, (size_t)d->u.str.len}, false, c, &why);
-    } else if (d->type == TOML_TABLE && d->u.tab.size == 1) {
-        str name = {d->u.tab.key[0], (size_t)d->u.tab.len[0]};
-        const toml_datum_t *fields = &d->u.tab.value[0];
-        ok = command_named(name, true, c, &why);
-        if (ok && fields->type != TOML_TABLE) {
-            error_set(&why, "invalid type: expected struct variant");
-            ok = false;
-        }
-        if (ok) {
-            str key = field_key(c->kind);
-            const toml_datum_t *found = nullptr;
-            for (int32_t i = 0; i < fields->u.tab.size; i++) {
-                if (str_eq((str){fields->u.tab.key[i], (size_t)fields->u.tab.len[i]}, key)) {
-                    found = &fields->u.tab.value[i];
-                }
-            }
-            bool is_int = found != nullptr && found->type == TOML_INT64;
-            ok = command_field(c, found != nullptr, is_int, is_int ? found->u.int64 : 0, &why);
-        }
-    } else if (d->type == TOML_TABLE) {
-        error_set(&why, "wrong number of keys: expected 1, found %d", (int)d->u.tab.size);
-    } else {
-        error_set(&why, "invalid type: expected enum Command");
-    }
-    if (ok) return status_ok;
-    error_set(err, "TOML parse error at line %d, column %d\n%s", d->lineno > 0 ? d->lineno : 1,
-              d->colno > 0 ? d->colno : 1, why.text);
-    return status_failed;
-}
-
 STATUS static enum status command_read_json(void *value, struct yyjson_val *json, struct allocator *a,
                                             struct error *err) {
     (void)a;
@@ -257,7 +216,6 @@ const struct decl_type spt_command_decl = {
     .name = STR("enum Command"),
     .read_json = command_read_json,
     .write_json = command_write_json,
-    .read_toml = command_read_toml,
     .drop = command_drop,
     .is_empty = command_is_empty,
 };

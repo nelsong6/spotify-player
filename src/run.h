@@ -36,9 +36,8 @@ int spt_run(size_t count, const str *args, struct spt_run_hooks hooks);
 
 // Where the world's run keeps what a test moves elsewhere: each empty for the world's own.
 struct spt_run_places {
-    str save;      // spt's save file (empty: the world's saves folder's)
-    str relay;     // the relay's base URL (empty: the session's, at app.toml's cast_server)
-    str relay_key; // the relay's key file, with relay
+    str save;  // spt's save file, its settings' too (empty: the world's saves folder's)
+    str relay; // the relay's base URL (empty: the session's, at the settings' cast_server)
 };
 
 // spt as the world's app (spotify_player.h's spt_world_app) on the thread entry started for it,

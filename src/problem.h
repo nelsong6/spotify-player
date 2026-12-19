@@ -63,8 +63,6 @@ bool spt_problem_get(enum spt_problem_kind kind, struct buf *out);
 void spt_problems_current(struct spt_problems *out, struct allocator *a);
 // A number that changes whenever the list does.
 uint64_t spt_problems_version(void);
-// Waits until the list's version isn't seen, or timeout_ms passes; the version now.
-uint64_t spt_problems_wait_change(uint64_t seen, uint64_t timeout_ms);
 
 // Drops the list, as the program ends.
 void spt_problems_finish(void);

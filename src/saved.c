@@ -14,26 +14,55 @@ void spt_save_restore(const struct spt_save *s, struct spt_state *state) {
     state->ui.mouse_capture = !s->mouse_to_terminal;
 }
 
-// The theme app.toml names, as the state starts with (spt_state_init).
+// The settings' theme, as the state starts with (spt_state_init).
 static const struct spt_theme *saved_configured_theme(const struct spt_configs *configs) {
-    const struct spt_theme *theme = spt_theme_find(&configs->theme, buf_str(&configs->app.theme));
+    const struct spt_theme *theme = spt_theme_find(&configs->theme, configs->app.theme);
     if (theme == nullptr && configs->theme.themes.len > 0) theme = &configs->theme.themes.items[0];
     return theme;
 }
 
 void spt_save_fill(struct spt_save *s, const struct spt_state *state) {
     const struct spt_theme *theme = state->ui.theme;
+    const struct spt_settings *settings = &state->configs->app;
     *s = (struct spt_save){.open = state->ui.is_running,
                            .mouse_to_terminal = !state->ui.mouse_capture,
                            .theme = theme != nullptr && theme != saved_configured_theme(state->configs)
                                         ? buf_str(&theme->name)
-                                        : (str){0}};
+                                        : (str){0},
+                           // the settings changed are kept as they were read (only those, has_<name>
+                           // set, are written); the save only reads them
+                           .settings = lang_equal(&spt_settings_desc, settings, &spt_settings_defaults)
+                                           ? nullptr
+                                           : (struct spt_settings *)settings};
+}
+
+STATUS static enum status saved_file_open_held(str path, struct save_file *f, bool *held, struct error *err) {
+    *held = false;
+    return path.len == 0 ? save_open(STR(SPT_SAVE_APP), spt_save_declaration, f, held, err)
+                         : save_open_at(path, spt_save_declaration, f, held, err);
 }
 
 STATUS static enum status saved_file_open(str path, struct save_file *f, struct error *err) {
-    bool held = false;
-    return path.len == 0 ? save_open(STR(SPT_SAVE_APP), spt_save_declaration, f, &held, err)
-                         : save_open_at(path, spt_save_declaration, f, &held, err);
+    bool held;
+    return saved_file_open_held(path, f, &held, err);
+}
+
+void spt_saved_read(str path, struct spt_save *out, struct allocator *a) {
+    *out = (struct spt_save){0};
+    struct save_file f;
+    bool held;
+    struct error err;
+    if (saved_file_open_held(path, &f, &held, &err) != status_ok) {
+        // held: by the open spt, whose settings are these too
+        if (!held) spt_log(spt_log_warn, "The save can't be opened, so the settings are the defaults: %s", err.text);
+        return;
+    }
+    enum save_got got = save_got_none;
+    if (save_read(&f, a, &spt_save_desc, out, &got, &err) != status_ok) {
+        spt_log(spt_log_warn, "The save can't be read, so the settings are the defaults: %s", err.text);
+        lang_clear(a, &spt_save_desc, out);
+    }
+    save_close(&f);
 }
 
 STATUS enum status spt_saving_open(struct spt_saving *s, str path, bool restore, struct spt_state *state,

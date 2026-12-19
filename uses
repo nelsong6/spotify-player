@@ -1,6 +1,6 @@
 # The components spotify-player builds with (pipeline-templates suites/c/uses.mjs, ORD-154): one owner/repo a line.
 ix/base
-# app.toml, keymap.toml and theme.toml, read and written with ix/decl.
+# The keymaps' and themes' records, the shared screen's JSON and the command line, with ix/decl.
 ix/decl
 # The relay: every request a PC sends the session, which holds the one Spotify sign-in.
 ix/netclient
@@ -22,8 +22,11 @@ ix/save
 ix/one-copy
 # The ASCII cover's image, decoded.
 ix/stb-image-world
+# The relay's key (spotify-player/relay-key, from the wad).
+ix/secrets
+# The relay's requests tried again while the session is out of reach.
+ix/retry
 # Outside code, by its name on the world's list (ix/ix release/outside.pin).
-tomlc17
 yyjson
 libyaml
 # The visualization's FFT.

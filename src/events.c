@@ -1,6 +1,7 @@
 // The terminal's events (event/mod.rs, clipboard.rs): the event loop's step, the key sequence and
 // count prefix, the mouse, the global commands and actions, and an action on an item.
 #include "events.h"
+#include "base/utf8.h"
 
 #include <string.h>
 
@@ -55,16 +56,10 @@ STATUS static enum status events_clipboard_paste(void *ctx, struct buf *out, str
     return platform_clipboard_get_text(out, err);
 }
 
-STATUS static enum status events_open_outside(void *ctx, str path, struct error *err) {
-    (void)ctx;
-    return platform_open_outside(path, STR(""), STR(""), err);
-}
-
 struct spt_events_hooks spt_events_client_hooks(struct spt_client *c) {
     return (struct spt_events_hooks){.send = events_client_send,
                                      .copy = events_clipboard_copy,
                                      .paste = events_clipboard_paste,
-                                     .open = events_open_outside,
                                      .ctx = c};
 }
 
@@ -907,7 +902,7 @@ enum spt_input_effect spt_event_line_input(struct spt_line_input *in, struct spt
     case tui_key_char: {
         struct buf ch;
         buf_init(&ch, a);
-        spt_utf8_put(&ch, key.code.ch);
+        utf8_encode(&ch, key.code.ch);
         enum spt_input_effect effect = spt_line_input_key(in, spt_input_char, buf_str(&ch), a);
         buf_drop(&ch);
         return effect;
@@ -1000,7 +995,7 @@ STATUS static enum status events_key(struct spt_event *c, struct tui_key_event e
 // handle_mouse_event: scrolling changes the volume (when the app says so), and a click on the
 // progress bar seeks to its place.
 static void events_mouse(struct spt_event *c, struct tui_mouse_event event) {
-    const struct spt_app_config *app = &c->s->configs->app;
+    const struct spt_settings *app = &c->s->configs->app;
     const struct spt_player_state *player = &c->s->player;
     bool has_volume = player->has_buffered && player->buffered.has_volume;
     if ((event.kind == tui_mouse_scroll_up || event.kind == tui_mouse_scroll_down) && app->enable_mouse_scroll_volume) {

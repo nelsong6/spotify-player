@@ -6,6 +6,7 @@
 // neutral; brackets other than ( ) [ ] { }; and the classes of scripts outside the table below,
 // which read as left-to-right.
 #include "utils.h"
+#include "base/utf8.h"
 
 #include "key.h"
 
@@ -459,7 +460,7 @@ void spt_bidi(struct buf *out, str s) {
     bool rtl = false;
     for (size_t at = 0; at < s.len; n++) {
         size_t size = 0;
-        enum bidi_class c = bidi_class_of(spt_utf8_first(str_slice(s, at, s.len - at), &size));
+        enum bidi_class c = bidi_class_of(utf8_decode(s, at, &size));
         rtl = rtl || c == bidi_r || c == bidi_al;
         at += size;
     }
@@ -475,7 +476,7 @@ void spt_bidi(struct buf *out, str s) {
     bool para_found = false;
     for (size_t i = 0, at = 0; i < n; i++) {
         size_t size = 0;
-        uint32_t code = spt_utf8_first(str_slice(s, at, s.len - at), &size);
+        uint32_t code = utf8_decode(s, at, &size);
         enum bidi_class c = bidi_class_of(code);
         chars[i] = (struct bidi_char){.at = at, .size = (uint8_t)size, .code = code, .orig = c, .cls = c};
         at += size;

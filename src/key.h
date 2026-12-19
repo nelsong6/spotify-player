@@ -46,10 +46,5 @@ void spt_key_sequence_write(struct buf *out, const struct spt_key_sequence *seq)
 // Adds a key at the end; false when the sequence is full.
 bool spt_key_sequence_push(struct spt_key_sequence *seq, struct spt_key key);
 
-// UTF-8, for names and text known to be valid (config strings, keys): the code point at the front of
-// s and how many bytes it takes (one, for a byte that starts none). An empty s gives zero.
-uint32_t spt_utf8_first(str s, size_t *size);
-// A code point as UTF-8, appended to out.
-void spt_utf8_put(struct buf *out, uint32_t ch);
 
 #endif

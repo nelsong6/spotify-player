@@ -6,8 +6,10 @@
 #include <one_copy.h>
 
 #include "app.h"
+#include "base/dates.h"
 #include "cli.h"
 #include "config.h"
+#include "saved.h"
 #include "platform/core.h"
 #include "platform/file.h"
 #include "platform/streams.h"
@@ -30,27 +32,9 @@ static int run_failed(struct spt_run_hooks hooks, str why) {
     return 1;
 }
 
-static int64_t run_floor_div(int64_t a, int64_t b) {
-    int64_t q = a / b;
-    return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
-}
-
 void spt_run_log_name(int64_t local_secs, struct buf *out) {
-    int64_t days = run_floor_div(local_secs, 86400);
-    int64_t secs = local_secs - days * 86400;
-    // the civil date of days since 1970-01-01 (Howard Hinnant's days_from_civil, inverted)
-    int64_t z = days + 719468;
-    int64_t era = run_floor_div(z, 146097);
-    int64_t doe = z - era * 146097;
-    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    int64_t mp = (5 * doy + 2) / 153;
-    int64_t day = doy - (153 * mp + 2) / 5 + 1;
-    int64_t month = mp < 10 ? mp + 3 : mp - 9;
-    int64_t year = yoe + era * 400 + (month <= 2 ? 1 : 0);
-    // chrono's %y: the year's last two digits
-    buf_format(out, "spotify-player-%02d-%02d-%02d-%02d-%02d.log", (int)(((year % 100) + 100) % 100), (int)month,
-               (int)day, (int)(secs / 3600), (int)(secs % 3600 / 60));
+    // chrono's %y-%m-%d-%H-%M as Go's layout (ix/base): the year's last two digits, then two each
+    date_format(out, (struct date_moment){.unix = local_secs}, "spotify-player-06-01-02-15-04.log");
 }
 
 // The folder one-copy's lock file goes in on macOS and Linux: the runtime folder when it is one,
@@ -101,10 +85,9 @@ static bool run_claim(struct spt_run_hooks hooks, struct one_copy_lock *lock) {
 // init_logging: a log file in the log folder, named for the minute it started.
 STATUS static enum status run_logging(struct spt_run_hooks hooks, const struct spt_configs *configs,
                                       struct error *err) {
-    str folder = configs->app.log_folder.some ? buf_str(&configs->app.log_folder.value)
-                                              : buf_str(&configs->cache_folder);
+    str folder = configs->app.log_folder.len > 0 ? configs->app.log_folder : buf_str(&configs->cache_folder);
     if (platform_dir_create_all(folder, err) != status_ok) return status_failed;
-    int64_t secs = run_floor_div(platform_unix_ms(), 1000);
+    int64_t secs = date_of_ms(platform_unix_ms()).unix;
     struct buf name, path;
     buf_init(&name, alloc_heap());
     buf_init(&path, alloc_heap());
@@ -144,11 +127,9 @@ static bool run_restores(bool restore, struct lang_world *w, str path) {
     return open;
 }
 
-// run_app with the configs: the app started, attached and run until it stops. The configs'
-// warnings go to the log once it is open (the Rust's came before its log, so they went nowhere).
-// w is its World in the world (nullptr in a process of its own), places the world's run's.
-static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs,
-                   const struct platform_buf_list *warnings, bool restore, struct lang_world *w,
+// run_app with the configs: the app started, attached and run until it stops. w is its World in
+// the world (nullptr in a process of its own), places the world's run's.
+static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs, bool restore, struct lang_world *w,
                    const struct spt_run_places *places) {
     struct one_copy_lock lock;
     if (!run_claim_here(hooks, w, &lock)) return 1;
@@ -163,17 +144,9 @@ static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs
         buf_drop(&why);
         return code;
     }
-    struct buf text;
-    buf_init(&text, alloc_heap());
-    spt_app_config_write(&configs->app, &text);
-    spt_log(spt_log_info, "Configurations: %.*s", (int)text.len, text.ptr);
-    buf_drop(&text);
-    for (size_t i = 0; i < warnings->len; i++) {
-        spt_log(spt_log_warn, "%.*s", (int)warnings->items[i].len, warnings->items[i].ptr);
-    }
     struct spt_app app;
     if (places != nullptr && places->relay.len > 0) {
-        spt_app_init_at(&app, configs, places->relay, places->relay_key, alloc_heap());
+        spt_app_init_at(&app, configs, places->relay, alloc_heap());
     } else {
         spt_app_init(&app, configs, alloc_heap());
     }
@@ -197,9 +170,8 @@ static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs
     return s == status_ok ? 0 : run_failed(hooks, error_text(&err));
 }
 
-// The folders run_command_line makes: the config folder, and the cache's audio and image folders.
+// The folders run_command_line makes: the cache's audio and image folders.
 STATUS static enum status run_folders(const struct spt_cli_line *line, struct error *err) {
-    if (platform_dir_create_all(buf_str(&line->config_folder), err) != status_ok) return status_failed;
     static const char *const leaves[] = {"audio", "image"};
     for (size_t i = 0; i < sizeof leaves / sizeof *leaves; i++) {
         struct buf path;
@@ -208,25 +180,6 @@ STATUS static enum status run_folders(const struct spt_cli_line *line, struct er
         enum status s = platform_dir_create_all(buf_str(&path), err);
         buf_drop(&path);
         if (s != status_ok) return status_failed;
-    }
-    return status_ok;
-}
-
-// Each --config-override KEY=VALUE, in order (apply_config_override).
-STATUS static enum status run_overrides(const struct spt_cli_line *line, struct spt_configs *configs,
-                                        struct error *err) {
-    const struct decl_strs *o = &line->values.overrides;
-    for (size_t i = 0; i < o->len; i++) {
-        str text = o->items[i];
-        size_t eq = 0;
-        while (eq < text.len && text.ptr[eq] != '=') eq++;
-        if (eq == text.len) {
-            error_set(err, "Invalid override format: '%.*s'. Expected KEY=VALUE", (int)text.len, text.ptr);
-            return status_failed;
-        }
-        str key = {text.ptr, eq};
-        str value = {&text.ptr[eq + 1], text.len - eq - 1};
-        if (spt_app_config_override(&configs->app, key, value, alloc_heap(), err) != status_ok) return status_failed;
     }
     return status_ok;
 }
@@ -258,17 +211,13 @@ static int run_main(size_t count, const str *args, struct spt_run_hooks hooks, s
     } else if (run_folders(&line, &err) != status_ok) {
         code = run_failed(hooks, error_text(&err));
     } else {
-        struct platform_buf_list warnings;
-        platform_buf_list_init(&warnings, alloc_heap());
-        loaded = spt_configs_load(&configs, buf_str(&line.config_folder), buf_str(&line.cache_folder), &warnings,
-                                  alloc_heap(), &err) == status_ok;
-        // the log folder is the cache folder when app.toml names none
-        if (loaded && !configs.app.log_folder.some) {
-            configs.app.log_folder.some = true;
-            buf_init(&configs.app.log_folder.value, alloc_heap());
-            buf_put(&configs.app.log_folder.value, buf_str(&line.cache_folder));
-        }
-        if (!loaded || run_overrides(&line, &configs, &err) != status_ok) {
+        // the settings in force are the save's changes over the defaults
+        struct spt_save saved;
+        spt_saved_read(places != nullptr ? places->save : STR(""), &saved, alloc_heap());
+        loaded = spt_configs_load(&configs, saved.settings, buf_str(&line.cache_folder), alloc_heap(), &err) ==
+                 status_ok;
+        lang_clear(alloc_heap(), &spt_save_desc, &saved);
+        if (!loaded) {
             code = run_failed(hooks, error_text(&err));
         } else if (line.command != spt_cli_none) {
             struct spt_cli_output out;
@@ -282,9 +231,8 @@ static int run_main(size_t count, const str *args, struct spt_run_hooks hooks, s
             }
             spt_cli_output_drop(&out);
         } else {
-            code = run_app(hooks, &configs, &warnings, restore, w, places);
+            code = run_app(hooks, &configs, restore, w, places);
         }
-        platform_buf_list_drop(&warnings);
     }
     if (loaded) spt_configs_drop(&configs);
     spt_cli_line_drop(&line);

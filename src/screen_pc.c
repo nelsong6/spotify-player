@@ -32,12 +32,13 @@ void spt_screen_init_at(struct spt_screen_link *l, struct spt_state *state, stru
     buf_init(&l->pc, a);
     buf_put(&l->pc, pc);
     platform_mutex_init(&l->lock);
+    l->stopped = retry_ready_new();
 }
 
 void spt_screen_init(struct spt_screen_link *l, struct spt_state *state, struct spt_client *client,
                      struct allocator *a) {
     // cast_server's port is Snapcast's
-    str server = buf_str(&state->configs->app.cast_server);
+    str server = state->configs->app.cast_server;
     size_t colon = server.len;
     while (colon > 0 && server.ptr[colon - 1] != ':') colon--;
     str host = colon > 0 ? str_slice(server, 0, colon - 1) : server;
@@ -375,6 +376,10 @@ static bool screen_stopping(struct spt_screen_link *l) {
     return stopping;
 }
 
+static bool screen_stopped(void *context) {
+    return screen_stopping(context);
+}
+
 // Connects to the session at one of the host's addresses.
 STATUS static enum status screen_connect(struct spt_screen_link *l, struct platform_stream *out, struct error *err) {
     struct error why;
@@ -483,9 +488,10 @@ static void screen_follower(void *arg) {
         decl_drop(&spt_problems_decl, &l->problems);
         l->problems = (struct spt_problems){0};
         platform_mutex_unlock(&l->lock);
-        for (uint64_t waited = 0; waited < SCREEN_RECONNECT_MS && !screen_stopping(l); waited += SCREEN_POLL_MS) {
-            platform_retry_pause_ms(SCREEN_POLL_MS);
-        }
+        // the reconnect's pace, cut short by stopping (the time running out is the pause done)
+        struct error paused;
+        (void)retry_ready_wait(l->stopped, STR("the link's end"), SCREEN_RECONNECT_MS, nullptr, screen_stopped, l,
+                               &paused);
     }
 }
 
@@ -544,11 +550,13 @@ void spt_screen_drop(struct spt_screen_link *l) {
     // a read in progress ends at once
     if (l->has_stream) platform_stream_shutdown(l->stream);
     platform_mutex_unlock(&l->lock);
+    if (l->stopped != nullptr) retry_ready_tell(l->stopped);
     if (l->wake != nullptr) platform_queue_close(l->wake);
     if (l->follower != nullptr) platform_thread_join(l->follower);
     if (l->sender != nullptr) platform_thread_join(l->sender);
     if (l->wake != nullptr) platform_queue_unref(l->wake);
     if (l->has_stream) platform_stream_close(&l->stream);
+    retry_ready_free(l->stopped);
     decl_drop(&spt_pc_list_decl, &l->pcs);
     decl_drop(&spt_problems_decl, &l->problems);
     platform_mutex_finish(&l->lock);

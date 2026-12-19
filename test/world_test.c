@@ -11,7 +11,9 @@
 #include "platform/file.h"
 #include "platform/system.h"
 #include "problem.h"
+#include "relay.h"
 #include "run.h"
+#include "save/save.h"
 #include "saved.h"
 #include "spotify_player.h"
 
@@ -206,7 +208,7 @@ static void core_resize(uint32_t cols, uint32_t rows) {
 // --- spt on its thread ------------------------------------------------------------------------------
 
 static struct lang_door *door;
-static struct buf folder, config_folder, cache_folder, key_file, save_file, base;
+static struct buf folder, cache_folder, save_file, base;
 
 struct spt_thread {
     struct lang_world *w;
@@ -219,8 +221,8 @@ static void spt_thread_run(void *arg) {
     struct spt_thread *t = arg;
     // as entry's app thread: the app's World is the thread's
     lang_world_set_current(t->w);
-    const str args[] = {STR("-c"), buf_str(&config_folder), STR("-C"), buf_str(&cache_folder)};
-    struct spt_run_places places = {.save = buf_str(&save_file), .relay = buf_str(&base), .relay_key = buf_str(&key_file)};
+    const str args[] = {STR("-C"), buf_str(&cache_folder)};
+    struct spt_run_places places = {.save = buf_str(&save_file), .relay = buf_str(&base)};
     int code = spt_run_world(sizeof args / sizeof *args, args, t->w, &places);
     lang_world_set_current(nullptr);
     platform_mutex_lock(&core.lock);
@@ -362,8 +364,9 @@ static void a_command_reaches_it(void) {
     struct error err;
     CHECK(spt_cli_ask(&r, &data, &err) == spt_cli_answered);
     CHECK(str_find(buf_str(&data), STR("Playlists")) < data.len);
-    const str quit[] = {STR("-c"), buf_str(&config_folder), STR("-C"), buf_str(&cache_folder), STR("quit")};
-    CHECK(spt_run_world(sizeof quit / sizeof quit[0], quit, nullptr, nullptr) == 0);
+    const str quit[] = {STR("-C"), buf_str(&cache_folder), STR("quit")};
+    struct spt_run_places places = {.save = buf_str(&save_file), .relay = buf_str(&base)};
+    CHECK(spt_run_world(sizeof quit / sizeof quit[0], quit, nullptr, &places) == 0);
     CHECK(spt_join(&t) == 0);
     CHECK(!saved_open());
     // closed: nobody answers
@@ -413,9 +416,7 @@ static void world_log(enum logline_level level, str text) {
 
 static void folders_up(void) {
     buf_init(&folder, alloc_heap());
-    buf_init(&config_folder, alloc_heap());
     buf_init(&cache_folder, alloc_heap());
-    buf_init(&key_file, alloc_heap());
     buf_init(&save_file, alloc_heap());
     buf_init(&base, alloc_heap());
     struct buf temp;
@@ -428,30 +429,35 @@ static void folders_up(void) {
     int len = snprintf(leaf, sizeof leaf, "spt-world-%llx", (unsigned long long)r);
     platform_path_join(&folder, buf_str(&temp), (str){leaf, (size_t)len});
     buf_drop(&temp);
-    platform_path_join(&config_folder, buf_str(&folder), STR("config"));
     platform_path_join(&cache_folder, buf_str(&folder), STR("cache"));
-    platform_path_join(&key_file, buf_str(&folder), STR("relay.key"));
     platform_path_join(&save_file, buf_str(&folder), STR("spotify-player.save"));
-    CHECK(platform_dir_create_all(buf_str(&config_folder), &err) == status_ok);
-    // the session where nothing listens
-    struct buf app_toml;
-    buf_init(&app_toml, alloc_heap());
-    platform_path_join(&app_toml, buf_str(&config_folder), STR("app.toml"));
-    CHECK(platform_file_write(buf_str(&app_toml), STR("cast_server = \"127.0.0.1\"\n"), &err) ==
-          status_ok);
-    buf_drop(&app_toml);
-    CHECK(platform_file_write(buf_str(&key_file), STR("key-one"), &err) == status_ok);
+    CHECK(platform_dir_create_all(buf_str(&folder), &err) == status_ok);
+    // the session where nothing listens: a setting changed in spt's save, as one changed while ix ran
+    struct spt_save save = {0};
+    spt_settings_set_cast_server(alloc_heap(), &save, STR("127.0.0.1"));
+    struct save_file f;
+    bool held = false;
+    CHECK(save_open_at(buf_str(&save_file), spt_save_declaration, &f, &held, &err) == status_ok);
+    CHECK(save_write(&f, &spt_save_desc, &save, &err) == status_ok);
+    CHECK(save_flush(&f, &err) == status_ok);
+    save_close(&f);
+    lang_clear(alloc_heap(), &spt_save_desc, &save);
+    // the relay's key, made up, in the test's own secrets
+    platform_saves_dir_for_test();
+    secrets_for_test();
+    CHECK(secrets_write(spt_relay_key_secret(), STR("key-one"), 0, &err) == status_ok);
     fake.key = "key-one";
     buf_format(&base, "http://127.0.0.1:%u", (unsigned)fake.port);
 }
 
 static void folders_down(void) {
     struct error err;
+    // the test's secrets let go of, their save closed
+    (void)secrets_remove(spt_relay_key_secret(), &err);
+    secrets_for_test();
     CHECK(platform_dir_remove_all(buf_str(&folder), &err) == status_ok);
     buf_drop(&folder);
-    buf_drop(&config_folder);
     buf_drop(&cache_folder);
-    buf_drop(&key_file);
     buf_drop(&save_file);
     buf_drop(&base);
 }

@@ -15,8 +15,7 @@
 #define SPT_APP "spt"
 
 // spt's one entry in the world's app table, for both of its faces (lib.rs's run): args are the count
-// words after its name, as spt's command line takes them (a subcommand, -c, -C,
-// --config-override, --restore).
+// words after its name, as spt's command line takes them (a subcommand, -C, --restore).
 // - In the one process (entry started it on a thread whose World is w: lang_world_current() == w),
 //   the app draws in a native pane on w until `q`, or until entry stops it by closing w. What it
 //   would print goes to the world's log.

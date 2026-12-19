@@ -30,7 +30,7 @@ static void app_init(struct spt_app *app, const struct spt_configs *configs, str
     spt_log_lines_init(&app->logs, APP_LOG_LINES, a);
     spt_log_keep(&app->logs);
     spt_state_init(&app->state, configs, a);
-    // shown from the start when app.toml says so (VisBands::default), until the shared screen says
+    // shown from the start when the settings say so (VisBands::default), until the shared screen says
     app->state.ui.screen.visualization = configs->app.enable_audio_visualization;
     spt_viz_init(&app->viz, a, configs->app.enable_audio_visualization);
     buf_init(&app->host, a);
@@ -50,10 +50,9 @@ void spt_app_init(struct spt_app *app, const struct spt_configs *configs, struct
     app_events(app);
 }
 
-void spt_app_init_at(struct spt_app *app, const struct spt_configs *configs, str base, str key_path,
-                     struct allocator *a) {
+void spt_app_init_at(struct spt_app *app, const struct spt_configs *configs, str base, struct allocator *a) {
     app_init(app, configs, a);
-    spt_client_init_at(&app->client, &app->state, base, key_path, a);
+    spt_client_init_at(&app->client, &app->state, base, a);
     app_events(app);
 }
 

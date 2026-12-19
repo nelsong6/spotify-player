@@ -1,6 +1,9 @@
 // The app's model of Spotify (state/model.rs).
 #include "model.h"
 
+#include "base/dates.h"
+#include "base/utf8.h"
+
 #include "yyjson.h"
 
 #include <string.h>
@@ -589,11 +592,12 @@ static bool get_bool(yyjson_val *obj, const char *key, bool missing) {
     return yyjson_is_bool(v) ? yyjson_get_bool(v) : missing;
 }
 
+// A Web API time (RFC 3339, ix/base's) in seconds since the epoch; 0 when there is none.
 static uint64_t time_at(yyjson_val *obj, const char *key) {
     str text = {0};
-    int64_t secs = 0;
-    if (!get_str(obj, key, &text) || !spt_rfc3339_seconds(text, &secs)) return 0;
-    return (uint64_t)secs;
+    struct date_moment m;
+    if (!get_str(obj, key, &text) || !date_rfc3339_parse(text, &m)) return 0;
+    return (uint64_t)m.unix;
 }
 
 bool spt_artist_from_api(yyjson_val *simplified, struct spt_artist *out, struct allocator *a) {
@@ -742,64 +746,6 @@ bool spt_category_from_api(yyjson_val *category, struct spt_category *out, struc
     return true;
 }
 
-// --- Times -------------------------------------------------------------------------------------------
-
-static bool digits(str s, size_t at, size_t n, int *out) {
-    if (at + n > s.len) return false;
-    int v = 0;
-    for (size_t i = 0; i < n; i++) {
-        char c = s.ptr[at + i];
-        if (c < '0' || c > '9') return false;
-        v = v * 10 + (c - '0');
-    }
-    *out = v;
-    return true;
-}
-
-// Days from 1970-01-01 to the date (Howard Hinnant's days_from_civil).
-static int64_t days_from_civil(int64_t y, int m, int d) {
-    y -= m <= 2;
-    int64_t era = (y >= 0 ? y : y - 399) / 400;
-    int64_t yoe = y - era * 400;
-    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + doe - 719468;
-}
-
-bool spt_rfc3339_seconds(str t, int64_t *out) {
-    int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
-    if (!digits(t, 0, 4, &year) || t.len < 20 || t.ptr[4] != '-' || !digits(t, 5, 2, &month) || t.ptr[7] != '-' ||
-        !digits(t, 8, 2, &day) || (t.ptr[10] != 'T' && t.ptr[10] != 't' && t.ptr[10] != ' ') ||
-        !digits(t, 11, 2, &hour) || t.ptr[13] != ':' || !digits(t, 14, 2, &minute) || t.ptr[16] != ':' ||
-        !digits(t, 17, 2, &second)) {
-        return false;
-    }
-    if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60) return false;
-    size_t at = 19;
-    if (at < t.len && t.ptr[at] == '.') {
-        at++;
-        size_t start = at;
-        while (at < t.len && t.ptr[at] >= '0' && t.ptr[at] <= '9') at++;
-        if (at == start) return false;
-    }
-    int64_t offset = 0;
-    if (at < t.len && (t.ptr[at] == 'Z' || t.ptr[at] == 'z')) {
-        at++;
-    } else if (at < t.len && (t.ptr[at] == '+' || t.ptr[at] == '-')) {
-        int oh = 0, om = 0;
-        if (!digits(t, at + 1, 2, &oh) || at + 3 >= t.len || t.ptr[at + 3] != ':' || !digits(t, at + 4, 2, &om)) {
-            return false;
-        }
-        offset = (int64_t)(oh * 3600 + om * 60) * (t.ptr[at] == '-' ? -1 : 1);
-        at += 6;
-    } else {
-        return false;
-    }
-    if (at != t.len) return false;
-    *out = days_from_civil(year, month, day) * 86400 + (int64_t)hour * 3600 + (int64_t)minute * 60 + second - offset;
-    return true;
-}
-
 // --- HTML --------------------------------------------------------------------------------------------
 
 static const struct {
@@ -815,23 +761,9 @@ static const struct {
     {"uuml", "\xC3\xBC"}, {"ouml", "\xC3\xB6"}, {"auml", "\xC3\xA4"},   {"ccedil", "\xC3\xA7"},
 };
 
+// A character reference's code point; NUL, as a bad one, is U+FFFD.
 static void put_code_point(struct buf *out, uint32_t cp) {
-    if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
-    if (cp < 0x80) {
-        buf_put_byte(out, (char)cp);
-    } else if (cp < 0x800) {
-        buf_put_byte(out, (char)(0xC0 | (cp >> 6)));
-        buf_put_byte(out, (char)(0x80 | (cp & 0x3F)));
-    } else if (cp < 0x10000) {
-        buf_put_byte(out, (char)(0xE0 | (cp >> 12)));
-        buf_put_byte(out, (char)(0x80 | ((cp >> 6) & 0x3F)));
-        buf_put_byte(out, (char)(0x80 | (cp & 0x3F)));
-    } else {
-        buf_put_byte(out, (char)(0xF0 | (cp >> 18)));
-        buf_put_byte(out, (char)(0x80 | ((cp >> 12) & 0x3F)));
-        buf_put_byte(out, (char)(0x80 | ((cp >> 6) & 0x3F)));
-        buf_put_byte(out, (char)(0x80 | (cp & 0x3F)));
-    }
+    utf8_encode(out, cp == 0 ? UTF8_REPLACEMENT : cp);
 }
 
 // The entity at the front of s ("&amp;"), decoded into out; its length, or 0 when it isn't one.

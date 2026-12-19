@@ -1,5 +1,7 @@
-// The configuration (config/mod.rs, config/keymap.rs, config/theme.rs): app.toml, keymap.toml and
-// theme.toml in the config folder.
+// The configuration (config/mod.rs, config/keymap.rs, config/theme.rs), all of it spt's source (kb
+// config-is-ix-source-not-config-repos): the settings, declared with their defaults in the save's
+// definition (gen/save/save.proto, ix/language's Settings), and the keymaps and themes below. No
+// file is read for any of it.
 #ifndef SPT_CONFIG_H
 #define SPT_CONFIG_H
 
@@ -10,140 +12,31 @@
 #include "platform/text.h"
 #include "tui.h"
 
-// --- app.toml --------------------------------------------------------------------------------------
+// The generated save (out/gen/save/save/save.h): the settings' struct spt_settings, and their enums
+// (enum spt_position, spt_border_type, spt_progress_bar_type, spt_progress_bar_position and
+// spt_ascii_cover_mode).
+#include "save/save.h"
 
-#define SPT_POSITIONS(X) X(spt_position_top, "Top") X(spt_position_bottom, "Bottom")
-DECL_CHOICE(spt_position, SPT_POSITIONS);
+// --- The settings ------------------------------------------------------------------------------------
 
-#define SPT_BORDER_TYPES(X)                                                                                            \
-    X(spt_border_hidden, "Hidden")                                                                                     \
-    X(spt_border_plain, "Plain")                                                                                       \
-    X(spt_border_rounded, "Rounded")                                                                                   \
-    X(spt_border_double, "Double")                                                                                     \
-    X(spt_border_thick, "Thick")
-DECL_CHOICE(spt_border_type, SPT_BORDER_TYPES);
-
-#define SPT_PROGRESS_BAR_TYPES(X) X(spt_progress_bar_line, "Line") X(spt_progress_bar_rectangle, "Rectangle")
-DECL_CHOICE(spt_progress_bar_type, SPT_PROGRESS_BAR_TYPES);
-
-#define SPT_PROGRESS_BAR_POSITIONS(X)                                                                                  \
-    X(spt_progress_bar_at_bottom, "Bottom")                                                                            \
-    X(spt_progress_bar_at_right, "Right")
-DECL_CHOICE(spt_progress_bar_position, SPT_PROGRESS_BAR_POSITIONS);
-
-// The ASCII cover beside the visualization: a pulse, still, or none.
-#define SPT_ASCII_COVER_MODES(X)                                                                                       \
-    X(spt_ascii_cover_pulse, "Pulse")                                                                                  \
-    X(spt_ascii_cover_still, "Still")                                                                                  \
-    X(spt_ascii_cover_off, "Off")
-DECL_CHOICE(spt_ascii_cover_mode, SPT_ASCII_COVER_MODES);
+// The ASCII cover's mode in the shared screen's JSON (ui_state.h): its words, "Pulse", "Still" and
+// "Off".
+extern const struct decl_type spt_ascii_cover_mode_decl;
 
 // Pulse, then still, then off, then pulse.
 enum spt_ascii_cover_mode spt_ascii_cover_next(enum spt_ascii_cover_mode mode);
 
-// A program run with arguments (a hook, or the client id's command).
-#define SPT_EXEC_FIELDS(X)                                                                                             \
-    X(string, command, "command")                                                                                      \
-    X(list(string), args, "args", .flags = DECL_DEFAULT)
-DECL_RECORD(spt_exec, SPT_EXEC_FIELDS);
+// The playback window's {metadata}, in order: a list, which a setting can't be (ix/language's
+// Settings hold one value each), so it is here, as Nelson's app.toml had it.
+extern const str spt_playback_metadata_fields[];
+extern const size_t spt_playback_metadata_field_count;
 
-// A playlist the session keeps, and the radio that refills it.
-#define SPT_KEPT_PLAYLIST_FIELDS(X)                                                                                    \
-    X(string, id, "id")                                                                                                \
-    X(opt(string), radio_from, "radio_from")                                                                           \
-    X(usize, buffer, "buffer", .flags = DECL_DEFAULT)
-DECL_RECORD(spt_kept_playlist, SPT_KEPT_PLAYLIST_FIELDS);
-
-#define SPT_LIBRARY_LAYOUT_FIELDS(X)                                                                                   \
-    X(u16, playlist_percent, "playlist_percent")                                                                       \
-    X(u16, album_percent, "album_percent")
-DECL_RECORD(spt_library_layout, SPT_LIBRARY_LAYOUT_FIELDS);
-
-#define SPT_LAYOUT_FIELDS(X)                                                                                           \
-    X(record(spt_library_layout), library, "library")                                                                  \
-    X(choice(spt_position), playback_window_position, "playback_window_position")                                      \
-    X(usize, playback_window_height, "playback_window_height")
-DECL_RECORD(spt_layout, SPT_LAYOUT_FIELDS);
-
-#define SPT_DEVICE_FIELDS(X)                                                                                           \
-    X(string, name, "name")                                                                                            \
-    X(string, device_type, "device_type")                                                                              \
-    X(u8, volume, "volume")                                                                                            \
-    X(u16, bitrate, "bitrate")                                                                                         \
-    X(bool, audio_cache, "audio_cache")                                                                                \
-    X(bool, normalization, "normalization")                                                                            \
-    X(bool, autoplay, "autoplay")
-DECL_RECORD(spt_device, SPT_DEVICE_FIELDS);
-
-// AppConfig as a PC's build has it (the cast, media-control and ascii-cover features), in its
-// order: the order app.toml is written in.
-#define SPT_APP_FIELDS(X)                                                                                              \
-    X(string, theme, "theme")                                                                                          \
-    X(string, client_id, "client_id")                                                                                  \
-    X(opt(record(spt_exec)), client_id_command, "client_id_command")                                                   \
-    X(string, login_redirect_uri, "login_redirect_uri")                                                                \
-    X(opt(string), log_folder, "log_folder")                                                                           \
-    X(opt(string), session_file, "session_file")                                                                       \
-    X(list(record(spt_kept_playlist)), kept_playlists, "kept_playlists")                                               \
-    X(opt(record(spt_exec)), player_event_hook_command, "player_event_hook_command")                                   \
-    X(string, playback_format, "playback_format")                                                                      \
-    X(list(string), playback_metadata_fields, "playback_metadata_fields")                                              \
-    X(usize, tracks_playback_limit, "tracks_playback_limit")                                                           \
-    X(usize, top_tracks_limit, "top_tracks_limit")                                                                     \
-    X(opt(string), proxy, "proxy")                                                                                     \
-    X(opt(u16), ap_port, "ap_port")                                                                                    \
-    X(u64, app_refresh_duration_in_ms, "app_refresh_duration_in_ms")                                                   \
-    X(u64, playback_refresh_duration_in_ms, "playback_refresh_duration_in_ms")                                         \
-    X(usize, page_size_in_rows, "page_size_in_rows")                                                                   \
-    X(string, play_icon, "play_icon")                                                                                  \
-    X(string, pause_icon, "pause_icon")                                                                                \
-    X(string, liked_icon, "liked_icon")                                                                                \
-    X(string, explicit_icon, "explicit_icon")                                                                          \
-    X(choice(spt_border_type), border_type, "border_type")                                                             \
-    X(choice(spt_progress_bar_type), progress_bar_type, "progress_bar_type")                                           \
-    X(choice(spt_progress_bar_position), progress_bar_position, "progress_bar_position")                               \
-    X(record(spt_layout), layout, "layout")                                                                            \
-    X(u8, genre_num, "genre_num")                                                                                      \
-    X(bool, enable_media_control, "enable_media_control")                                                              \
-    X(string, cast_server, "cast_server")                                                                              \
-    X(bool, enable_audio_visualization, "enable_audio_visualization")                                                  \
-    X(choice(spt_ascii_cover_mode), ascii_cover, "ascii_cover")                                                        \
-    X(bool, enable_cover_image_cache, "enable_cover_image_cache")                                                      \
-    X(record(spt_device), device, "device")                                                                            \
-    X(u16, seek_duration_secs, "seek_duration_secs")                                                                   \
-    X(bool, sort_artist_albums_by_type, "sort_artist_albums_by_type")                                                  \
-    X(u8, volume_scroll_step, "volume_scroll_step")                                                                    \
-    X(bool, enable_mouse_scroll_volume, "enable_mouse_scroll_volume")                                                  \
-    X(bool, custom_queue, "custom_queue")                                                                              \
-    X(bool, enable_relative_line_number, "enable_relative_line_number")
-DECL_RECORD(spt_app_config, SPT_APP_FIELDS);
-
-// The defaults (AppConfig::default), from a. config must own nothing yet.
-void spt_app_config_default(struct spt_app_config *config, struct allocator *a);
-void spt_app_config_drop(struct spt_app_config *config);
-
-// app.toml's text read onto the defaults as config_parser2 read it: keys left out keep their
-// defaults, nested tables (layout, device) merge key by key, lists are replaced whole, unknown keys
-// are skipped, and an optional value that can't be read is left out rather than failing. config
-// must own nothing yet; on failure it is left owning nothing.
-STATUS enum status spt_app_config_parse(str text, struct spt_app_config *config, struct allocator *a,
-                                        struct error *err);
-// The config as toml::to_string_pretty writes it: what a missing app.toml is written with.
-void spt_app_config_write(const struct spt_app_config *config, struct buf *out);
 // The layout's check: the library's two parts leave the third at least 1%.
-STATUS enum status spt_app_config_check(const struct spt_app_config *config, struct error *err);
-// app.toml in folder read (AppConfig::new): written with the defaults when it's missing, then
-// checked.
-STATUS enum status spt_app_config_load(str folder, struct spt_app_config *config, struct allocator *a,
-                                       struct error *err);
-// --config-override KEY=VALUE: key is a dotted path ("layout.playback_window_height"), value is
-// read as a TOML value, or as a string when it isn't one; the config is then read again whole.
-STATUS enum status spt_app_config_override(struct spt_app_config *config, str key, str value, struct allocator *a,
-                                           struct error *err);
+STATUS enum status spt_settings_check(const struct spt_settings *settings, struct error *err);
 
-// --- keymap.toml -------------------------------------------------------------------------------------
+// --- The keymaps -----------------------------------------------------------------------------------------
 
-// A key sequence as keymap.toml has it: a string ("g g").
+// A key sequence, as the keymaps' records hold it.
 extern const struct decl_type spt_key_sequence_decl;
 
 #define SPT_KEYMAP_FIELDS(X)                                                                                           \
@@ -165,14 +58,6 @@ DECL_RECORD(spt_keymap_config, SPT_KEYMAP_CONFIG_FIELDS);
 // The default keymaps and actions. config must own nothing yet.
 void spt_keymap_config_default(struct spt_keymap_config *config, struct allocator *a);
 void spt_keymap_config_drop(struct spt_keymap_config *config);
-// keymap.toml's text over the defaults: its keymaps first, then each default whose key sequence it
-// doesn't map (the same for actions).
-STATUS enum status spt_keymap_config_parse(str text, struct spt_keymap_config *config, struct error *err);
-// keymap.toml in folder; a file that can't be opened leaves the defaults, with *warning set to
-// the warning the Rust logged.
-STATUS enum status spt_keymap_config_load(str folder, struct spt_keymap_config *config, struct buf *warning,
-                                          struct allocator *a, struct error *err);
-
 // Whether any keymap or action's sequence starts with prefix.
 bool spt_keymap_has_prefix(const struct spt_keymap_config *config, const struct spt_key_sequence *prefix);
 // The command mapped to seq, ignoring None; false when there's none.
@@ -184,7 +69,7 @@ bool spt_keymap_find_action(const struct spt_keymap_config *config, const struct
 // "<keys> -> <command's Debug>: <desc>", appended to out (Keymap's Display).
 void spt_keymap_write(struct buf *out, const struct spt_keymap *keymap);
 
-// --- theme.toml --------------------------------------------------------------------------------------
+// --- The themes -------------------------------------------------------------------------------------------
 
 // A palette's colour: any colour ratatui reads ("red", "#ff0000", "42").
 struct spt_palette_color {
@@ -323,12 +208,6 @@ DECL_RECORD(spt_theme_config, SPT_THEME_CONFIG_FIELDS);
 // The one default theme, "default". config must own nothing yet.
 void spt_theme_config_default(struct spt_theme_config *config, struct allocator *a);
 void spt_theme_config_drop(struct spt_theme_config *config);
-// theme.toml's text: each theme added after the default unless one by its name is already there.
-STATUS enum status spt_theme_config_parse(str text, struct spt_theme_config *config, struct error *err);
-// theme.toml in folder; a file that can't be opened leaves the default, with *warning set to the
-// warning the Rust logged.
-STATUS enum status spt_theme_config_load(str folder, struct spt_theme_config *config, struct buf *warning,
-                                         struct allocator *a, struct error *err);
 // The theme named name, or nullptr.
 const struct spt_theme *spt_theme_find(const struct spt_theme_config *config, str name);
 
@@ -345,21 +224,21 @@ bool spt_theme_visualization(const struct spt_theme *theme, struct tui_color *lo
 // --- The configs together (Configs) -----------------------------------------------------------------
 
 struct spt_configs {
-    struct spt_app_config app;
+    struct allocator *a;
+    struct spt_settings app; // its strings its own, from a
     struct spt_keymap_config keymap;
     struct spt_theme_config theme;
-    struct buf config_folder;
     struct buf cache_folder;
 };
 
 // The folder the session's files are in: session_file's folder, else the cache folder.
 str spt_session_folder(const struct spt_configs *configs);
 
-// The three files in config_folder, with the folders (Configs::new): app.toml written with the
-// defaults when it's missing, keymap.toml's and theme.toml's warnings (a file that can't be opened)
-// pushed onto warnings. On failure configs owns nothing.
-STATUS enum status spt_configs_load(struct spt_configs *configs, str config_folder, str cache_folder,
-                                    struct platform_buf_list *warnings, struct allocator *a, struct error *err);
+// The configs: the settings in force (saved's changes over the defaults, saved nullptr for none),
+// checked, and the default keymaps and themes, with the cache folder. On failure configs owns
+// nothing.
+STATUS enum status spt_configs_load(struct spt_configs *configs, const struct spt_settings *saved, str cache_folder,
+                                    struct allocator *a, struct error *err);
 void spt_configs_drop(struct spt_configs *configs);
 
 #endif

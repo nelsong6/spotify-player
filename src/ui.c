@@ -1,6 +1,7 @@
 // The screen (ui/mod.rs and ui/utils.rs): the order its windows are drawn in, and the parts they are
 // drawn with.
 #include "ui.h"
+#include "base/utf8.h"
 
 #include "key.h"
 #include "screen_pc.h"
@@ -134,7 +135,7 @@ void spt_ui_screen_text(const struct tui_buffer *b, struct platform_buf_list *ou
         str s = buf_str(&row);
         for (size_t at = 0; at < s.len;) {
             size_t size = 0;
-            uint32_t c = spt_utf8_first(str_slice(s, at, s.len - at), &size);
+            uint32_t c = utf8_decode(s, at, &size);
             at += size > 0 ? size : 1;
             if (!ui_is_space(c)) end = at;
         }

@@ -159,14 +159,23 @@ static void fake_run(void *arg) {
     }
 }
 
-static void fake_start(void) {
+// The relay on port (0 for any free one): false, with nothing started, when port is in use.
+static bool fake_start_at(uint16_t port) {
     fake = (struct fake){0};
-    platform_mutex_init(&fake.lock);
-    buf_init(&fake.log, alloc_heap());
     bool in_use = false;
     struct error err;
-    CHECK(platform_tcp_listen(0, &fake.listener, &fake.port, &in_use, &err) == status_ok);
+    if (platform_tcp_listen(port, &fake.listener, &fake.port, &in_use, &err) != status_ok) {
+        CHECK(in_use);
+        return false;
+    }
+    platform_mutex_init(&fake.lock);
+    buf_init(&fake.log, alloc_heap());
     CHECK(platform_thread_start(fake_run, nullptr, 0, "fake relay", &fake.thread, &err) == status_ok);
+    return true;
+}
+
+[[maybe_unused]] static void fake_start(void) {
+    CHECK(fake_start_at(0));
 }
 
 static void fake_stop(void) {
@@ -186,7 +195,7 @@ static void fake_routes(const struct route *routes, size_t count) {
 }
 
 // What came since the last fake_routes or fake_log, as one text.
-static bool fake_log_is(const char *expected) {
+[[maybe_unused]] static bool fake_log_is(const char *expected) {
     platform_mutex_lock(&fake.lock);
     bool same = str_eq(buf_str(&fake.log), str_from(expected));
     if (!same) (void)fprintf(stderr, "requests:\n%.*s---- expected:\n%s----\n", (int)fake.log.len, fake.log.ptr,

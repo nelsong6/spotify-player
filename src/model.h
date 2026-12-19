@@ -324,10 +324,6 @@ bool spt_show_from_api(struct yyjson_val *show, struct spt_show *out, struct all
 // A SimplifiedEpisode, or a FullEpisode (with its show).
 bool spt_episode_from_api(struct yyjson_val *episode, struct spt_episode *out, struct allocator *a);
 bool spt_category_from_api(struct yyjson_val *category, struct spt_category *out, struct allocator *a);
-
-// An RFC 3339 time ("2024-05-01T10:20:30Z", with an offset or fraction too) in seconds since the
-// epoch; false when it isn't one.
-bool spt_rfc3339_seconds(str text, int64_t *out);
 // A playlist description without its HTML: tags dropped, entities decoded.
 void spt_strip_html(struct buf *out, str html);
 
