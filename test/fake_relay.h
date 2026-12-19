@@ -1,5 +1,5 @@
 // The recorded relay the tests talk to, on a loopback port: each request the client sends is
-// written down and answered from a table of synthetic answers. Nothing calls Spotify.
+// answered from a table of synthetic answers. Nothing calls Spotify.
 #ifndef SPT_TEST_FAKE_RELAY_H
 #define SPT_TEST_FAKE_RELAY_H
 
@@ -28,8 +28,6 @@ struct fake {
     struct route routes[MAX_ROUTES];
     size_t route_count;
     const char *key; // the key the relay takes; another is answered 401
-    // What came, a line a request: "METHOD target [key] <content-length> body\n".
-    struct buf log;
 };
 
 static struct fake fake;
@@ -108,7 +106,6 @@ static void fake_serve(struct platform_stream s) {
         buf_put(&in, (str){chunk, got});
     }
     head = str_slice(buf_str(&in), 0, head_end);
-    str body = str_slice(buf_str(&in), head_end + 4, length);
     str request_line = str_slice(head, 0, str_find(head, STR("\r\n")));
     // "GET /v1/me/ HTTP/1.1" without its version
     size_t last_space = request_line.len;
@@ -117,9 +114,6 @@ static void fake_serve(struct platform_stream s) {
     str key = header_of(head, "x-spt-key");
 
     platform_mutex_lock(&fake.lock);
-    buf_format(&fake.log, "%.*s [%.*s] %.*s %.*s\n", (int)request.len, request.ptr, (int)key.len, key.ptr,
-               (int)(length_text.len > 0 ? length_text.len : 1), length_text.len > 0 ? length_text.ptr : "-",
-               (int)body.len, body.ptr);
     int status = 404;
     const char *answer = "";
     if (fake.key != nullptr && !str_eq(key, str_from(fake.key))) {
@@ -169,20 +163,14 @@ static bool fake_start_at(uint16_t port) {
         return false;
     }
     platform_mutex_init(&fake.lock);
-    buf_init(&fake.log, alloc_heap());
     CHECK(platform_thread_start(fake_run, nullptr, 0, "fake relay", &fake.thread, &err) == status_ok);
     return true;
-}
-
-[[maybe_unused]] static void fake_start(void) {
-    CHECK(fake_start_at(0));
 }
 
 static void fake_stop(void) {
     platform_tcp_listener_stop(&fake.listener);
     platform_thread_join(fake.thread);
     platform_tcp_listener_close(&fake.listener);
-    buf_drop(&fake.log);
 }
 
 // The answers, from now on.
@@ -190,19 +178,7 @@ static void fake_routes(const struct route *routes, size_t count) {
     platform_mutex_lock(&fake.lock);
     for (size_t i = 0; i < count; i++) fake.routes[i] = routes[i];
     fake.route_count = count;
-    buf_clear(&fake.log);
     platform_mutex_unlock(&fake.lock);
-}
-
-// What came since the last fake_routes or fake_log, as one text.
-[[maybe_unused]] static bool fake_log_is(const char *expected) {
-    platform_mutex_lock(&fake.lock);
-    bool same = str_eq(buf_str(&fake.log), str_from(expected));
-    if (!same) (void)fprintf(stderr, "requests:\n%.*s---- expected:\n%s----\n", (int)fake.log.len, fake.log.ptr,
-                             expected);
-    buf_clear(&fake.log);
-    platform_mutex_unlock(&fake.lock);
-    return same;
 }
 
 #define ROUTES(...)                                                                                                    \
