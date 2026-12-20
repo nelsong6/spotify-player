@@ -67,7 +67,7 @@ STATUS enum status spt_app_start(struct spt_app *app, struct error *err);
 STATUS enum status spt_app_attach(struct spt_app *app, struct error *err);
 
 // Opens spt's save (in the world's saves folder, or at path when it isn't empty) and, with restore
-// (--restore), takes it into the state; from then on the loop writes it after each event that
+// (in the world, when the save says spt was open), takes it into the state; from then on the loop writes it after each event that
 // changes it, and spt_app_drop closes it.
 STATUS enum status spt_app_save(struct spt_app *app, str path, bool restore, struct error *err);
 

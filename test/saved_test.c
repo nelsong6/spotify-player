@@ -1,6 +1,6 @@
 // spt's save (saved.c, ORD-713): ix/save's kit on it (every field, save -> restore -> save the same
 // bytes, every kept save restored), a restore that never fails (a theme that is gone), the
-// checkpoint: written as the state changes, read back by --restore, and saying to entry whether spt
+// checkpoint: written as the state changes, read back by a restore, and saying whether spt
 // was open; and the settings in it: Nelson's values as the defaults, a change kept, kept through
 // the checkpoint, and read by a subcommand beside the open spt that holds the save.
 #include "check.h"
@@ -141,7 +141,7 @@ static void the_checkpoint(void) {
     struct buf path = save_path();
     struct error err;
 
-    // none yet: spt wasn't open, and --restore opens as configured, writing spt open
+    // none yet: spt wasn't open, and a restore opens as configured, writing spt open
     bool open = true;
     CHECK(spt_saved_open(buf_str(&path), &open, heap, &err) == status_ok && !open);
     struct spt_saving saving;
@@ -152,7 +152,7 @@ static void the_checkpoint(void) {
     CHECK(spt_saved_open(buf_str(&path), &open, heap, &err) == status_ok && open);
 
     // another theme and the mouse left to the terminal, then a release or a crash: entry starts it
-    // again, and --restore brings both back
+    // again, and a restore brings both back
     CHECK(spt_saving_open(&saving, buf_str(&path), false, &state, heap, &err) == status_ok);
     state.ui.theme = &configs.theme.themes.items[1];
     state.ui.mouse_capture = false;
@@ -170,7 +170,7 @@ static void the_checkpoint(void) {
     spt_saving_close(&saving);
     CHECK(spt_saved_open(buf_str(&path), &open, heap, &err) == status_ok && !open);
 
-    // without --restore, the configured theme and mouse stand
+    // without a restore, the configured theme and mouse stand
     state.ui.theme = &configs.theme.themes.items[0];
     state.ui.mouse_capture = true;
     state.ui.is_running = true;

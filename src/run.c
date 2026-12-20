@@ -108,9 +108,10 @@ static void run_release(struct lang_world *w, struct one_copy_lock *lock) {
     else atomic_store(&run_world_open, false);
 }
 
-// Whether the world's run restores: asked (--restore), or its save says spt was open.
-static bool run_restores(bool restore, struct lang_world *w, str path) {
-    if (restore || w == nullptr) return restore;
+// Whether the run restores: in the world, when its save says spt was open (a release, a crash or a move started it
+// again).
+static bool run_restores(struct lang_world *w, str path) {
+    if (w == nullptr) return false;
     bool open = false;
     struct error err;
     if (spt_saved_open(path, &open, alloc_heap(), &err) != status_ok) {
@@ -122,7 +123,7 @@ static bool run_restores(bool restore, struct lang_world *w, str path) {
 
 // run_app with the configs: the app started, attached and run until it stops. w is its World in
 // the world (nullptr in a process of its own), places the world's run's.
-static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs, bool restore, struct lang_world *w,
+static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs, struct lang_world *w,
                    const struct spt_run_places *places) {
     struct one_copy_lock lock;
     if (!run_claim_here(hooks, w, &lock)) return 1;
@@ -144,7 +145,7 @@ static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs
         spt_app_init(&app, configs, alloc_heap());
     }
     str path = places != nullptr ? places->save : STR("");
-    if (spt_app_save(&app, path, run_restores(restore, w, path), &err) != status_ok) {
+    if (spt_app_save(&app, path, run_restores(w, path), &err) != status_ok) {
         spt_log(spt_log_error, "Failed to open the save: %s", err.text);
     }
     enum status s = spt_app_start(&app, &err);
@@ -180,21 +181,11 @@ STATUS static enum status run_folders(const struct spt_cli_line *line, struct er
 // spt_run, or spt_run_world with w and places.
 static int run_main(size_t count, const str *args, struct spt_run_hooks hooks, struct lang_world *w,
                     const struct spt_run_places *places) {
-    // entry's --restore, wherever it is, isn't clap's
-    bool restore = false;
-    str *kept = ALLOC(alloc_heap(), str, count > 0 ? count : 1);
-    size_t kept_count = 0;
-    for (size_t i = 0; i < count; i++) {
-        if (str_eq(args[i], STR("--restore"))) restore = true;
-        else kept[kept_count++] = args[i];
-    }
     struct spt_cli_line line;
     struct error err;
     int code = 0;
-    if (spt_cli_parse(kept_count, kept, &line, alloc_heap(), &err) != status_ok) {
-        code = run_failed(hooks, error_text(&err));
-        ALLOC_DROP(alloc_heap(), kept, count > 0 ? count : 1);
-        return code;
+    if (spt_cli_parse(count, args, &line, alloc_heap(), &err) != status_ok) {
+        return run_failed(hooks, error_text(&err));
     }
     struct spt_configs configs = {0};
     bool loaded = false;
@@ -224,12 +215,11 @@ static int run_main(size_t count, const str *args, struct spt_run_hooks hooks, s
             }
             spt_cli_output_drop(&out);
         } else {
-            code = run_app(hooks, &configs, restore, w, places);
+            code = run_app(hooks, &configs, w, places);
         }
     }
     if (loaded) spt_configs_drop(&configs);
     spt_cli_line_drop(&line);
-    ALLOC_DROP(alloc_heap(), kept, count > 0 ? count : 1);
     return code;
 }
 
@@ -259,6 +249,16 @@ static void run_process_write(void *ctx, bool to_stderr, str text) {
     struct error err;
     // stdout or stderr gone: there's nowhere left to say so
     (void)(to_stderr ? platform_stderr_write(text, &err) : platform_stdout_write(text, &err));
+}
+
+int spt_world_typed(const struct lang_app_run *run, struct lang_world *w) {
+    if (lang_app_run_get_spotify_player_window(run) == nullptr) {
+        struct error err;
+        (void)platform_stderr_write(STR("spt: not a run of spotify-player's\n"), &err);
+        return 2;
+    }
+    // Its window's app, with no words: the app as a command line of none starts it.
+    return spt_world_app(nullptr, 0, w);
 }
 
 int spt_world_app(const str *args, size_t count, struct lang_world *w) {

@@ -14,8 +14,8 @@
 // spt's name in the world's app table.
 #define SPT_APP "spt"
 
-// spt's one entry in the world's app table, for both of its faces (lib.rs's run): args are the count
-// words after its name, as spt's command line takes them (a subcommand, -C, --restore).
+// spt's entry in the world's app table for a person's words, for both of its faces (lib.rs's run): args are the count
+// words after its name, as spt's command line takes them (a subcommand, -C).
 // - In the one process (entry started it on a thread whose World is w: lang_world_current() == w),
 //   the app draws in a native pane on w until `q`, or until entry stops it by closing w. What it
 //   would print goes to the world's log.
@@ -25,5 +25,10 @@
 // Its exit code: 0; 1 with why said (in the world, a second spt or no native pane among the
 // reasons); 2 for a command line that doesn't parse.
 int spt_world_app(const str *args, size_t count, struct lang_world *w);
+// spt's typed entry (kb ix-names-concepts-not-words): run, a SpotifyPlayerWindow, is the app in the pane of its window,
+// the system session's spotify, as the world starts it there and a relaunch, a move and the session set bring it back;
+// in the world as its save left it when the save says it was open. As spt_world_app with no words; 2 for a run that
+// isn't spotify-player's.
+int spt_world_typed(const struct lang_app_run *run, struct lang_world *w);
 
 #endif

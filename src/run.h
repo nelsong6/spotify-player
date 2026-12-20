@@ -9,12 +9,11 @@
 // file of spt's own; its one copy is one in the process, not one-copy's file lock, which the old
 // build holds while a move starts spt again in the new one; and it draws in a native pane on its
 // World, which it never takes from ix.exe's console. It restores its save when the save says spt
-// was open (its last run ended by a move, a crash or the host, not by `q`), since entry starts a
-// pane's app again with its own words.
+// was open (its last run ended by a move, a crash or the host, not by `q`), since the world starts its
+// window's pane again with its run, typed (spt_world_typed).
 //
-// Not as the Rust: the session subcommand is spt-session's (out of this port); "--restore" (entry's
-// word for an app the world opens again) takes the app's save into it; world.rs and release.rs are
-// gone, the world's move replacing them.
+// Not as the Rust: the session subcommand is spt-session's (out of this port); world.rs and release.rs
+// are gone, the world's move replacing them.
 #ifndef SPT_RUN_H
 #define SPT_RUN_H
 

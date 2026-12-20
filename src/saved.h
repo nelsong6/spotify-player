@@ -1,8 +1,8 @@
 // spotify-player's save (ORD-713, kb c-world-app-save-in-the-language), declared in gen/save/ and
 // kept by ix/save in spt's mapped file: whether spt was open, the theme chosen this run, and the
 // mouse left to the terminal. It is written at a stopping spot after one of them changes, never on a
-// timer, and flushed at a clean end. Entry asks it whether spt was open (spt_saved_open) and starts
-// it with --restore, which reads it back. The page shown is the shared screen's, which the session
+// timer, and flushed at a clean end. In the world spt asks it whether it was open (spt_saved_open) as
+// it starts, and reads it back if so. The page shown is the shared screen's, which the session
 // hands back (gen/save/save.proto says why).
 #ifndef SPT_SAVED_H
 #define SPT_SAVED_H
