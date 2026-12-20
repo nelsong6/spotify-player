@@ -116,12 +116,6 @@ void spt_ui_format_genres(struct buf *out, const struct spt_genres *genres, uint
     }
 }
 
-// Whether a code point is white space as Rust's char::is_whitespace has it.
-static bool ui_is_space(uint32_t c) {
-    return (c >= 0x09 && c <= 0x0D) || c == 0x20 || c == 0x85 || c == 0xA0 || c == 0x1680 ||
-           (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
-}
-
 void spt_ui_screen_text(const struct tui_buffer *b, struct platform_buf_list *out) {
     struct buf row;
     buf_init(&row, out->a);
@@ -137,7 +131,7 @@ void spt_ui_screen_text(const struct tui_buffer *b, struct platform_buf_list *ou
             size_t size = 0;
             uint32_t c = utf8_decode(s, at, &size);
             at += size > 0 ? size : 1;
-            if (!ui_is_space(c)) end = at;
+            if (!utf8_is_space(c)) end = at;
         }
         platform_buf_list_push(out, str_slice(s, 0, end));
     }
