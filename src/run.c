@@ -37,24 +37,6 @@ void spt_run_log_name(int64_t local_secs, struct buf *out) {
     date_format(out, (struct date_moment){.unix = local_secs}, "spotify-player-06-01-02-15-04.log");
 }
 
-// The folder one-copy's lock file goes in on macOS and Linux: the runtime folder when it is one,
-// else the cache's (XDG_CACHE_HOME when it is absolute, else ~/.cache), as one-copy's Rust chose it.
-static void run_lock_folder(struct buf *out) {
-#ifdef _WIN32
-    (void)out;
-#else
-    if (platform_env(platform_env_xdg_runtime, out) && out->len > 0 && platform_is_dir(buf_str(out))) return;
-    buf_clear(out);
-    if (platform_env(platform_env_xdg_cache, out) && platform_path_is_absolute(buf_str(out))) return;
-    buf_clear(out);
-    struct buf home;
-    buf_init(&home, alloc_heap());
-    (void)platform_env(platform_env_home, &home);
-    platform_path_join(out, buf_str(&home), STR(".cache"));
-    buf_drop(&home);
-#endif
-}
-
 // One terminal UI at a time (FP-17): false when another copy holds it, said on stderr. A lock that
 // can't be checked is said and the app starts anyway, as one_copy::claim_or_exit did.
 static bool run_claim(struct spt_run_hooks hooks, struct one_copy_lock *lock) {
@@ -62,7 +44,18 @@ static bool run_claim(struct spt_run_hooks hooks, struct one_copy_lock *lock) {
     buf_init(&scope, alloc_heap());
     buf_init(&folder, alloc_heap());
     (void)platform_env(platform_env_one_copy_scope, &scope);
-    run_lock_folder(&folder);
+    // The environment one-copy chooses its folder from, which one-copy doesn't read itself.
+    struct buf runtime, cache, home;
+    buf_init(&runtime, alloc_heap());
+    buf_init(&cache, alloc_heap());
+    buf_init(&home, alloc_heap());
+    (void)platform_env(platform_env_xdg_runtime, &runtime);
+    (void)platform_env(platform_env_xdg_cache, &cache);
+    (void)platform_env(platform_env_home, &home);
+    one_copy_folder(&folder, buf_str(&runtime), buf_str(&cache), buf_str(&home));
+    buf_drop(&home);
+    buf_drop(&cache);
+    buf_drop(&runtime);
     enum one_copy_why why = one_copy_os;
     struct error err;
     struct one_copy_place place = {.scope = buf_str(&scope), .folder = buf_str(&folder)};
