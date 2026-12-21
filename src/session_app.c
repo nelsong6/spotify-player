@@ -6,13 +6,23 @@
 // session started and stopped, the lease released), Spirc's (librespot_spirc_run), and the player events' thread
 // (the plays reported and recorded, the quiet moments told to the control thread). Nothing polls.
 //
-// Not here yet (the report's "What P13 needs" and P12's own list): the session's Web API calls (rspotify's PKCE
-// client), follow.rs and the play-along player, keeper.rs's kept playlists, last_session (state/session.rs) and the
-// volume kept (save_volume), and the user attributes (P11b's finding 2).
+// The last session (last_session.c) follows the lease as a record: the holder records where its player is as each
+// play, pause, seek and song's end is told, before the quiet moment that hands the lease over is; the PC that takes
+// the lease loads it into Spirc, at the same track and place, playing or paused as it was. Once a run stops, what
+// its shutdown's pause says is not recorded, so the place stays the one it was handed over at.
+//
+// Following Spotify (follow.c): the cluster Spotify pushes to the dealer is read by a thread of its own, which
+// follows it as follow.rs does, moves the radio's place on when Spotify plays inside it while followed, and sets a
+// second player playing along with a followed device, into the same sink; the radio's own player starting stops it.
+//
+// Not here yet (the P12b report's "What P13 needs"): the session's Web API calls (rspotify's PKCE client),
+// keeper.rs's kept playlists, and the volume kept (save_volume).
 #include "session_app.h"
 
 #include "base/codec.h"
+#include "follow.h"
 #include "history.h"
+#include "last_session.h"
 #include "house.h"
 #include "platform/core.h"
 #include "platform/thread.h"
@@ -169,6 +179,17 @@ struct app_run {
     struct spt_play_report_post post;
     struct spt_play_report report;
     struct spt_history history;
+    // The last session's place, the events thread's: the state last recorded, and the item's URI.
+    enum spt_rec_session_state place_state;
+    struct buf place_uri;
+    bool ending; // under the app's lock: the run is stopping, so nothing more is recorded
+    // Following Spotify (follow.c), under the app's lock: what the cluster says plays, and the player playing along
+    // with another device. The cluster's updates come in a queue of their own, read by a thread of their own.
+    struct spt_follow follow;
+    struct spt_along along;
+    struct librespot_player *along_player;
+    struct platform_queue *cluster;
+    struct platform_thread *follow_thread;
 };
 
 struct spt_session_app {
@@ -239,10 +260,48 @@ static void app_events_run(void *arg) {
         struct strs heard;
         strs_init(&heard, &arena.allocator);
         bool known = app_heard(app, &heard, &arena);
-        // what the playback plays from comes with the Web API's playback (not here yet): none said
-        const struct spt_history_describe describe = {.heard_by = heard.items, .heard_count = heard.len};
-        spt_play_report_handle(&r->report, &e, STR(""));
+        // what the playback plays from, its continue mode and its radio: the last session's, when the song is its
+        struct spt_history_describe describe = {.heard_by = heard.items, .heard_count = heard.len};
+        struct spt_rec_last_session saved;
+        uint64_t version = 0;
+        struct error why;
+        if (spt_rec_last_session_get(app->host, &arena.allocator, STR(SPT_LAST_SESSION_KEY), &saved, &version, &why) ==
+                status_ok &&
+            version != 0) {
+            struct buf track;
+            buf_init(&track, &arena.allocator);
+            librespot_spotify_uri_write(&e.track_id, &track);
+            if (spt_last_session_holds(&saved, buf_str(&track))) {
+                spt_last_session_describe(&saved, buf_str(&track), &describe);
+            }
+        }
+        platform_mutex_lock(&app->lock);
+        describe.following = r->follow.following;
+        // radio_started: the radio's own player started, so the one playing along stops at once
+        const bool along = e.kind == librespot_player_playing && r->along.active;
+        if (along) {
+            spt_along_stopped(&r->along);
+        }
+        platform_mutex_unlock(&app->lock);
+        if (along) {
+            librespot_player_stop(r->along_player);
+        }
+        spt_play_report_handle(&r->report, &e, describe.context_uri);
         spt_history_handle(&r->history, &e, &describe);
+        // where the session is, recorded (and waited for) before a quiet moment can hand the lease over
+        struct spt_last_place place;
+        if (spt_last_place_of(&e, r->place_state, &r->place_uri, &place)) {
+            platform_mutex_lock(&app->lock);
+            const bool ending = r->ending;
+            platform_mutex_unlock(&app->lock);
+            struct error err;
+            if (!ending) {
+                r->place_state = place.state;
+                if (spt_last_session_record_place(app->host, &arena.allocator, &place, &err) != status_ok) {
+                    spt_log(spt_log_warn, "The last session's place wasn't recorded: %s", error_text(&err).ptr);
+                }
+            }
+        }
         bool quiet = false;
         if (spt_session_quiet_of(&e, &quiet)) {
             platform_mutex_lock(&app->lock);
@@ -259,6 +318,83 @@ static void app_events_run(void *arg) {
     }
 }
 
+// What a play-along step says, done to the player playing along.
+static void app_along_do(struct app_run *r, const struct spt_along_do *d) {
+    if (d->stop) {
+        librespot_player_stop(r->along_player);
+    }
+    if (d->load) {
+        struct librespot_spotify_uri track;
+        struct error err;
+        if (librespot_spotify_uri_read(d->track_uri, &track, &err) != status_ok) {
+            spt_log(spt_log_warn, "Can't play along with %.*s: %s", (int)d->track_uri.len, d->track_uri.ptr,
+                    error_text(&err).ptr);
+            librespot_player_stop(r->along_player);
+            spt_along_stopped(&r->along);
+            return;
+        }
+        librespot_player_load(r->along_player, &track, d->play, d->position_ms);
+        return;
+    }
+    if (d->seek) {
+        librespot_player_seek(r->along_player, d->position_ms);
+    }
+    if (d->play) {
+        librespot_player_play(r->along_player);
+    }
+    if (d->pause) {
+        librespot_player_pause(r->along_player);
+    }
+}
+
+// follow.rs's watch and play_along: each cluster Spotify pushes, followed, the radio's place moved on when Spotify
+// plays inside it while the session follows, and the player playing along set to the followed device.
+static void app_follow_run(void *arg) {
+    struct app_run *r = arg;
+    struct spt_session_app *app = r->app;
+    struct librespot_dealer_item it;
+    while (platform_queue_recv(r->cluster, &it)) {
+        if (it.message != nullptr) {
+            struct alloc_arena arena;
+            alloc_arena_init(&arena, app->a);
+            struct librespot_cluster_view v;
+            bool plays = false;
+            struct error err;
+            if (librespot_cluster_read(it.message, &arena.allocator, &v, &plays, &err) != status_ok) {
+                spt_log(spt_log_warn, "Failed to read Spotify's connect state: %s", error_text(&err).ptr);
+            } else if (plays) {
+                struct spt_rec_last_session saved;
+                uint64_t version = 0;
+                const bool have = spt_rec_last_session_get(app->host, &arena.allocator, STR(SPT_LAST_SESSION_KEY),
+                                                           &saved, &version, &err) == status_ok &&
+                                  version != 0;
+                const int64_t now = platform_unix_ms();
+                struct spt_last_place place;
+                struct spt_along_do d;
+                platform_mutex_lock(&app->lock);
+                const bool record = spt_follow_handle(&r->follow, &v, buf_str(&app->device_name),
+                                                      have ? &saved : nullptr, now, &place) &&
+                                    !r->ending;
+                if (record) {
+                    place.current_uri = alloc_str(&arena.allocator, place.current_uri);
+                }
+                spt_along_step(&r->along, &r->follow, buf_str(&app->device_name), now, &d);
+                if (d.load) {
+                    d.track_uri = alloc_str(&arena.allocator, d.track_uri);
+                }
+                platform_mutex_unlock(&app->lock);
+                if (record && spt_last_session_record_place(app->host, &arena.allocator, &place, &err) != status_ok) {
+                    spt_log(spt_log_warn, "The radio's place wasn't moved on: %s", error_text(&err).ptr);
+                }
+                app_along_do(r, &d);
+            }
+            alloc_arena_finish(&arena);
+        }
+        librespot_dealer_message_free(it.message);
+        librespot_dealer_request_free(it.request);
+    }
+}
+
 static void app_spirc_run(void *arg) {
     struct app_run *r = arg;
     librespot_spirc_run(r->spirc);
@@ -271,8 +407,18 @@ static void app_volume_kept(void *ctx, uint16_t volume) {
 }
 
 static void app_run_free(struct app_run *r) {
+    if (r->cluster != nullptr) {
+        platform_queue_close(r->cluster); // the dealer sends no more: the follow thread ends once it is empty
+        if (r->follow_thread != nullptr) {
+            platform_thread_join(r->follow_thread);
+        }
+        platform_queue_unref(r->cluster);
+    }
     if (r->spirc != nullptr) {
         librespot_spirc_free(r->spirc);
+    }
+    if (r->along_player != nullptr) {
+        librespot_player_free(r->along_player);
     }
     if (r->player != nullptr) {
         librespot_player_free(r->player); // closes the events' queue: their thread ends
@@ -302,9 +448,42 @@ static void app_run_free(struct app_run *r) {
     }
     spt_history_drop(&r->history);
     spt_play_report_drop(&r->report);
+    spt_along_drop(&r->along);
+    spt_follow_drop(&r->follow);
+    buf_drop(&r->place_uri);
     buf_drop(&r->session_id);
     buf_drop(&r->device_id);
     ALLOC_DROP(r->app->a, r, 1);
+}
+
+// The last session, loaded into Spirc where the PC before left it (restore_session, at each lease taken): the same
+// track and place, playing or paused as it was, and on to the next song when its own had played out.
+static void app_resume(struct spt_session_app *app, struct app_run *r) {
+    struct spt_rec_last_session saved;
+    uint64_t version = 0;
+    struct error err;
+    if (spt_rec_last_session_get(app->host, app->a, STR(SPT_LAST_SESSION_KEY), &saved, &version, &err) != status_ok) {
+        spt_log(spt_log_warn, "The last session couldn't be read, so nothing resumes: %s", error_text(&err).ptr);
+        return;
+    }
+    struct librespot_load_request load;
+    bool then_next = false;
+    if (version != 0 && spt_last_session_resume(&saved, &load, &then_next)) {
+        const str at = saved.has_current_uri ? saved.current_uri : STR("its start");
+        spt_log(spt_log_info, "Resuming the last session at %.*s, %u ms, %s", (int)at.len, at.ptr, (unsigned)load.seek_to,
+                then_next ? "on to the next song" : load.start_playing ? "playing" : "paused");
+        r->place_state = saved.state;
+        enum status st = librespot_spirc_command(r->spirc, &(struct librespot_spirc_order){.kind = librespot_spirc_load,
+                                                                                         .load = &load},
+                                                 &err);
+        if (st == status_ok && then_next) {
+            st = librespot_spirc_command(r->spirc, &(struct librespot_spirc_order){.kind = librespot_spirc_next}, &err);
+        }
+        if (st != status_ok) {
+            spt_log(spt_log_warn, "The last session wasn't resumed: %s", error_text(&err).ptr);
+        }
+    }
+    spt_rec_last_session_clear(app->a, &saved);
 }
 
 // lib.rs's start_app, session half, and new_connection: signed in, and playing as the Connect device.
@@ -314,6 +493,9 @@ STATUS static enum status app_run_start(struct spt_session_app *app, struct app_
     r->app = app;
     buf_init(&r->device_id, a);
     buf_init(&r->session_id, a);
+    buf_init(&r->place_uri, a);
+    spt_follow_init(&r->follow, a);
+    spt_along_init(&r->along, a);
     app_random_hex(&r->device_id);
     app_random_hex(&r->session_id);
     spt_history_init(&r->history, a, app->host, buf_str(&app->release));
@@ -425,6 +607,22 @@ STATUS static enum status app_run_start(struct spt_session_app *app, struct app_
         result = librespot_spirc_new(&spirc, &r->spirc, err);
     }
     if (result == status_ok) {
+        app_resume(app, r); // queued for Spirc's loop, before the threads that read the place start
+        // the player playing along with a followed device, into the same sink (only one of them plays at a time)
+        const struct librespot_player_config along = {.session = r->session,
+                                                      .http = r->http,
+                                                      .bitrate = librespot_bitrate_320,
+                                                      .mixer = &r->mixer,
+                                                      .sink = app->config.sink,
+                                                      .a = a};
+        r->along_player = librespot_player_new(&along);
+        r->cluster = platform_queue_new(a, sizeof(struct librespot_dealer_item));
+        result = librespot_dealer_listen_for(r->dealer, STR("hm://connect-state/v1/cluster"), r->cluster, 0, err);
+    }
+    if (result == status_ok) {
+        result = platform_thread_start(app_follow_run, r, 0, "spt session follow", &r->follow_thread, err);
+    }
+    if (result == status_ok) {
         result = platform_thread_start(app_events_run, r, 0, "spt session events", &r->events_thread, err);
     }
     if (result == status_ok) {
@@ -442,6 +640,9 @@ STATUS static enum status app_run_start(struct spt_session_app *app, struct app_
 
 // Stops at once: Spirc shut down (paused, disconnected, its state deleted), then everything let go.
 static void app_run_stop(struct app_run *r) {
+    platform_mutex_lock(&r->app->lock);
+    r->ending = true;
+    platform_mutex_unlock(&r->app->lock);
     struct error err;
     if (librespot_spirc_command(r->spirc, &(struct librespot_spirc_order){.kind = librespot_spirc_shutdown}, &err) !=
         status_ok) {

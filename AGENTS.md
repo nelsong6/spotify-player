@@ -40,6 +40,9 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `saved.c`                     | spt's save (ix/save): the world's restore, and the settings changed         |
 | `session_app.c`               | The session in ix, on the house's lease (P12): sign-in, player, Spirc, pause |
 | `play_report.c`, `history.c`  | The session's plays reported to Spotify; its play history as records        |
+| `last_session.c`              | The last session as a record (P12b): recorded as it plays, resumed by the next holder |
+| `follow.c`                    | The session following Spotify's cluster, and the player playing along (P12b)          |
+| `web_session.c`               | The session's own Web API client: the PKCE token from ix/secrets, refreshed (P12b)     |
 
 ### Concurrency model
 

@@ -1,17 +1,28 @@
-// The session app (session_app.c, play_report.c, history.c; SES-1020's P12), without Spotify:
+// The session app (session_app.c, play_report.c, history.c, last_session.c; SES-1020's P12 and P12b), without
+// Spotify:
 // - the lease on the house's own simulation, three members: the session starts where the house places it, a move
-//   asked while a song plays waits for the quiet moment (the song's end), the lease then moves and the session
-//   starts on the other member; a holder that loses the majority stops at once;
+//   asked while a song plays waits for the quiet moment (a pause, then a song's end), the lease then moves and the
+//   session starts on the other member, which resumes from the last session's record as the one before left it
+//   (the same song and place, paused; then on to the next song, playing); a holder that loses the majority stops
+//   at once;
+// - the last session's edits and resume: a radio's page kept for its own tracks, a song that isn't the session's
+//   not recorded, the load asked for;
 // - the play report's events, field for field, for a song played out, a skip past 30 s, a skip before it (none),
 //   and an episode (none);
 // - the play history as records on the house's real host (a folder of its own): a play put as it starts with what
 //   the item loaded said, its progress at a pause, ended finished, the next one skipped, and the one left playing
 //   marked cut_off by the next session, numbered on;
+// - following Spotify: follow.rs's position and follows tests, a cluster followed on purpose with a player playing
+//   along, the radio's place moved on inside it, and driving again on our speaker;
+// - the Web API's token as rspotify keeps it, expired 10 s early, and refreshed;
 // - the stored credentials read and written as credentials.json, and the pause when nobody plays it aloud.
 #include "check.h"
+#include "follow.h"
+#include "web_session.h"
 #include "history.h"
 #include "house.h"
 #include "house_pc.h"
+#include "last_session.h"
 #include "platform.h"
 #include "play_report.h"
 #include "session_app.h"
@@ -136,6 +147,97 @@ static bool holds(struct sim_house *h, uint32_t id) {
     return h->nodes[id] != nullptr && house_node_holds(h->nodes[id], STR(SPT_SESSION_SERVICE), &until);
 }
 
+// What the house decided for a change or a declaration asked on a member.
+struct asked {
+    bool done;
+    enum house_result result;
+};
+
+static void asked_done(void *ctx, const struct house_outcome *outcome) {
+    struct asked *a = ctx;
+    a->done = true;
+    a->result = outcome->result;
+}
+
+static void wait_asked(struct sim_house *h, const struct asked *a) {
+    for (uint64_t end = house_sim_now(h->sim) + 30000; !a->done && house_sim_now(h->sim) < end;) {
+        sim_run(h, 10);
+    }
+    CHECK(a->done && a->result == HOUSE_DONE);
+}
+
+// A member records the last session as its session app does through the real host (last_session.c's
+// spt_last_session_record_*): the record read on its node, edited, and the change asked of the house and waited for.
+static void record_on(struct sim_house *h, uint32_t id, const struct spt_last_start *start,
+                      const struct spt_last_place *place) {
+    struct spt_rec_last_session got;
+    uint64_t version = 0;
+    struct error err;
+    CHECK(spt_rec_last_session_get_on(h->nodes[id], heap, STR(SPT_LAST_SESSION_KEY), &got, &version, &err) ==
+          status_ok);
+    struct spt_rec_last_session edited = got;
+    const bool changed = start != nullptr ? spt_last_session_edit_start(&edited, start)
+                                          : spt_last_session_edit_place(&edited, version != 0, place);
+    CHECK(changed);
+    struct spt_rec_records_change c;
+    spt_rec_records_change_init(&c, heap);
+    spt_rec_last_session_change_put(&c, STR(SPT_LAST_SESSION_KEY), &edited, version);
+    struct asked a = {};
+    CHECK(spt_rec_records_change_ask(h->nodes[id], &c, asked_done, &a, &err) == status_ok);
+    wait_asked(h, &a);
+    spt_rec_records_change_drop(&c);
+    spt_rec_last_session_clear(heap, &got);
+}
+
+// The load the member that takes the lease asks Spirc for (session_app.c's app_resume), from its own node's record.
+struct resumed {
+    char uri[64];
+    uint32_t seek_to;
+    bool start_playing, then_next, is_tracks;
+};
+
+static struct resumed resume_on(struct sim_house *h, uint32_t id) {
+    struct spt_rec_last_session got;
+    uint64_t version = 0;
+    struct error err;
+    CHECK(spt_rec_last_session_get_on(h->nodes[id], heap, STR(SPT_LAST_SESSION_KEY), &got, &version, &err) ==
+          status_ok);
+    CHECK(version != 0);
+    struct librespot_load_request load;
+    struct resumed r = {};
+    CHECK(spt_last_session_resume(&got, &load, &r.then_next));
+    CHECK(load.playing_track.by == librespot_playing_track_uri && load.playing_track.text.len < sizeof r.uri);
+    memcpy(r.uri, load.playing_track.text.ptr, load.playing_track.text.len);
+    r.seek_to = load.seek_to;
+    r.start_playing = load.start_playing;
+    r.is_tracks = load.is_tracks;
+    CHECK(!load.is_tracks && str_eq(load.context_uri, STR("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M")));
+    spt_rec_last_session_clear(heap, &got);
+    return r;
+}
+
+// The player's event, as the holder's events thread takes it: where it is, recorded on its node.
+static void played_on(struct sim_house *h, uint32_t id, enum librespot_player_event_kind kind, uint8_t track,
+                      uint32_t position_ms, enum spt_rec_session_state now) {
+    struct librespot_player_event e = {.kind = kind, .position_ms = position_ms};
+    e.track_id.kind = librespot_uri_track;
+    e.track_id.id[0] = track;
+    struct buf uri;
+    buf_init(&uri, heap);
+    struct spt_last_place place;
+    CHECK(spt_last_place_of(&e, now, &uri, &place));
+    record_on(h, id, nullptr, &place);
+    buf_drop(&uri);
+}
+
+static str track_uri(uint8_t track, struct buf *out) {
+    struct librespot_spotify_uri u = {.kind = librespot_uri_track};
+    u.id[0] = track;
+    buf_clear(out);
+    librespot_spotify_uri_write(&u, out);
+    return buf_str(out);
+}
+
 static void test_lease_moves_at_the_quiet_moment(void) {
     struct sim_house h = {};
     sim_of = &h;
@@ -153,6 +255,13 @@ static void test_lease_moves_at_the_quiet_moment(void) {
         house_sim_start(h.sim, i);
     }
     sim_run(&h, 20000);
+    // The session's record types, declared as each session app's start declares them (spt_history_declare).
+    struct asked declared = {};
+    struct error err;
+    CHECK(spt_rec_records_declare_on(h.nodes[0], asked_done, &declared, &err) == status_ok);
+    wait_asked(&h, &declared);
+    struct buf want;
+    buf_init(&want, heap);
 
     // Placed preferring member 0: its session starts there, and nowhere else.
     place(&h, 0);
@@ -161,19 +270,25 @@ static void test_lease_moves_at_the_quiet_moment(void) {
     CHECK(apps[0].starts == 1 && apps[0].lease.running);
     CHECK(apps[1].starts == 0 && apps[2].starts == 0);
 
-    // A song plays; the house now prefers member 1: asked to hand over, member 0 plays on until the song ends.
+    // A playlist is started on it, and its first song plays: member 0 records both.
+    record_on(&h, 0,
+              &(struct spt_last_start){.context_uri = STR("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M")}, nullptr);
+    played_on(&h, 0, librespot_player_playing, 1, 0, spt_rec_session_paused);
     CHECK(spt_session_lease_quiet(&apps[0].lease, false) == spt_session_act_none);
+
+    // The house now prefers member 1: asked to hand over, member 0 plays on.
     place(&h, 1);
     sim_run(&h, 10000);
     CHECK(apps[0].lease.handing);
     CHECK(apps[0].lease.running);
     CHECK(holds(&h, 0));
     CHECK(apps[1].starts == 0);
-    // A seek or a pause that resumes isn't the end: paused is quiet, so a pause hands over as well; here the song
-    // plays out, and its end is the quiet moment.
-    struct librespot_player_event end = {.kind = librespot_player_end_of_track};
+    // A seek isn't quiet; a pause is: where it paused is recorded first, then it hands over.
+    played_on(&h, 0, librespot_player_seeked, 1, 60000, spt_rec_session_playing);
+    played_on(&h, 0, librespot_player_paused, 1, 61234, spt_rec_session_playing);
+    struct librespot_player_event paused = {.kind = librespot_player_paused};
     bool quiet = false;
-    CHECK(spt_session_quiet_of(&end, &quiet) && quiet);
+    CHECK(spt_session_quiet_of(&paused, &quiet) && quiet);
     act_done(&apps[0], h.nodes[0], spt_session_lease_quiet(&apps[0].lease, quiet));
     CHECK(apps[0].hands == 1);
     CHECK(!apps[0].lease.running);
@@ -182,17 +297,245 @@ static void test_lease_moves_at_the_quiet_moment(void) {
     CHECK(holds(&h, 1));
     CHECK(apps[1].starts == 1 && apps[1].lease.running);
     CHECK(apps[0].starts == 1); // not started again
+    // Member 1 resumes from its own copy of the record: the same song, where it paused, paused.
+    struct resumed r = resume_on(&h, 1);
+    CHECK(str_eq(str_from(r.uri), track_uri(1, &want)));
+    CHECK(r.seek_to == 61234 && !r.start_playing && !r.then_next);
 
-    // Member 1 loses the majority (0 and 2 gone): it stops at once, without a quiet moment.
+    // Played on there, then moved again preferring member 2: its song plays out, and the move waits for that.
+    played_on(&h, 1, librespot_player_playing, 1, 61234, spt_rec_session_paused);
     CHECK(spt_session_lease_quiet(&apps[1].lease, false) == spt_session_act_none);
-    house_sim_crash(h.sim, 0);
-    house_sim_crash(h.sim, 2);
+    place(&h, 2);
+    sim_run(&h, 10000);
+    CHECK(apps[1].lease.handing && apps[1].lease.running && holds(&h, 1));
+    played_on(&h, 1, librespot_player_end_of_track, 1, 0, spt_rec_session_playing);
+    struct librespot_player_event end = {.kind = librespot_player_end_of_track};
+    CHECK(spt_session_quiet_of(&end, &quiet) && quiet);
+    act_done(&apps[1], h.nodes[1], spt_session_lease_quiet(&apps[1].lease, quiet));
+    CHECK(apps[1].hands == 1 && !apps[1].lease.running && !holds(&h, 1));
     sim_run(&h, 20000);
-    CHECK(!holds(&h, 1));
-    CHECK(apps[1].stops == 1 && !apps[1].lease.running);
+    CHECK(holds(&h, 2));
+    // On the simulation's network (a message in a hundred dropped) the house may give member 2 the lease and take it
+    // back a few times before it keeps it: each loss stops its session at once, and each start resumes from the record.
+    CHECK(apps[2].starts >= 1 && apps[2].starts == apps[2].stops + 1 && apps[2].lease.running);
+    const uint32_t stops = apps[2].stops;
+    CHECK(apps[0].starts == 1 && apps[1].starts == 1);
+    // Member 2 goes on playing: the song after the one that played out.
+    r = resume_on(&h, 2);
+    CHECK(str_eq(str_from(r.uri), track_uri(1, &want)));
+    CHECK(r.seek_to == 0 && r.start_playing && r.then_next);
 
+    // Member 2 loses the majority (0 and 1 gone): it stops at once, without a quiet moment.
+    CHECK(spt_session_lease_quiet(&apps[2].lease, false) == spt_session_act_none);
+    house_sim_crash(h.sim, 0);
+    house_sim_crash(h.sim, 1);
+    sim_run(&h, 20000);
+    CHECK(!holds(&h, 2));
+    CHECK(apps[2].stops == stops + 1 && !apps[2].lease.running);
+
+    buf_drop(&want);
     house_sim_drop(h.sim);
     sim_of = nullptr;
+}
+
+// --- The last session's edits and its resume, without the house
+
+static void test_last_session(void) {
+    struct buf a;
+    buf_init(&a, heap);
+    struct spt_rec_saved_track tracks[2] = {{.id = STR("0000000000000000000001")}, {.id = STR("0000000000000000000002")}};
+    struct spt_rec_saved_radio radio = {.uri = STR("spotify:track:0000000000000000000001"), .kind = STR("track")};
+    radio.tracks.items = tracks;
+    radio.tracks.len = 2;
+    const str radio_uris[] = {STR("spotify:track:0000000000000000000001"), STR("spotify:track:0000000000000000000002")};
+    struct spt_rec_last_session s = {.continue_mode = STR("SongRadio"), .radio = &radio};
+
+    // A playback of the radio's tracks keeps its page and the continue mode; one of others' drops the page.
+    CHECK(spt_last_session_edit_start(&s, &(struct spt_last_start){.is_tracks = true, .uris = radio_uris,
+                                                                   .uri_count = 2}));
+    CHECK(s.radio == &radio && str_eq(s.continue_mode, STR("SongRadio")) && s.uris.len == 2 && !s.has_context_uri);
+    // A song of the session's is recorded; one that isn't (what Spotify loads by itself) is not.
+    struct spt_last_place place = {.current_uri = radio_uris[1], .progress_ms = 5000, .state = spt_rec_session_paused};
+    CHECK(spt_last_session_edit_place(&s, true, &place));
+    CHECK(!spt_last_session_edit_place(&s, true, &place)); // nothing changed
+    place.current_uri = STR("spotify:track:0000000000000000000009");
+    CHECK(!spt_last_session_edit_place(&s, true, &place));
+    CHECK(!spt_last_session_edit_place(&(struct spt_rec_last_session){}, false, &place)); // no session yet
+    // Resumed: the tracks, at the song and place recorded, paused.
+    struct librespot_load_request load;
+    bool then_next = true;
+    CHECK(spt_last_session_resume(&s, &load, &then_next));
+    CHECK(load.is_tracks && load.track_count == 2 && str_eq(load.tracks[1], radio_uris[1]));
+    CHECK(str_eq(load.playing_track.text, radio_uris[1]) && load.seek_to == 5000 && !load.start_playing && !then_next);
+    // What the history says of its second song: the radio, the song's place in it, the continue mode; no context.
+    struct spt_history_describe d = {};
+    CHECK(spt_last_session_holds(&s, radio_uris[1]));
+    spt_last_session_describe(&s, radio_uris[1], &d);
+    CHECK(d.has_radio && str_eq(d.radio_uri, radio.uri) && str_eq(d.radio_kind, STR("track")));
+    CHECK(d.has_radio_position && d.radio_position == 1 && d.context_uri.len == 0);
+    CHECK(d.has_continue_mode && str_eq(d.continue_mode, STR("song radio")));
+    CHECK(str_eq(spt_last_continue_label(STR("")), STR("playlist radio")));
+    // A playlist started: the radio's page goes, the mode stays.
+    CHECK(spt_last_session_edit_start(&s, &(struct spt_last_start){.context_uri = STR("spotify:album:1")}));
+    CHECK(s.radio == nullptr && s.has_context_uri && s.uris.len == 0 && str_eq(s.continue_mode, STR("SongRadio")));
+    CHECK(spt_last_session_resume(&s, &load, &then_next) && load.playing_track.by == librespot_playing_track_none);
+    CHECK(load.start_playing && !load.is_tracks); // a playback started plays
+    d = (struct spt_history_describe){};
+    spt_last_session_describe(&s, STR("spotify:track:0000000000000000000009"), &d);
+    CHECK(str_eq(d.context_uri, STR("spotify:album:1")) && !d.has_radio);
+    // Nothing to resume from an empty one.
+    CHECK(!spt_last_session_resume(&(struct spt_rec_last_session){}, &load, &then_next));
+
+    // The events that say where it is, and those that don't.
+    struct librespot_player_event e = {.kind = librespot_player_seeked, .position_ms = 42};
+    e.track_id.kind = librespot_uri_track;
+    CHECK(spt_last_place_of(&e, spt_rec_session_playing, &a, &place));
+    CHECK(place.state == spt_rec_session_playing && place.progress_ms == 42 && str_eq(place.current_uri, buf_str(&a)));
+    e.kind = librespot_player_loading;
+    CHECK(!spt_last_place_of(&e, spt_rec_session_playing, &a, &place));
+    buf_drop(&a);
+}
+
+// --- Drive and follow (follow.rs's tests, and the play-along steps)
+
+// A remote as follow.rs's tests make it: a device that last said it plays track_uri.
+static void last_remote(struct spt_remote *r, struct buf *track, const char *uri, int64_t position_ms, int64_t at_ms,
+                        bool is_playing, const struct spt_follow_report *reported) {
+    buf_clear(track);
+    buf_put(track, str_from(uri));
+    *r = (struct spt_remote){.track_uri = *track,
+                             .position_ms = position_ms,
+                             .at_ms = at_ms,
+                             .is_playing = is_playing,
+                             .reported_position_ms = reported->position_ms,
+                             .reported_at = reported->at};
+}
+
+static void test_follow(void) {
+    struct buf track;
+    buf_init(&track, heap);
+    struct spt_remote was;
+    // a recent report counts from its moment
+    CHECK(spt_follow_position(nullptr, STR("a"), &(struct spt_follow_report){10000, 1000, 300000}, true, 4000) == 13000);
+    CHECK(spt_follow_position(nullptr, STR("a"), &(struct spt_follow_report){10000, 1000, 300000}, false, 4000) == 10000);
+    // a report with a stale moment counts from its arrival: a new song, its moment minutes old
+    struct spt_follow_report stale = {0, 1000, 300000};
+    last_remote(&was, &track, "a", 120000, 50000, true, &stale);
+    CHECK(spt_follow_position(&was, STR("b"), &stale, true, 600000) == 0);
+    // a resume at 2:16 with the same stale moment
+    struct spt_follow_report resumed = {136000, 1000, 300000};
+    last_remote(&was, &track, "b", 136000, 50000, false, &resumed);
+    CHECK(spt_follow_position(&was, STR("b"), &resumed, true, 600000) == 136000);
+    // an update without a new report leaves the count running
+    struct spt_follow_report reported = {30000, 1000, 300000};
+    last_remote(&was, &track, "a", 30000, 50000, true, &reported);
+    CHECK(spt_follow_position(&was, STR("a"), &reported, true, 60000) == 40000);
+    last_remote(&was, &track, "a", 30000, 50000, false, &reported);
+    CHECK(spt_follow_position(&was, STR("a"), &reported, false, 60000) == 30000);
+    // a position never runs past the song's end
+    struct spt_follow_report late = {290000, 1000, 300000};
+    last_remote(&was, &track, "a", 295000, 50000, true, &late);
+    CHECK(spt_follow_position(&was, STR("a"), &late, true, 80000) == 300000);
+    // another device, even playing, doesn't dislodge the radio; `F` follows it; Spotify's leftover changes nothing
+    CHECK(!spt_follows(false, spt_seen_elsewhere));
+    CHECK(spt_follows(true, spt_seen_elsewhere));
+    CHECK(spt_follows(false, spt_seen_other_on_our_speaker));
+    CHECK(!spt_follows(true, spt_seen_radio));
+    CHECK(!spt_follows(false, spt_seen_leftover_on_our_speaker));
+    CHECK(spt_follows(true, spt_seen_leftover_on_our_speaker));
+    buf_drop(&track);
+
+    // The cluster as the session sees it: a phone plays elsewhere, not followed; `F`; then the phone plays inside
+    // the radio's playlist, which moves the radio's place on; then the radio plays on our speaker, driving again.
+    struct spt_follow f;
+    spt_follow_init(&f, heap);
+    struct spt_along a;
+    spt_along_init(&a, heap);
+    const struct spt_rec_last_session saved = {.has_context_uri = true, .context_uri = STR("spotify:playlist:radio")};
+    struct librespot_cluster_view phone = {.has_device = true,
+                                           .device_name = STR("Pixel 6"),
+                                           .volume = 65535,
+                                           .context_uri = STR("spotify:album:else"),
+                                           .track_uri = STR("spotify:track:one"),
+                                           .timestamp = 100000,
+                                           .position_as_of_timestamp = 5000,
+                                           .duration = 200000,
+                                           .is_playing = true};
+    struct spt_last_place place;
+    struct spt_along_do d;
+    CHECK(!spt_follow_handle(&f, &phone, STR("Home"), &saved, 101000, &place) && !f.following);
+    CHECK(f.has_remote && f.remote.position_ms == 6000 && f.remote.volume == 100);
+    spt_along_step(&a, &f, STR("Home"), 101000, &d);
+    CHECK(!d.load && !d.stop && !a.active); // not following: nothing plays along
+    spt_follow_start(&f);
+    spt_along_step(&a, &f, STR("Home"), 102000, &d);
+    CHECK(d.load && str_eq(d.track_uri, STR("spotify:track:one")) && d.position_ms == 7000 && d.play && a.active);
+    spt_along_step(&a, &f, STR("Home"), 103000, &d);
+    CHECK(!d.load && !d.seek && !d.play && !d.pause); // in step
+    // the phone pauses: the update's new report says where; the one playing along pauses and seeks if it drifted
+    phone.is_playing = false;
+    phone.position_as_of_timestamp = 20000;
+    phone.timestamp = 110000;
+    CHECK(!spt_follow_handle(&f, &phone, STR("Home"), &saved, 110000, &place) && f.following);
+    spt_along_step(&a, &f, STR("Home"), 110000, &d);
+    CHECK(d.pause && d.seek && d.position_ms == 20000 && !d.load);
+    // inside the radio's playlist now, still followed: the radio's place moves on with it
+    phone.context_uri = STR("spotify:playlist:radio");
+    phone.track_uri = STR("spotify:track:two");
+    phone.position_as_of_timestamp = 0;
+    phone.timestamp = 120000;
+    phone.is_playing = true;
+    CHECK(spt_follow_handle(&f, &phone, STR("Home"), &saved, 121000, &place));
+    CHECK(str_eq(place.current_uri, STR("spotify:track:two")) && place.progress_ms == 1000 &&
+          place.state == spt_rec_session_playing);
+    spt_along_step(&a, &f, STR("Home"), 121000, &d);
+    CHECK(d.load && str_eq(d.track_uri, STR("spotify:track:two")) && d.position_ms == 1000);
+    // the radio plays on our own speaker: the session drives, and the one playing along stops
+    struct librespot_cluster_view ours = phone;
+    ours.device_name = STR("Home");
+    CHECK(!spt_follow_handle(&f, &ours, STR("Home"), &saved, 130000, &place) && !f.following);
+    spt_along_step(&a, &f, STR("Home"), 130000, &d);
+    CHECK(d.stop && !a.active);
+    // something else plays on our speaker (a Jam): followed, though nothing plays along with our own speaker
+    ours.context_uri = STR("spotify:album:jam");
+    CHECK(!spt_follow_handle(&f, &ours, STR("Home"), &saved, 131000, &place) && f.following);
+    spt_along_step(&a, &f, STR("Home"), 131000, &d);
+    CHECK(!d.load && !d.stop);
+    spt_along_drop(&a);
+    spt_follow_drop(&f);
+}
+
+// --- The Web API's token (web_session.c), made up: as rspotify keeps it, expired 10 s early, and refreshed
+
+static void test_web_token(void) {
+    struct spt_web_token t = {};
+    struct error err;
+    CHECK(decl_json_read(&spt_web_token_decl,
+                         STR("{\"access_token\":\"made-up-old\",\"expires_in\":3600,"
+                             "\"expires_at\":\"2026-12-20T10:00:00.123456Z\",\"refresh_token\":\"made-up-refresh\","
+                             "\"scope\":\"user-read-playback-state user-modify-playback-state\"}"),
+                         &t, heap, &err) == status_ok);
+    CHECK(!spt_web_token_expired(&t, 1797760800123 - 10001));
+    CHECK(spt_web_token_expired(&t, 1797760800123 - 10000));
+    // Spotify's answer without a new refresh token or scopes: the old ones kept, the end counted from now
+    CHECK(spt_web_token_refreshed(&t, STR("{\"access_token\":\"made-up-new\",\"token_type\":\"Bearer\",\"expires_in\":3600}"),
+                                  1797760800000 - 3600000, heap, &err) == status_ok);
+    CHECK(str_eq(buf_str(&t.access_token), STR("made-up-new")) && t.expires_in == 3600);
+    CHECK(t.expires_at.some && str_eq(buf_str(&t.expires_at.value), STR("2026-12-20T10:00:00Z")));
+    CHECK(t.refresh_token.some && str_eq(buf_str(&t.refresh_token.value), STR("made-up-refresh")));
+    CHECK(str_eq(buf_str(&t.scope), STR("user-read-playback-state user-modify-playback-state")));
+    // a new refresh token is kept; an answer without an access token changes nothing
+    CHECK(spt_web_token_refreshed(&t, STR("{\"access_token\":\"made-up-third\",\"expires_in\":60,"
+                                          "\"refresh_token\":\"made-up-refresh-2\"}"),
+                                  1797760800000, heap, &err) == status_ok);
+    CHECK(str_eq(buf_str(&t.refresh_token.value), STR("made-up-refresh-2")));
+    CHECK(spt_web_token_refreshed(&t, STR("{\"error\":\"invalid_grant\"}"), 1797760800000, heap, &err) ==
+          status_failed);
+    CHECK(str_eq(buf_str(&t.access_token), STR("made-up-third")));
+    // none kept: expired
+    struct spt_web_token none = {};
+    CHECK(spt_web_token_expired(&none, 0));
+    decl_drop(&spt_web_token_decl, &t);
 }
 
 // --- The play report
@@ -518,6 +861,9 @@ int main(void) {
     test_credentials_and_unheard();
     test_play_report();
     test_history_as_records();
+    test_last_session();
+    test_follow();
+    test_web_token();
     test_lease_moves_at_the_quiet_moment();
     return check_end("session_app_test");
 }
