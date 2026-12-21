@@ -15,6 +15,8 @@
 
 // The service's name on the house, as a type is named.
 #define SPT_SESSION_SERVICE "spotify-player.session"
+// A PC asks the session to follow Spotify (`F`): a call over the PCs' link to the PC that holds its lease, no body.
+#define SPT_SESSION_FOLLOW_KIND "spotify-player.follow"
 
 // --- The lease, as the session app follows it: what to do as it changes and as the player goes quiet
 
@@ -69,7 +71,7 @@ struct spt_session_app_config {
     uint16_t initial_volume;
     str release;  // the build, kept with each play; empty: none
     str client_id; // the Web API's client_id (D2); empty: the keymaster's
-    struct librespot_sink sink; // the cast's PCM (P13): its write is required, or the session doesn't start
+    struct authclient_link *link; // the PCs' link: the cast is served on it while the session runs here (P13)
     const struct librespot_stand_in *ap_stand_in;
     const struct librespot_http_stand_in *http_stand_in;
     const struct librespot_dealer_stand_in *dealer_stand_in;
@@ -88,6 +90,9 @@ STATUS enum status spt_session_app_start(const struct spt_session_app_config *co
                                          struct error *err);
 // The PCs playing the session aloud now (P13's cast says): none pauses it.
 void spt_session_app_heard(struct spt_session_app *app, const str *pcs, size_t count);
+// A PC asks the session to follow Spotify: a call to holder (house_pc_holder's) over link (authclient_link_ix's).
+// Fails when there is no link or holder, and with what the holder said when it refused.
+STATUS enum status spt_session_follow_ask(struct authclient_link *link, str holder, struct error *err);
 // Stops following the lease, and the session with it, as ix ends; the lease stays this PC's member's
 // (house_pc_leave).
 void spt_session_app_end(struct spt_session_app *app);

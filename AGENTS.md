@@ -33,7 +33,8 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `events*.c`                   | Keys, mouse and resizes; pages, popups and the command palette              |
 | `ui*.c`                       | The screen: problems row, playback window, pages, popups, palette, info     |
 | `viz.c`, `ui_viz.c`           | The audio visualization and the ASCII cover                                 |
-| `cast*.c`                     | The home cast: Snapcast client, clock sync, outputs (`cast_os.c`: platform)  |
+| `cast*.c`                     | The home cast: a PC's side over the link, clock sync, outputs (`cast_os.c`) |
+| `cast_serve.c`                | The home cast's server on the session's holder, over the PCs' link (P13)  |
 | `screen_pc.c`, `screen_wire.c`| The shared screen, a PC's side                                              |
 | `media.c`                     | OS media keys, through ix/platform's media controls                         |
 | `cli*.c`                      | Subcommands, and the thread the open copy answers them on                   |
@@ -51,7 +52,7 @@ Threads share the state behind its lock; nothing polls between them.
 - **The loop** draws and handles the terminal's events between draws (ix/tui's native pane, or the
   console), and steps the page watcher and media controls.
 - **Request workers** run the client's requests and update the state.
-- **Cast threads** (the Snapcast connection, its time sync, the sound card's callback) and the
+- **Cast threads** (the call for the session's stream, its time sync, the sound card's callback) and the
   visualization's analyzer.
 - **Screen threads** keep the shared screen's connection to the session.
 - **The CLI's thread** answers the subcommands run in this process, one at a time.

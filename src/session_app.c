@@ -15,11 +15,16 @@
 // follows it as follow.rs does, moves the radio's place on when Spotify plays inside it while followed, and sets a
 // second player playing along with a followed device, into the same sink; the radio's own player starting stops it.
 //
+// The cast (cast_serve.c, P13): both players write to its sink, and it serves the PCs over their link while the
+// session runs here; once it stops here (a lease lost or handed over), every PC's stream ends and the PCs ask the
+// next holder. The PCs it says play aloud are the heard ones (spt_session_app_heard).
+//
 // Not here yet (the P12b report's "What P13 needs"): the session's Web API calls (rspotify's PKCE client),
 // keeper.rs's kept playlists, and the volume kept (save_volume).
 #include "session_app.h"
 
 #include "base/codec.h"
+#include "cast_serve.h"
 #include "follow.h"
 #include "history.h"
 #include "last_session.h"
@@ -155,6 +160,7 @@ enum app_msg_kind : uint8_t {
     app_msg_lease,
     app_msg_quiet,
     app_msg_heard,
+    app_msg_follow,
     app_msg_end,
 };
 
@@ -208,6 +214,8 @@ struct spt_session_app {
     bool heard_known;
     struct strs heard;
     struct alloc_arena heard_arena;
+    // The cast, served to the PCs over their link while the session runs here (cast_serve.h).
+    struct spt_cast_server *cast;
 };
 
 static void app_told(void *ctx, struct house_node *node, str service, const struct house_pc_lease *now) {
@@ -503,11 +511,6 @@ STATUS static enum status app_run_start(struct spt_session_app *app, struct app_
     spt_play_report_init(&r->report, a, buf_str(&r->device_id),
                          (struct spt_play_report_send){.ctx = &r->post, .send = spt_play_report_post});
 
-    if (app->config.sink.write == nullptr) {
-        error_set(err, "the session has nowhere to play: no sink for its PCM (the cast's, P13)");
-        app_run_free(r);
-        return status_failed;
-    }
     struct librespot_credentials stored, reusable;
     librespot_credentials_init(&stored, a);
     librespot_credentials_init(&reusable, a);
@@ -583,7 +586,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, struct app_
                                                        .http = r->http,
                                                        .bitrate = librespot_bitrate_320,
                                                        .mixer = &r->mixer,
-                                                       .sink = app->config.sink,
+                                                       .sink = spt_cast_server_sink(app->cast),
                                                        .a = a};
         r->player = librespot_player_new(&player);
         r->spirc_events = platform_queue_new(a, sizeof(struct librespot_player_event));
@@ -613,7 +616,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, struct app_
                                                       .http = r->http,
                                                       .bitrate = librespot_bitrate_320,
                                                       .mixer = &r->mixer,
-                                                      .sink = app->config.sink,
+                                                      .sink = spt_cast_server_sink(app->cast),
                                                       .a = a};
         r->along_player = librespot_player_new(&along);
         r->cluster = platform_queue_new(a, sizeof(struct librespot_dealer_item));
@@ -672,11 +675,14 @@ static void app_act(struct spt_session_app *app, enum spt_session_act act) {
             app->run = nullptr;
             app->lease.running = false;
             spt_log(spt_log_error, "The session didn't start: %s", error_text(&err).ptr);
+        } else {
+            spt_cast_server_live(app->cast, true);
         }
         return;
     case spt_session_act_stop:
     case spt_session_act_hand:
         if (app->run != nullptr) {
+            spt_cast_server_live(app->cast, false); // the PCs' streams end: they ask the next holder
             app_run_stop(app->run);
             app->run = nullptr;
         }
@@ -716,8 +722,17 @@ static void app_control_run(void *arg) {
                 }
             }
             break;
+        case app_msg_follow:
+            if (app->run != nullptr) {
+                platform_mutex_lock(&app->lock);
+                spt_follow_start(&app->run->follow);
+                platform_mutex_unlock(&app->lock);
+                spt_log(spt_log_info, "The session follows Spotify, as a PC asked");
+            }
+            break;
         case app_msg_end:
             if (app->run != nullptr) {
+                spt_cast_server_live(app->cast, false);
                 app_run_stop(app->run);
                 app->run = nullptr;
             }
@@ -749,6 +764,23 @@ static void app_place_on(void *ctx, struct house_node *node) {
                                           .never_count = p->config->never_count,
                                           .quiet = true};
     p->result = house_node_place(node, &service, app_placed, nullptr, &p->err);
+}
+
+// The cast's PCs playing it aloud, as they change.
+static void app_cast_heard(void *ctx, const str *pcs, size_t count) { spt_session_app_heard(ctx, pcs, count); }
+
+// A PC asks the session to follow Spotify rather than drive it (`F`): a call to the lease's holder over the PCs'
+// link, where screen/session.rs took it on the screen's port. Refused by a PC the session doesn't run on.
+STATUS static enum status app_follow_asked(void *ctx, const struct authclient_link_asked *q, struct error *err) {
+    struct spt_session_app *app = ctx;
+    if (!spt_cast_server_is_live(app->cast)) {
+        error_set(err, "this PC doesn't hold the session");
+        return status_failed;
+    }
+    spt_log(spt_log_info, "%.*s asks the session to follow Spotify", (int)q->from.len, q->from.ptr);
+    struct app_msg m = {.kind = app_msg_follow};
+    (void)platform_queue_send(app->control, &m);
+    return status_ok;
 }
 
 STATUS enum status spt_session_app_start(const struct spt_session_app_config *config, struct spt_session_app **out,
@@ -783,12 +815,17 @@ STATUS enum status spt_session_app_start(const struct spt_session_app_config *co
     alloc_arena_init(&app->heard_arena, a);
     strs_init(&app->heard, a);
     app->control = platform_queue_new(a, sizeof(struct app_msg));
-    if (platform_thread_start(app_control_run, app, 0, "spt session", &app->control_thread, err) != status_ok ||
+    const struct spt_cast_server_config cast = {.a = a, .link = config->link, .heard = app_cast_heard, .ctx = app};
+    if (spt_cast_server_start(&cast, &app->cast, err) != status_ok ||
+        platform_thread_start(app_control_run, app, 0, "spt session", &app->control_thread, err) != status_ok ||
         house_pc_lease_watch(STR(SPT_SESSION_SERVICE), app_told, app, &app->watch, err) != status_ok) {
         if (app->control_thread != nullptr) {
             struct app_msg m = {.kind = app_msg_end};
             (void)platform_queue_send(app->control, &m);
             platform_thread_join(app->control_thread);
+        }
+        if (app->cast != nullptr) {
+            spt_cast_server_end(app->cast);
         }
         platform_queue_unref(app->control);
         strs_drop(&app->heard);
@@ -800,6 +837,7 @@ STATUS enum status spt_session_app_start(const struct spt_session_app_config *co
         ALLOC_DROP(a, app, 1);
         return status_failed;
     }
+    authclient_link_answer(config->link, STR(SPT_SESSION_FOLLOW_KIND), app_follow_asked, app);
     *out = app;
     return status_ok;
 }
@@ -819,10 +857,12 @@ void spt_session_app_heard(struct spt_session_app *app, const str *pcs, size_t c
 }
 
 void spt_session_app_end(struct spt_session_app *app) {
+    authclient_link_answer(app->config.link, STR(SPT_SESSION_FOLLOW_KIND), nullptr, nullptr);
     house_pc_lease_unwatch(app->watch);
     struct app_msg m = {.kind = app_msg_end};
     (void)platform_queue_send(app->control, &m);
     platform_thread_join(app->control_thread);
+    spt_cast_server_end(app->cast);
     platform_queue_unref(app->control);
     strs_drop(&app->heard);
     alloc_arena_finish(&app->heard_arena);
@@ -831,4 +871,17 @@ void spt_session_app_end(struct spt_session_app *app) {
     buf_drop(&app->release);
     buf_drop(&app->device_name);
     ALLOC_DROP(app->a, app, 1);
+}
+
+STATUS enum status spt_session_follow_ask(struct authclient_link *link, str holder, struct error *err) {
+    if (link == nullptr) {
+        error_set(err, "this ix has no link to the PCs");
+        return status_failed;
+    }
+    if (holder.len == 0) {
+        error_set(err, "no PC holds the session");
+        return status_failed;
+    }
+    struct authclient_link_call call = {.pc = holder, .kind = STR(SPT_SESSION_FOLLOW_KIND), .timeout_ms = 5000};
+    return authclient_link_ask(link, &call, err);
 }

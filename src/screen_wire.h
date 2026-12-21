@@ -42,10 +42,9 @@ DECL_RECORD(spt_session_playback, SPT_SESSION_PLAYBACK_FIELDS);
 DECL_RECORD(spt_from_session, SPT_FROM_SESSION_FIELDS);
 
 // From a PC to the session, each a line ending in a newline, appended to out: this PC takes
-// control; what the screen shows now (screen_json, from the PC in control); follow Spotify instead
-// of driving it, until spt drives again.
+// control; what the screen shows now (screen_json, from the PC in control). Following Spotify is a
+// call to the session's holder over the PCs' link (session_app.h's SPT_SESSION_FOLLOW_KIND).
 void spt_to_session_take(struct buf *out, str pc);
 void spt_to_session_screen(struct buf *out, str pc, str screen_json);
-void spt_to_session_follow(struct buf *out);
 
 #endif

@@ -48,8 +48,9 @@ message Settings {
   string theme = 1 [(default) = "dracula"];
   // The log file's folder in a process of its own; empty for the cache folder.
   string log_folder = 2;
-  // The saved playback session, shared by the PCs; its folder holds the session's own files.
-  string session_file = 3 [(default) = "\\\\NelsonNAS\\spt\\last_session.json"];
+  // The saved playback session's file; empty for last_session.json in the cache folder. The session's own last session
+  // is a record on the house (spotify-player.last-session), so nothing is shared on the NAS.
+  string session_file = 3;
   // The home cast's session: Snapcast's host (and port), whose host also has the relay and the
   // shared screen.
   string cast_server = 4 [(default) = "spt.home.romaine.life"];

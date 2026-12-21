@@ -33,7 +33,3 @@ void spt_to_session_screen(struct buf *out, str pc, str screen_json) {
     decl_json_object_end(&w);
     buf_put_byte(out, '\n');
 }
-
-void spt_to_session_follow(struct buf *out) {
-    buf_put(out, STR("\"follow\"\n"));
-}

@@ -1,5 +1,6 @@
 // A PC's side of the shared screen (screen/pc.rs).
 #include "screen_pc.h"
+#include "session_app.h"
 #include "spt_doors.h"
 
 #include "platform/core.h"
@@ -109,14 +110,11 @@ void spt_screen_pcs(struct spt_screen_link *l, struct spt_pc_list *out, struct a
 }
 
 void spt_screen_follow_spotify(struct spt_screen_link *l) {
-    struct buf line;
-    buf_init(&line, l->a);
-    spt_to_session_follow(&line);
-    struct error err;
-    if (screen_send(l, buf_str(&line), &err) != status_ok) {
+    (void)l;
+    struct error err = {0};
+    if (spt_session_follow_ask(authclient_link_ix(), house_pc_holder(STR(SPT_SESSION_SERVICE)), &err) != status_ok) {
         spt_log(spt_log_warn, "Failed to ask the session to follow Spotify: %s", err.text);
     }
-    buf_drop(&line);
 }
 
 void spt_screen_changed(struct spt_screen_link *l) {
