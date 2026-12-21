@@ -5,6 +5,7 @@
 //   the session's failures with their reason, a cover's bytes as they are;
 // - while no PC holds the session, or its PC runs it no more, a request waits for the next holder, and gives up in
 //   time; one the session may have done isn't sent twice;
+// - a refusal for the rate limit says how long, and the PC asks again after it;
 // - what the session makes of Spotify's lyrics and stations, and which covers it fetches.
 #include "check.h"
 #include "library.h"
@@ -13,6 +14,7 @@
 #include "relay.h"
 #include "relay_serve.h"
 #include "relay_spotify.h"
+#include "web_api.h"
 
 #include <stdatomic.h>
 
@@ -33,6 +35,8 @@ static struct {
     _Atomic int unheld;    // how many more times no PC holds the session
     _Atomic int gone;      // how many more calls find it no longer here
     _Atomic int web_calls; // the Web API calls that reached it
+    _Atomic int busy;      // how many more of them Spotify's rate limit refuses, for a second
+    _Atomic int refreshes;
     struct buf asked;      // the last one: "PUT me/player/volume {...}"
 } session;
 
@@ -53,9 +57,15 @@ static bool hook_live(void *ctx) {
 }
 
 STATUS static enum status hook_web(void *ctx, str method, str endpoint, const str *json, struct buf *out,
-                                 struct error *err) {
+                                 struct librespot_web_refusal *refusal, struct error *err) {
     (void)ctx;
     atomic_fetch_add(&session.web_calls, 1);
+    if (atomic_load(&session.busy) > 0) {
+        atomic_fetch_sub(&session.busy, 1);
+        *refusal = (struct librespot_web_refusal){.status = 429, .has_retry_after = true, .retry_after_s = 1};
+        error_set(err, "Response status code: 429 Too Many Requests: made up");
+        return status_failed;
+    }
     buf_clear(&session.asked);
     buf_format(&session.asked, "%.*s %.*s %.*s", (int)method.len, method.ptr, (int)endpoint.len, endpoint.ptr,
                json != nullptr ? (int)json->len : 0, json != nullptr ? json->ptr : "");
@@ -69,6 +79,11 @@ STATUS static enum status hook_web(void *ctx, str method, str endpoint, const st
     }
     buf_put(out, STR("{\"id\":\"someone\",\n\"product\":\"premium\"}"));
     return status_ok;
+}
+
+static void hook_refresh(void *ctx) {
+    (void)ctx;
+    atomic_fetch_add(&session.refreshes, 1);
 }
 
 static bool hook_mute(void *ctx, str pc, bool muted) {
@@ -139,6 +154,30 @@ static void the_web_api(struct spt_relay *r) {
     }
 }
 
+// Refused for the rate limit: the PC is told how long, waits that out and asks again; a PC that ends doesn't wait.
+static void a_rate_limit(struct spt_relay *r) {
+    struct spt_relay_answer answer;
+    struct error err;
+    atomic_store(&session.busy, 1);
+    if (said(spt_relay_send(r, STR("GET"), STR("/v1/me/"), nullptr, &answer, &err), &err)) {
+        CHECK(answer.status == 429 && str_eq(buf_str(&answer.status_line), STR("429 Too Many Requests")));
+        CHECK(answer.has_retry_after && answer.retry_after_s == 1);
+        spt_relay_answer_drop(&answer);
+    }
+    struct spt_web web = {.relay = r, .a = alloc_heap()};
+    struct buf out;
+    buf_init(&out, alloc_heap());
+    atomic_store(&session.busy, 1);
+    const int before = atomic_load(&session.web_calls);
+    const uint64_t start = platform_timer_ms();
+    CHECK(said(spt_web_get(&web, STR("me/"), &out, &err), &err));
+    CHECK(out.len > 0 && platform_timer_ms() - start >= 1900 && atomic_load(&session.web_calls) == before + 2);
+    atomic_store(&session.busy, 1);
+    retry_stop_now(r->stop);
+    CHECK(spt_web_get(&web, STR("me/"), &out, &err) != status_ok && has(error_text(&err), "rate limit"));
+    buf_drop(&out);
+}
+
 static void the_sessions_own(struct spt_relay *r) {
     struct error err;
     CHECK(said(spt_relay_mute(r, STR("two"), true, &err), &err));
@@ -147,6 +186,7 @@ static void the_sessions_own(struct spt_relay *r) {
     CHECK(spt_relay_resume(r, &err) != status_ok);
     CHECK(str_eq(error_text(&err), STR("nothing to resume")));
     CHECK(said(spt_relay_refresh(r, &err), &err));
+    CHECK(atomic_load(&session.refreshes) == 1);
 
     struct spt_lyrics lyrics;
     if (said(spt_relay_lyrics(r, STR("sung"), &lyrics, &err), &err)) {
@@ -258,6 +298,7 @@ int main(void) {
     struct spt_relay_hooks hooks = {.a = alloc_heap(),
                                     .live = hook_live,
                                     .web = hook_web,
+                                    .refresh = hook_refresh,
                                     .mute = hook_mute,
                                     .resume = hook_resume,
                                     .lyrics = hook_lyrics,
@@ -270,6 +311,10 @@ int main(void) {
     a_handover(&r);
     out_of_reach(&r);
     spotifys_answers();
+    spt_relay_drop(&r);
+    spt_relay_serve(session.link, &hooks);
+    r = relay_to_session();
+    a_rate_limit(&r);
     spt_relay_drop(&r);
     authclient_link_free(session.link);
     buf_drop(&session.asked);

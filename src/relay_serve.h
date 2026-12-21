@@ -5,6 +5,7 @@
 #define SPT_RELAY_SERVE_H
 
 #include "base.h"
+#include "librespot.h"
 
 #include <authclient_link.h>
 
@@ -15,8 +16,11 @@ struct spt_relay_hooks {
     // Whether the session runs here.
     bool (*live)(void *ctx);
     // A Web API request on the session's token: method to /v1/<endpoint>, with the JSON body when json isn't nullptr;
-    // the answer's body appended to out. Fails as spt_web_session_call does.
-    enum status (*web)(void *ctx, str method, str endpoint, const str *json, struct buf *out, struct error *err);
+    // the answer's body appended to out. Fails as spt_web_session_call does, *refusal saying what Spotify answered.
+    enum status (*web)(void *ctx, str method, str endpoint, const str *json, struct buf *out,
+                       struct librespot_web_refusal *refusal, struct error *err);
+    // The library loaded from Spotify again, from the next request for it on.
+    void (*refresh)(void *ctx);
     // Mutes or unmutes a PC playing the session; false when it isn't playing it.
     bool (*mute)(void *ctx, str pc, bool muted);
     // Resumes the radio where it left off, playing it.

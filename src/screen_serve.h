@@ -11,6 +11,7 @@
 
 #include "base.h"
 #include "cast_serve.h"
+#include "problem.h"
 
 #include <authclient_link.h>
 
@@ -38,6 +39,8 @@ void spt_screen_server_live(struct spt_screen_server *s, bool live);
 // The PCs playing the session (the cast's), and what the session plays (a spt_session_playback's JSON, on one line).
 void spt_screen_server_pcs(struct spt_screen_server *s, const struct spt_cast_pc *pcs, size_t count);
 void spt_screen_server_playback(struct spt_screen_server *s, str playback_json);
+// The session's problems (problem.h), taking what they own.
+void spt_screen_server_problems(struct spt_screen_server *s, struct spt_problems *problems);
 // No longer answers, keeps what is still to be kept, and lets everything go.
 void spt_screen_server_end(struct spt_screen_server *s);
 

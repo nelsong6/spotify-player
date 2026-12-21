@@ -20,7 +20,11 @@ Spotify or reaches another PC:
 - `test/relay_test.c` and `test/screen_serve_test.c`: a PC and the session's holder over a link of the
   test's own, Spotify's answers made up.
 - `test/cast_serve_test.c`: the cast from the holder to three PCs, over links on loopback.
-- `test/session_app_test.c`: the session app on the house's simulation, its player and lease made up.
+- `test/session_app_test.c`: the session app on the house's simulation, its player and lease made up; the
+  next radio and the kept playlists, with Spotify's answers made up.
+- `test/session_part_test.c`: the part that starts the session, on a house of one PC in the test's own
+  folder, with made-up credentials and nothing listening in Spotify's place.
+- `test/budget_test.c`: the request budget, with short paces.
 - `test/saved_test.c`: the save and the settings.
 - `test/world_test.c`: spt itself in the one process, on a pane of the test's core. The process has no
   link to the PCs, so its pages are empty and its problem row says the session can't be reached: that

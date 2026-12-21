@@ -10,6 +10,8 @@
 #include "cast.h"
 #include "decl.h"
 
+#include <retry.h>
+
 // The call: its body a spt_relay_ask, its answer a spt_relay_head as a line of JSON, then the body's bytes.
 #define SPT_RELAY_KIND "spotify-player.relay"
 
@@ -33,6 +35,7 @@ struct spt_relay {
     // How long a request keeps trying to reach the session, and how often (30 s and 1 s).
     uint64_t reconnect_ms;
     uint64_t reconnect_interval_ms;
+    struct retry_stop *stop; // ends the waits a rate limit asks for (spt_web_call's), as the client stops
 };
 
 // A relay to the session as this ix reaches it (spt_cast_session_ix), or a test's.

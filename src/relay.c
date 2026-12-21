@@ -8,14 +8,13 @@
 #include "utils.h"
 #include "yyjson.h"
 
-#include <retry.h>
 #include <string.h>
 
 DECL_DESCRIBE(spt_radio_ids, SPT_RADIO_IDS_FIELDS);
 DECL_DESCRIBE(spt_relay_ask, SPT_RELAY_ASK_FIELDS);
 DECL_DESCRIBE(spt_relay_head, SPT_RELAY_HEAD_FIELDS);
 
-// How long a request may take: the session holds one while Spotify has asked it to wait, which
+// How long a request may take: the session holds one for its turn under the budget (budget.h's hold_ms), which
 // outlasts rspotify's own 10 s.
 #define RELAY_TIMEOUT_MS ((uint64_t)3 * 60 * 1000)
 #define RELAY_RECONNECT_MS ((uint64_t)30 * 1000)
@@ -27,10 +26,14 @@ void spt_relay_init(struct spt_relay *r, struct spt_cast_session session, struct
         .session = session,
         .reconnect_ms = RELAY_RECONNECT_MS,
         .reconnect_interval_ms = RELAY_RECONNECT_INTERVAL_MS,
+        .stop = retry_stop_new(),
     };
 }
 
-void spt_relay_drop(struct spt_relay *r) { *r = (struct spt_relay){0}; }
+void spt_relay_drop(struct spt_relay *r) {
+    if (r->stop != nullptr) retry_stop_free(r->stop);
+    *r = (struct spt_relay){0};
+}
 
 void spt_relay_answer_drop(struct spt_relay_answer *answer) {
     buf_drop(&answer->status_line);

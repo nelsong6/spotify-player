@@ -208,6 +208,20 @@ void spt_screen_server_playback(struct spt_screen_server *s, str playback_json) 
     retry_ready_tell(s->ready);
 }
 
+void spt_screen_server_problems(struct spt_screen_server *s, struct spt_problems *problems) {
+    platform_mutex_lock(&s->lock);
+    for (size_t i = 0; i < s->shown.problems.len; i++) decl_drop(&spt_problem_decl, &s->shown.problems.items[i]);
+    s->shown.problems.len = 0;
+    for (size_t i = 0; i < problems->items.len; i++) {
+        *DECL_PUSH(s->shown.problems, s->config.a) = problems->items.items[i];
+    }
+    problems->items.len = 0; // each moved
+    screen_changed_locked(s);
+    platform_mutex_unlock(&s->lock);
+    decl_drop(&spt_problems_decl, problems);
+    retry_ready_tell(s->ready);
+}
+
 // --- Its life
 
 STATUS enum status spt_screen_server_start(const struct spt_screen_server_config *config,

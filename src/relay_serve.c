@@ -16,6 +16,8 @@ DECL_DESCRIBE(spt_relay_mute_body, RELAY_MUTE_FIELDS);
 struct relay_reply {
     int64_t status;
     struct buf line, body;
+    bool has_retry_after; // Spotify's, or the session's own budget's: the PC waits it out
+    uint64_t retry_after_s;
 };
 
 static void relay_says(struct relay_reply *r, int64_t status, const char *line, str body) {
@@ -54,14 +56,17 @@ static void relay_forward(const struct spt_relay_hooks *h, const struct spt_rela
                           struct relay_reply *reply) {
     const str json = ask->json.some ? buf_str(&ask->json.value) : (str){0};
     struct error why = {0};
-    if (h->web(h->ctx, buf_str(&ask->method), endpoint, ask->json.some ? &json : nullptr, &reply->body, &why) ==
-        status_ok) {
+    struct librespot_web_refusal refusal = {0};
+    if (h->web(h->ctx, buf_str(&ask->method), endpoint, ask->json.some ? &json : nullptr, &reply->body, &refusal,
+               &why) == status_ok) {
         reply->status = 200;
         buf_put(&reply->line, STR("200 OK"));
         return;
     }
     buf_clear(&reply->body);
     spt_relay_web_status(error_text(&why), &reply->status, &reply->line);
+    reply->has_retry_after = refusal.has_retry_after;
+    reply->retry_after_s = refusal.retry_after_s;
     buf_put(&reply->body, error_text(&why));
     spt_log(spt_log_warn, "Relay: %.*s /v1/%.*s failed: %s", (int)ask->method.len, ask->method.ptr, (int)endpoint.len,
             endpoint.ptr, why.text);
@@ -101,8 +106,7 @@ static void relay_answer_with(const struct spt_relay_hooks *h, relay_asks_fn *as
     }
 }
 
-// The session's own endpoints (handle's). A refresh has nothing to forget: the session keeps no answers of
-// Spotify's, so each request is asked of it anew.
+// The session's own endpoints (handle's).
 static void relay_own(const struct spt_relay_hooks *h, const struct spt_relay_ask *ask, struct relay_reply *reply) {
     const str path = buf_str(&ask->path);
     const bool post = str_eq(buf_str(&ask->method), STR("POST"));
@@ -114,6 +118,7 @@ static void relay_own(const struct spt_relay_hooks *h, const struct spt_relay_as
     } else if (str_starts_with(path, image)) {
         relay_answer_with(h, h->image, str_slice(path, image.len, path.len - image.len), reply);
     } else if (post && str_eq(path, STR("/spt/refresh"))) {
+        h->refresh(h->ctx);
         relay_says(reply, 200, "200 OK", STR(""));
     } else if (post && str_eq(path, STR("/spt/mute"))) {
         relay_mute_pc(h, ask, reply);
@@ -155,6 +160,8 @@ STATUS static enum status relay_asked(void *ctx, const struct authclient_link_as
         return status_failed;
     }
     struct spt_relay_head head = {.status = reply.status};
+    head.retry_after.some = reply.has_retry_after;
+    head.retry_after.value = reply.retry_after_s < INT64_MAX ? (int64_t)reply.retry_after_s : INT64_MAX;
     buf_init(&head.status_line, h->a);
     buf_put(&head.status_line, buf_str(&reply.line));
     struct buf out;

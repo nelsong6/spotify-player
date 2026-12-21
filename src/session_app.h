@@ -8,7 +8,9 @@
 #define SPT_SESSION_APP_H
 
 #include "base.h"
+#include "budget.h"
 #include "decl.h"
+#include "keeper.h"
 #include "librespot.h"
 
 #include <house_pc.h>
@@ -72,8 +74,10 @@ struct spt_session_app_config {
     struct allocator *a;
     str device_name; // "Home"
     uint16_t initial_volume;
+    const struct spt_kept_playlist *kept; // the playlists the session keeps (keeper.h); none: it keeps none
+    size_t kept_count;
     str release;  // the build, kept with each play; empty: none
-    str client_id; // the Web API's client_id (D2); empty: the keymaster's
+    str client_id; // the Web API's client_id (D2), the account's own app; the session's own is Spotify's desktop's
     struct authclient_link *link; // the PCs' link: the cast is served on it while the session runs here (P13)
     const struct librespot_stand_in *ap_stand_in;
     const struct librespot_http_stand_in *http_stand_in;
@@ -83,6 +87,7 @@ struct spt_session_app_config {
     uint32_t prefer_count;
     const uint32_t *never;
     uint32_t never_count;
+    const struct spt_budget_pace *pace; // nullptr: Spotify's (spt_budget_pace_spotify)
 };
 
 struct spt_session_app;

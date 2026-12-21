@@ -67,7 +67,9 @@ DECL_RECORD(spt_player_request, SPT_PLAYER_REQUEST_FIELDS);
     X(spt_request_get_current_user_queue, "GetCurrentUserQueue")                                                       \
     X(spt_request_get_lyrics, "GetLyrics")                                                                             \
     X(spt_request_create_playlist, "CreatePlaylist")                                                                   \
-    X(spt_request_show_saved_radio, "ShowSavedRadio")
+    X(spt_request_show_saved_radio, "ShowSavedRadio")                                                                   \
+    X(spt_request_take_session, "TakeSession")                                                                         \
+    X(spt_request_keep_continue_mode, "KeepContinueMode")
 DECL_CHOICE(spt_client_request_kind, SPT_CLIENT_REQUEST_KINDS);
 
 // The kind and its fields:
@@ -111,8 +113,23 @@ str spt_client_request_action(const struct spt_client_request *r);
 
 // --- The client --------------------------------------------------------------------------------------
 
+struct spt_rec_last_session_watch;
+
+// The house's record of the last session, as a PC uses it: read, and told what was changed here. Each may wait for the
+// house, so a worker calls it. All nullptr: none (a test).
+struct spt_client_keep {
+    void *ctx;
+    // The record into *out (*found: there is one).
+    enum status (*read)(void *ctx, struct spt_saved_session *out, bool *found, struct allocator *a,
+                        struct error *err);
+    enum status (*radio)(void *ctx, const struct spt_saved_radio *radio, struct error *err);
+    enum status (*mode)(void *ctx, enum spt_continue_mode mode, struct error *err);
+};
+
 struct spt_client {
     struct allocator *a;
+    struct spt_client_keep keep;
+    struct spt_rec_last_session_watch *keep_watch; // the record's (spt_client_keep_watch), or nullptr
     struct spt_state *state;
     struct spt_relay relay;
     struct spt_web web;
@@ -127,6 +144,9 @@ struct spt_client {
 
 // A PC's client for the state, its relay the session as this ix reaches it (spt_cast_session_ix).
 void spt_client_init(struct spt_client *c, struct spt_state *state, struct allocator *a);
+// Tells the client of each change to the house's record from now on (spt_request_take_session), until it is dropped:
+// the next radio the session goes on to, or what another PC set. Waits for this PC's member, so a worker calls it.
+STATUS enum status spt_client_keep_watch(struct spt_client *c, struct error *err);
 // A client whose relay reaches session (tests).
 void spt_client_init_at(struct spt_client *c, struct spt_state *state, struct spt_cast_session session,
                         struct allocator *a);
@@ -162,9 +182,10 @@ void spt_client_page_events(struct spt_client *c, bool settled, bool visualizati
 // session as the radio about to play.
 void spt_show_radio_page(struct spt_state *s, str seed_uri, str seed_name, struct spt_track *tracks, size_t count,
                          bool has_source, str source_playlist);
-// Takes in the previous run's radio, when its session was one, and opens its page while nothing has
-// been opened here or come from the session. Reads the session file with the lock not held: a worker's,
-// never the screen's thread.
-void spt_show_saved_radio_page(struct spt_state *s);
+// Takes in the last session as the house's record has it: what it plays, its continue mode and its radio, whose
+// tracks its page shows. A window on the page of the radio before moves on to the new one's. opening, as the app
+// starts: its page is opened, while nothing has been opened here or come from the session. A worker's, never the
+// screen's thread.
+STATUS enum status spt_client_take_session(struct spt_client *c, bool opening, struct error *err);
 
 #endif

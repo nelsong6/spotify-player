@@ -102,6 +102,8 @@ static bool two_in_control(void) { return two_sees("{\"controller\":\"two\","); 
 static bool two_sees_library(void) { return two_sees("\"screen\":{\"made\":\"up\"}"); }
 static bool two_sees_pcs(void) { return two_sees("\"pcs\":[{\"id\":\"two\",\"name\":\"two\",\"muted\":true}]"); }
 static bool two_sees_playback(void) { return two_sees("\"playback\":{\"at_ms\":1}"); }
+static bool two_sees_problem(void) { return two_sees("\"kind\":\"radio_stopped\",\"text\":\"made up\""); }
+static bool two_sees_none(void) { return two_sees("\"problems\":[]"); }
 static bool one_in_control(void) { return two_sees("{\"controller\":\"one\","); }
 static bool two_sees_ones(void) { return one_in_control() && two_sees("\"screen\":{\"history\""); }
 static bool kept_made_up(void) { return kept_is(STR("{\"made\":\"up\"}")); }
@@ -224,6 +226,17 @@ int main(void) {
     spt_screen_server_playback(server, STR("{\"at_ms\":1}"));
     CHECK(within(two_sees_playback) && two_sees_library());
 
+    // and of the session's problems, which aren't this PC's own
+    spt_session_problem_set(spt_problem_radio_stopped, STR("made up"));
+    struct spt_problems problems = {0};
+    spt_session_problems_current(&problems, heap);
+    spt_screen_server_problems(server, &problems);
+    CHECK(within(two_sees_problem) && !spt_problem_get(spt_problem_radio_stopped, &house.kept));
+    spt_session_problem_clear(spt_problem_radio_stopped);
+    spt_session_problems_current(&problems, heap);
+    spt_screen_server_problems(server, &problems);
+    CHECK(within(two_sees_none));
+
     // spt's side: locked while two is in control
     struct spt_configs configs;
     CHECK(spt_configs_load(&configs, nullptr, STR("spt-screen-test-not-there"), heap, &err) == status_ok);
@@ -271,5 +284,6 @@ int main(void) {
     buf_drop(&house.kept);
     retry_stop_free(paused);
     spt_problems_finish();
+    spt_session_problems_finish();
     return check_end("screen_serve_test");
 }

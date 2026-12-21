@@ -119,3 +119,18 @@ message Screen {
   // screen.json as the PC in control last sent it (src/ui_state.h's spt_screen, in the Rust's serde forms).
   string screen_json = 1;
 }
+
+// --- The kept playlists (keeper.rs's PlaylistState, once keeper.json beside the session's slots): how far each is
+// kept, so the PC that takes the session's lease goes on from there.
+
+// spotify-player.kept-playlist, keyed by the playlist's id.
+message KeptPlaylist {
+  option (record) = true;
+  option (given_key) = true;
+  // The newest play from it already acted on (history_after), and when it was last kept: milliseconds since 1970, UTC
+  // (RFC 3339 in keeper.json).
+  optional int64 history_after_ms = 1;
+  optional int64 last_kept_ms = 2;
+  // The song playing from it then, the radio's or Spotify's elsewhere.
+  optional string kept_at = 3;
+}

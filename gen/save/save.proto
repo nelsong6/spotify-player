@@ -48,8 +48,8 @@ message Settings {
   string theme = 1 [(default) = "dracula"];
   // The log file's folder in a process of its own; empty for the cache folder.
   string log_folder = 2;
-  // The saved playback session's file; empty for last_session.json in the cache folder. The session's own last session
-  // is a record on the house (spotify-player.last-session), so nothing is shared on the NAS.
+  // The saved playback session's file, which nothing reads or writes any more: the session is a record on the house
+  // (spotify-player.last-session), and each PC reads its own copy.
   string session_file = 3;
   // cast_server, the host of the session's old doors: the PCs' own link names the PC holding the session now.
   reserved 4;

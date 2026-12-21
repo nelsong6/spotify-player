@@ -185,7 +185,6 @@ static void the_checkpoint(void) {
 static void nelsons_settings(void) {
     const struct spt_settings *s = &configs.app;
     CHECK(str_eq(s->theme, STR("dracula")));
-    CHECK(s->session_file.len == 0); // the cache folder's last_session.json, nothing on the NAS
     CHECK(str_eq(s->device_name, STR("Home")));
     CHECK(str_eq(s->playback_format, STR("{status} {track} \u2022 {artists} {liked}\n{album} \u2022 {genres}\n{metadata}")));
     CHECK(str_eq(s->play_icon, STR("\u25B6")) && str_eq(s->pause_icon, STR("\u258C\u258C")));
@@ -200,8 +199,6 @@ static void nelsons_settings(void) {
     CHECK(s->ascii_cover == spt_ascii_cover_pulse && !s->sort_artist_albums_by_type);
     CHECK(!s->enable_mouse_scroll_volume && !s->enable_relative_line_number);
     CHECK(spt_playback_metadata_field_count == 4 && str_eq(spt_playback_metadata_fields[3], STR("device")));
-    // the session's folder is the cache folder
-    CHECK(str_eq(spt_session_folder(&configs), buf_str(&configs.cache_folder)));
 }
 
 // A setting changed in the save is in force, the rest stay the defaults; a layout the library can't

@@ -13,6 +13,7 @@
 #include "history.h"
 #include "house.h"
 #include "librespot.h"
+#include "session.h"
 
 #include "history/records.h"
 
@@ -29,6 +30,8 @@ struct spt_last_start {
     str context_uri;
     const str *uris;
     size_t uri_count;
+    // The radio page the tracks are, when the one who starts it made it; nullptr: the one kept, if it is its tracks.
+    struct spt_rec_saved_radio *radio;
 };
 bool spt_last_session_edit_start(struct spt_rec_last_session *s, const struct spt_last_start *start);
 
@@ -67,11 +70,30 @@ void spt_last_session_describe(const struct spt_rec_last_session *s, str track_u
 bool spt_last_session_resume(const struct spt_rec_last_session *s, struct librespot_load_request *out,
                              bool *then_next);
 
+// --- The radio page and the continue mode, as a PC sets them and shows them (state/session.rs's record_radio and
+// cycle_continue_mode)
+
+// A radio page made for tracks a PC started: kept when the playback is its tracks, in order.
+bool spt_last_session_edit_radio(struct spt_rec_last_session *s, bool found, struct spt_rec_saved_radio *radio);
+bool spt_last_session_edit_mode(struct spt_rec_last_session *s, enum spt_continue_mode mode);
+enum spt_continue_mode spt_last_continue_mode(str continue_mode);
+// radio as the record keeps it, its lists in arena and its strings radio's own.
+struct spt_rec_saved_radio *spt_last_radio_of(const struct spt_saved_radio *radio, struct allocator *arena);
+// The record's playback, radio page and continue mode, as a PC keeps them (session.h).
+void spt_last_session_saved(const struct spt_rec_last_session *s, struct spt_saved_session *out, struct allocator *a);
+// The playlist the playback came from, which the next radio's seed is picked from: its radio's, or the one it plays;
+// empty: none (source_playlist).
+str spt_last_session_source(const struct spt_rec_last_session *s);
+
 // --- Over the house's real host, waiting (not from the house's own thread)
 
 STATUS enum status spt_last_session_record_start(struct house_host *h, struct allocator *a,
                                                  const struct spt_last_start *start, struct error *err);
 STATUS enum status spt_last_session_record_place(struct house_host *h, struct allocator *a,
                                                  const struct spt_last_place *place, struct error *err);
+STATUS enum status spt_last_session_record_radio(struct house_host *h, struct allocator *a,
+                                                 const struct spt_saved_radio *radio, struct error *err);
+STATUS enum status spt_last_session_record_mode(struct house_host *h, struct allocator *a, enum spt_continue_mode mode,
+                                                struct error *err);
 
 #endif

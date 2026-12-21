@@ -7,8 +7,8 @@ This file guides coding agents when working in this repository.
 `spotify-player` is a terminal Spotify client (requires Spotify Premium), ported from Rust to C as a
 component of the world (ix, ORD-593). In this fork it is a home radio with Spotify as its backend:
 read `docs/design.md` before designing a feature. Every PC plays one shared session on the home
-cluster (the home cast; see Fork notes). The session stays Rust, in romaine-life/spt-session at the
-tag it pins; this repository is a PC's side only. The Rust is in this repository's history: each C
+cluster (the home cast; see Fork notes). Until the switch-over (README, The session in ix) the session is
+the Rust's, in romaine-life/spt-session at the tag it pins; its C port is here, run by a PC of the house. The Rust is in this repository's history: each C
 file's comment names the Rust it ports, and README's "Not ported" lists what was left in it.
 
 ## Architecture
@@ -47,6 +47,9 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `last_session.c`              | The last session as a record (P12b): recorded as it plays, resumed by the next holder |
 | `follow.c`                    | The session following Spotify's cluster, and the player playing along (P12b)          |
 | `web_session.c`               | The session's own Web API client: the PKCE token from ix/secrets, refreshed (P12b)     |
+| `session_part.c`              | What starts the session app on each PC, once its sign-in is in ix/secrets (P14)        |
+| `budget.c`                    | The Web API's request budget: one pace, identical reads merged, 429s waited out (P14)  |
+| `radio_next.c`, `keeper.c`    | The next radio when the playback runs out; the kept playlists (P14)                    |
 
 ### Concurrency model
 

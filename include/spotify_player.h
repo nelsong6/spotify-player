@@ -31,4 +31,13 @@ int spt_world_app(const str *args, size_t count, struct lang_world *w);
 // isn't spotify-player's.
 int spt_world_typed(const struct lang_app_run *run, struct lang_world *w);
 
+// The music session's part, one an ix, which runs with the world on every PC, a window open or not (SES-1020's P14):
+// once this PC's copy of the house's records is up and ix/secrets holds the session's Spotify sign-in
+// (spotify-player/credentials), it places the session on the house, and runs it whenever the house gives this PC its
+// lease. Without a sign-in it starts nothing, and says so once in the log and in every window here; it starts by itself
+// once one comes. Returns at once, the rest on a thread of its own; fails when that can't start.
+STATUS enum status spt_session_part_start(struct error *err);
+// The session stopped here, if it runs, its place recorded; the lease stays this PC's member's. As ix ends.
+void spt_session_part_stop(void);
+
 #endif
