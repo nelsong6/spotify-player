@@ -38,6 +38,8 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `media.c`                     | OS media keys, through ix/platform's media controls                         |
 | `cli*.c`                      | Subcommands, and the thread the open copy answers them on                   |
 | `saved.c`                     | spt's save (ix/save): the world's restore, and the settings changed         |
+| `session_app.c`               | The session in ix, on the house's lease (P12): sign-in, player, Spirc, pause |
+| `play_report.c`, `history.c`  | The session's plays reported to Spotify; its play history as records        |
 
 ### Concurrency model
 

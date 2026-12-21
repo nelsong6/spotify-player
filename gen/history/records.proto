@@ -1,0 +1,47 @@
+// The radio's play history as records on the house's log (the census's P12, SES-1020): history.rs's plays table,
+// once history.db beside the session's slots, a column a field and nothing more. The session app (src/history.c)
+// alone writes them, on the PC holding the session's lease: a play put as its song starts and ended as it ends, so a
+// song cut off by the session's end is kept too, marked cut_off by the next session. Fields are only ever added.
+syntax = "proto3";
+
+package spt_rec;
+
+// One of a track's artists, as history.rs's artists JSON held each: {uri, name}.
+message Artist {
+  string uri = 1;
+  string name = 2;
+}
+
+// spotify-player.play, keyed by its id: history.db's row id, twelve digits, so the plays read in the order they
+// started (the plays_started_at index); a session app numbers its plays on from the last there is.
+message Play {
+  option (record) = true;
+  option (given_key) = true;
+  option (index) = "by-track field track_uri"; // plays_track_uri
+  // Milliseconds since 1970, UTC (started_at and ended_at: RFC 3339 with milliseconds in history.db).
+  int64 started_at_ms = 1;
+  optional int64 ended_at_ms = 2;
+  // finished, skipped, stopped or cut_off (the session ended); none while it plays.
+  optional string end_reason = 3;
+  int64 start_position_ms = 4;
+  int64 played_ms = 5;
+  string track_uri = 6;
+  optional string name = 7;
+  repeated Artist artists = 8;
+  optional string album = 9;
+  repeated string album_artists = 10;
+  optional int64 duration_ms = 11;
+  optional bool explicit = 12;
+  optional int32 popularity = 13;
+  // What Spotify played it from: the radio's playlist, an album, ...
+  optional string context_uri = 14;
+  optional string radio_uri = 15;
+  optional string radio_kind = 16;
+  // The song's place in the radio's list, from 0.
+  optional int64 radio_position = 17;
+  optional string continue_mode = 18;
+  bool following = 19;
+  // The PCs playing it aloud as it started.
+  repeated string heard_by = 20;
+  optional string release = 21;
+}

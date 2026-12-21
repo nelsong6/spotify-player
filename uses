@@ -26,6 +26,12 @@ ix/stb-image-world
 ix/secrets
 # The relay's requests tried again while the session is out of reach.
 ix/retry
+# The session app (src/session_app.c, SES-1020's P12): Spotify's session, player and Connect device, ported.
+ix/librespot
+# The session's lease and the play history's records (src/history.c, gen/history.c); house_pc.h reads
+# auth-client's link header.
+ix/house
+ix/auth-client
 # Outside code, by its name on the world's list (ix/ix release/outside.pin).
 yyjson
 libyaml
