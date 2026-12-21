@@ -55,8 +55,6 @@ struct spt_app {
 // The app for configs (which outlive it): its log lines kept, the state, and a PC's client on the
 // session's relay; the previous run's radio page opens when its session was a radio.
 void spt_app_init(struct spt_app *app, const struct spt_configs *configs, struct allocator *a);
-// The same with the client on a relay at base (tests).
-void spt_app_init_at(struct spt_app *app, const struct spt_configs *configs, str base, struct allocator *a);
 // Stops what it started and lets everything go.
 void spt_app_drop(struct spt_app *app);
 

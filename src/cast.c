@@ -190,14 +190,17 @@ static str cast_where_holder(void *ctx) {
     return house_pc_holder(STR(SPT_SESSION_SERVICE));
 }
 
+struct spt_cast_session spt_cast_session_ix(void) {
+    return (struct spt_cast_session){.link = authclient_link_ix(), .where = cast_where_holder};
+}
+
 void spt_cast_init(struct spt_cast *c, const struct spt_configs *configs, str version, struct spt_cast_hooks hooks,
                    struct allocator *a) {
     struct buf host;
     buf_init(&host, a);
     platform_hostname(&host);
-    const struct spt_cast_session session = {.link = authclient_link_ix(), .where = cast_where_holder};
-    spt_cast_init_at(c, session, buf_str(&configs->cache_folder), buf_str(&host), version, spt_cast_os_devices(a),
-                     hooks, a);
+    spt_cast_init_at(c, spt_cast_session_ix(), buf_str(&configs->cache_folder), buf_str(&host), version,
+                     spt_cast_os_devices(a), hooks, a);
     buf_drop(&host);
 }
 

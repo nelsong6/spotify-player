@@ -108,3 +108,14 @@ message LastSession {
   string continue_mode = 6;
   SessionState state = 7;
 }
+
+// --- The shared screen (screen/session.rs's screen.json): what every PC's window shows, kept by the PC holding the
+// session's lease, so the next one to hold it, or a window opened with no other open, starts from it.
+
+// spotify-player.screen, keyed "shared": the one screen there is.
+message Screen {
+  option (record) = true;
+  option (given_key) = true;
+  // screen.json as the PC in control last sent it (src/ui_state.h's spt_screen, in the Rust's serde forms).
+  string screen_json = 1;
+}

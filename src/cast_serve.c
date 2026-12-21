@@ -53,28 +53,34 @@ struct spt_cast_server {
 
 static int64_t serve_now(void) { return spt_cast_now_us(); }
 
-// --- The PCs playing it aloud, told
+// --- The PCs playing it, told
 
 struct serve_heard {
     char names[SPT_CAST_PCS_MAX][SERVE_PC_MAX];
-    str pcs[SPT_CAST_PCS_MAX];
+    struct spt_cast_pc pcs[SPT_CAST_PCS_MAX];
     size_t count;
 };
 
-// With the lock held: who plays it aloud now, copied so it is told once the lock is let go.
+// With the lock held: who plays it now, copied so it is told once the lock is let go.
 static void serve_heard_copy(struct spt_cast_server *s, struct serve_heard *h) {
     h->count = 0;
     for (size_t i = 0; i < SPT_CAST_PCS_MAX; i++) {
         const struct serve_pc *p = &s->pcs[i];
-        if (!p->used || p->muted) continue;
+        if (!p->used) continue;
         memcpy(h->names[h->count], p->name, p->len);
-        h->pcs[h->count] = (str){h->names[h->count], p->len};
+        h->pcs[h->count] = (struct spt_cast_pc){.name = {h->names[h->count], p->len}, .muted = p->muted};
         h->count++;
     }
 }
 
 static void serve_heard_tell(struct spt_cast_server *s, const struct serve_heard *h) {
-    if (s->config.heard != nullptr) s->config.heard(s->config.ctx, h->pcs, h->count);
+    str aloud[SPT_CAST_PCS_MAX];
+    size_t count = 0;
+    for (size_t i = 0; i < h->count; i++) {
+        if (!h->pcs[i].muted) aloud[count++] = h->pcs[i].name;
+    }
+    if (s->config.pcs != nullptr) s->config.pcs(s->config.ctx, h->pcs, h->count);
+    if (s->config.heard != nullptr) s->config.heard(s->config.ctx, aloud, count);
 }
 
 static struct serve_pc *serve_pc_find(struct spt_cast_server *s, str name) {
@@ -223,7 +229,7 @@ STATUS static enum status serve_cast(void *ctx, const struct authclient_link_ask
     platform_mutex_lock(&s->lock);
     if (!s->live || s->ending) {
         platform_mutex_unlock(&s->lock);
-        error_set(err, "this PC doesn't hold the session");
+        error_set(err, SPT_CAST_NOT_HERE);
         return status_failed;
     }
     struct serve_pc *pc = serve_pc_find(s, q->from);

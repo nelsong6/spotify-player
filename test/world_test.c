@@ -1,21 +1,19 @@
 // spt in the one process (spotify_player.h, run.h's spt_run_world; ORD-698): spt run on a thread of
 // its own with its World in process on a core's door, as entry starts an app. The core is the
 // test's: it answers the pane channel as sessions' native panes do and counts the frames spt
-// publishes. The session (the relay, the screen and the cast) is at a loopback address where nothing
-// listens, so nothing leaves the PC and no audio device is ever opened (CI's Windows runs in session
+// publishes. The process has no link to the PCs, so the session (its relay, screen and cast) is out of
+// reach, nothing leaves the PC and no audio device is ever opened (CI's Windows runs in session
 // 0, with none). The test is only that spt starts, draws and ends without crashing. Every wait is
 // bounded.
 #include "check.h"
 #include "language.h"
 #include "logline.h"
+#include "platform/core.h"
 #include "platform/file.h"
 #include "platform/system.h"
 #include "platform/thread.h"
 #include "problem.h"
-#include "relay.h"
 #include "run.h"
-#include "save/save.h"
-#include "saved.h"
 #include "spotify_player.h"
 
 // How long a test waits for what spt is to do (it draws every 32 ms).
@@ -187,24 +185,11 @@ static void folders_up(void) {
     platform_path_join(&cache_folder, buf_str(&folder), STR("cache"));
     platform_path_join(&save_file, buf_str(&folder), STR("spotify-player.save"));
     CHECK(platform_dir_create_all(buf_str(&folder), &err) == status_ok);
-    // the session where nothing listens: a setting changed in spt's save, as one changed while ix ran
-    struct spt_save save = {0};
-    spt_settings_set_cast_server(alloc_heap(), &save, STR("127.0.0.1"));
-    struct save_file f;
-    bool held = false;
-    CHECK(save_open_at(buf_str(&save_file), spt_save_declaration, &f, &held, &err) == status_ok);
-    CHECK(save_write(&f, &spt_save_desc, &save, &err) == status_ok);
-    CHECK(save_flush(&f, &err) == status_ok);
-    save_close(&f);
-    lang_clear(alloc_heap(), &spt_save_desc, &save);
-    // the test's own saves and secrets, never the PC's
+    // the test's own saves, never the PC's
     platform_saves_dir_for_test();
-    secrets_for_test();
 }
 
 static void folders_down(void) {
-    // the test's secrets let go of, their save closed
-    secrets_for_test();
     struct error err;
     CHECK(platform_dir_remove_all(buf_str(&folder), &err) == status_ok);
     buf_drop(&folder);

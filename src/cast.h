@@ -21,6 +21,9 @@ struct spt_cast_session {
     spt_cast_where_fn *where;
     void *ctx;
 };
+// The session as this ix reaches it: its own link to the PCs (nullptr in a test's world), and the PC holding the
+// session's lease.
+struct spt_cast_session spt_cast_session_ix(void);
 
 // What the cast calls back with, from its own threads.
 struct spt_cast_hooks {

@@ -824,6 +824,24 @@ static void test_history_as_records(void) {
 
 // --- The stored credentials, and the pause when nobody plays it aloud
 
+// A session that didn't start, or whose connection ended, is tried again while the lease is kept, and only then.
+static void test_lease_waits(void) {
+    struct spt_session_lease l = {0};
+    CHECK(!spt_session_lease_waits(&l));
+    CHECK(spt_session_lease_told(&l, &(struct house_pc_lease){.holds = true}) == spt_session_act_start);
+    CHECK(!spt_session_lease_waits(&l));
+    l.running = false; // it didn't start
+    CHECK(spt_session_lease_waits(&l));
+    CHECK(spt_session_lease_told(&l, &(struct house_pc_lease){.holds = true}) == spt_session_act_start);
+    l.running = false;
+    // asked to hand it over meanwhile: released once, and not again and again
+    CHECK(spt_session_lease_told(&l, &(struct house_pc_lease){.holds = true, .handing = true}) ==
+          spt_session_act_release);
+    CHECK(!spt_session_lease_waits(&l));
+    CHECK(spt_session_lease_told(&l, &(struct house_pc_lease){0}) == spt_session_act_none);
+    CHECK(!spt_session_lease_waits(&l));
+}
+
 static void test_credentials_and_unheard(void) {
     struct librespot_credentials c;
     librespot_credentials_init(&c, heap);
@@ -858,6 +876,7 @@ static void test_credentials_and_unheard(void) {
 
 int main(void) {
     heap = alloc_heap();
+    test_lease_waits();
     test_credentials_and_unheard();
     test_play_report();
     test_history_as_records();

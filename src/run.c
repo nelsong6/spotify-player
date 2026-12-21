@@ -139,11 +139,7 @@ static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs
         return code;
     }
     struct spt_app app;
-    if (places != nullptr && places->relay.len > 0) {
-        spt_app_init_at(&app, configs, places->relay, alloc_heap());
-    } else {
-        spt_app_init(&app, configs, alloc_heap());
-    }
+    spt_app_init(&app, configs, alloc_heap());
     str path = places != nullptr ? places->save : STR("");
     if (spt_app_save(&app, path, run_restores(w, path), &err) != status_ok) {
         spt_log(spt_log_error, "Failed to open the save: %s", err.text);

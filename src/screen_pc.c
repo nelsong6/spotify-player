@@ -1,7 +1,8 @@
-// A PC's side of the shared screen (screen/pc.rs).
+// A PC's side of the shared screen (screen/pc.rs): a call to the PC holding the session's lease, which answers with
+// the screen for as long as it lasts (screen_serve.c).
 #include "screen_pc.h"
+#include "cast_serve.h"
 #include "session_app.h"
-#include "spt_doors.h"
 
 #include "platform/core.h"
 #include "platform/system.h"
@@ -9,27 +10,25 @@
 #include "utils.h"
 #include "yyjson.h"
 
+#include <house_pcs.h>
 #include <string.h>
 
 DECL_DESCRIBE(spt_pc_list, SPT_PC_LIST_FIELDS);
 
-// How long the follower waits before trying the session again.
+// How long the follower waits before asking for the session again.
 #define SCREEN_RECONNECT_MS ((uint64_t)2000)
 // How often the PC in control checks for changes nothing announced, such as a page opened once its
 // data arrived.
 #define SCREEN_POLL_MS ((uint64_t)100)
-// Bounds on the connection's waits: a connect, a write, and a read between checks for stopping.
-#define SCREEN_DIAL_MS ((uint64_t)20000)
-#define SCREEN_WRITE_MS ((uint64_t)5000)
-#define SCREEN_READ_MS ((uint64_t)250)
+// How long saying something to the session may take.
+#define SCREEN_SAY_MS ((uint64_t)5000)
 
 // --- The link ------------------------------------------------------------------------------------------
 
-void spt_screen_init_at(struct spt_screen_link *l, struct spt_state *state, struct spt_client *client, str host,
-                        uint16_t port, str pc, struct allocator *a) {
-    *l = (struct spt_screen_link){.a = a, .state = state, .client = client, .port = port};
-    buf_init(&l->server, a);
-    buf_put(&l->server, host);
+void spt_screen_init_at(struct spt_screen_link *l, struct spt_state *state, struct spt_client *client,
+                        struct spt_cast_session session, str pc, struct allocator *a) {
+    *l = (struct spt_screen_link){.a = a, .state = state, .client = client, .session = session};
+    buf_init(&l->holder, a);
     buf_init(&l->pc, a);
     buf_put(&l->pc, pc);
     platform_mutex_init(&l->lock);
@@ -38,16 +37,14 @@ void spt_screen_init_at(struct spt_screen_link *l, struct spt_state *state, stru
 
 void spt_screen_init(struct spt_screen_link *l, struct spt_state *state, struct spt_client *client,
                      struct allocator *a) {
-    // cast_server's port is Snapcast's
-    str server = state->configs->app.cast_server;
-    size_t colon = server.len;
-    while (colon > 0 && server.ptr[colon - 1] != ':') colon--;
-    str host = colon > 0 ? str_slice(server, 0, colon - 1) : server;
-    struct buf pc;
-    buf_init(&pc, a);
-    platform_hostname(&pc);
-    spt_screen_init_at(l, state, client, host, SPT_SCREEN_PORT, buf_str(&pc), a);
-    buf_drop(&pc);
+    struct buf computer;
+    buf_init(&computer, a);
+    platform_hostname(&computer);
+    // the name the link proves this PC by, which the session knows it by: the house's
+    const struct house_pc *self = house_pc_of_computer(buf_str(&computer));
+    const str pc = self != nullptr ? str_from(self->name) : buf_str(&computer);
+    spt_screen_init_at(l, state, client, spt_cast_session_ix(), pc, a);
+    buf_drop(&computer);
 }
 
 // Swaps two lists of the same items (every list is a decl_list_layout).
@@ -68,19 +65,11 @@ static void screen_copy(const struct decl_type *type, const void *from, void *to
     buf_drop(&json);
 }
 
-// Sends a message to the session, when connected (send). Under the link's lock.
-STATUS static enum status screen_send_locked(struct spt_screen_link *l, str line, struct error *err) {
-    if (!l->has_stream) return status_ok;
-    size_t sent = 0;
-    enum platform_stream_failure why;
-    return platform_stream_write_within(l->stream, line, SCREEN_WRITE_MS, &sent, &why, err);
-}
-
-STATUS static enum status screen_send(struct spt_screen_link *l, str line, struct error *err) {
-    platform_mutex_lock(&l->lock);
-    enum status result = screen_send_locked(l, line, err);
-    platform_mutex_unlock(&l->lock);
-    return result;
+// Says line to the session on holder (screen_serve.h's SPT_SCREEN_SAY_KIND).
+STATUS static enum status screen_say(struct spt_screen_link *l, str holder, str line, struct error *err) {
+    struct authclient_link_call call = {
+        .pc = holder, .kind = STR(SPT_SCREEN_SAY_KIND), .body = line, .timeout_ms = SCREEN_SAY_MS};
+    return authclient_link_ask(l->session.link, &call, err);
 }
 
 bool spt_screen_is_settled(struct spt_screen_link *l) {
@@ -124,17 +113,10 @@ void spt_screen_changed(struct spt_screen_link *l) {
 }
 
 void spt_screen_take_control(struct spt_screen_link *l) {
-    struct buf line;
-    buf_init(&line, l->a);
-    spt_to_session_take(&line, buf_str(&l->pc));
     platform_mutex_lock(&l->lock);
     l->in_control = true;
-    struct error err;
-    if (screen_send_locked(l, buf_str(&line), &err) != status_ok) {
-        spt_log(spt_log_warn, "Failed to take control of the shared screen: %s", err.text);
-    }
+    l->take_due = true; // the sender tells the session, so a key press never waits on it
     platform_mutex_unlock(&l->lock);
-    buf_drop(&line);
     spt_screen_changed(l);
 }
 
@@ -342,6 +324,8 @@ STATUS static enum status screen_message(struct spt_screen_link *l, str line, st
     bool in_control = message.controller.some && str_eq(buf_str(&message.controller.value), buf_str(&l->pc));
     platform_mutex_lock(&l->lock);
     bool settled = l->settled;
+    // taken here since the session said this: it will say so once it is told
+    if (l->take_due) in_control = true;
     platform_mutex_unlock(&l->lock);
     // a window just started in control, as after an update, picks up where the screen was before
     // sending its own
@@ -359,7 +343,7 @@ STATUS static enum status screen_message(struct spt_screen_link *l, str line, st
     }
     // only once it shows, or the sender would send what this window had before
     platform_mutex_lock(&l->lock);
-    l->in_control = in_control;
+    l->in_control = in_control || l->take_due;
     l->settled = true;
     platform_mutex_unlock(&l->lock);
     if (in_control) spt_screen_changed(l);
@@ -378,137 +362,170 @@ static bool screen_stopped(void *context) {
     return screen_stopping(context);
 }
 
-// Connects to the session at one of the host's addresses.
-STATUS static enum status screen_connect(struct spt_screen_link *l, struct platform_stream *out, struct error *err) {
-    struct error why;
-    // Its door (doors.h): the name looked up, and each of its addresses tried.
-    enum platform_stream_failure failure;
-    enum status result =
-        spt_door_screen_dial(nullptr, buf_str(&l->server), l->port, SCREEN_DIAL_MS, 0, out, &failure, &why);
-    if (result != status_ok) {
-        error_set(err, "connect to %.*s:%u: %s", (int)l->server.len, l->server.ptr, (unsigned)l->port, why.text);
-    }
-    return result;
+// The session told this PC takes control, when that is due; false when it couldn't be.
+STATUS static enum status screen_take(struct spt_screen_link *l, str holder, struct error *err) {
+    struct buf line;
+    buf_init(&line, l->a);
+    spt_to_session_take(&line, buf_str(&l->pc));
+    enum status result = screen_say(l, holder, buf_str(&line), err);
+    buf_drop(&line);
+    if (result != status_ok) return status_failed;
+    platform_mutex_lock(&l->lock);
+    l->take_due = false;
+    platform_mutex_unlock(&l->lock);
+    return status_ok;
 }
 
-// One connection to the session, followed until it ends (follow).
-STATUS static enum status screen_follow(struct spt_screen_link *l, struct error *err) {
-    struct platform_stream stream;
-    if (screen_connect(l, &stream, err) != status_ok) return status_failed;
-    struct buf take;
-    buf_init(&take, l->a);
-    spt_to_session_take(&take, buf_str(&l->pc));
-    platform_mutex_lock(&l->lock);
-    l->stream = stream;
-    l->has_stream = true;
-    // a PC in control when the connection dropped keeps control
-    enum status result = l->in_control ? screen_send_locked(l, buf_str(&take), err) : status_ok;
-    if (result == status_ok) l->connected = true;
-    platform_mutex_unlock(&l->lock);
-    buf_drop(&take);
-    if (result != status_ok) return status_failed;
-    spt_problem_clear(spt_problem_screen);
-    spt_log(spt_log_info, "Shared screen: connected to %.*s:%u", (int)l->server.len, l->server.ptr,
-            (unsigned)l->port);
-
-    struct screen_last last = {0};
-    buf_init(&last.playback, l->a);
-    buf_init(&last.controller, l->a);
-    buf_init(&last.screen, l->a);
+// The session's answer as it comes: lines, each a message.
+struct screen_taking {
+    struct spt_screen_link *l;
     struct buf in;
-    buf_init(&in, l->a);
-    char chunk[8192];
-    for (;;) {
-        size_t end = str_find(buf_str(&in), STR("\n"));
-        if (end < in.len) {
-            str line = str_slice(buf_str(&in), 0, end);
-            if (line.len > 0 && line.ptr[line.len - 1] == '\r') line = str_slice(line, 0, line.len - 1);
-            result = screen_message(l, line, &last, err);
-            if (result != status_ok) break;
-            memmove(in.ptr, &in.ptr[end + 1], in.len - end - 1);
-            in.len -= end + 1;
-            continue;
-        }
-        if (screen_stopping(l)) {
-            error_set(err, "the link is stopping");
-            result = status_failed;
-            break;
-        }
-        size_t got = 0;
-        enum platform_stream_failure why;
-        if (platform_stream_read_within(stream, chunk, sizeof chunk, SCREEN_READ_MS, &got, &why, err) != status_ok) {
-            if (why == platform_stream_timed_out) continue;
-            result = status_failed;
-            break;
-        }
-        if (got == 0) {
-            error_set(err, "the session closed the connection");
-            result = status_failed;
-            break;
-        }
-        buf_put(&in, (str){chunk, got});
+    struct screen_last last;
+    enum status result;
+    struct error *err;
+};
+
+static bool screen_part(void *ctx, str bytes) {
+    struct screen_taking *t = ctx;
+    struct spt_screen_link *l = t->l;
+    platform_mutex_lock(&l->lock);
+    const bool first = !l->connected;
+    l->connected = true;
+    const bool stopping = l->stopping;
+    platform_mutex_unlock(&l->lock);
+    if (stopping) return false;
+    if (first) {
+        spt_problem_clear(spt_problem_screen);
+        spt_log(spt_log_info, "Shared screen: the session is on %.*s", (int)l->holder.len, l->holder.ptr);
     }
-    buf_drop(&in);
-    buf_drop(&last.playback);
-    buf_drop(&last.controller);
-    buf_drop(&last.screen);
+    buf_put(&t->in, bytes);
+    for (;;) {
+        size_t end = str_find(buf_str(&t->in), STR("\n"));
+        if (end >= t->in.len) return true;
+        t->result = screen_message(l, str_slice(buf_str(&t->in), 0, end), &t->last, t->err);
+        if (t->result != status_ok) return false;
+        memmove(t->in.ptr, &t->in.ptr[end + 1], t->in.len - end - 1);
+        t->in.len -= end + 1;
+    }
+}
+
+// The session's screen, asked of the PC holding it and followed until it ends (follow). holder is the follower's own.
+STATUS static enum status screen_follow(struct spt_screen_link *l, struct error *err) {
+    if (l->session.link == nullptr) {
+        error_set(err, "this ix has no link to the PCs");
+        return status_failed;
+    }
+    buf_clear(&l->holder);
+    buf_put(&l->holder, l->session.where(l->session.ctx));
+    if (l->holder.len == 0) {
+        error_set(err, "no PC holds it");
+        return status_failed;
+    }
+    // a PC in control when the last one ended keeps control: said first, so the screen comes with it in control
+    platform_mutex_lock(&l->lock);
+    const bool take = l->in_control;
+    platform_mutex_unlock(&l->lock);
+    if (take && screen_take(l, buf_str(&l->holder), err) != status_ok) return status_failed;
+
+    struct screen_taking t = {.l = l, .result = status_ok, .err = err};
+    buf_init(&t.in, l->a);
+    buf_init(&t.last.playback, l->a);
+    buf_init(&t.last.controller, l->a);
+    buf_init(&t.last.screen, l->a);
+    platform_mutex_lock(&l->lock);
+    const bool stopping = l->stopping;
+    if (!stopping) {
+        l->call = (struct authclient_link_call){
+            .pc = buf_str(&l->holder), .kind = STR(SPT_SCREEN_KIND), .part = screen_part, .ctx = &t};
+        l->calling = true;
+    }
+    platform_mutex_unlock(&l->lock);
+    enum status result = status_failed;
+    if (stopping) {
+        error_set(err, "the link is stopping");
+    } else {
+        struct error why;
+        const enum status asked = authclient_link_ask(l->session.link, &l->call, &why);
+        platform_mutex_lock(&l->lock);
+        l->calling = false;
+        platform_mutex_unlock(&l->lock);
+        if (t.result != status_ok) {
+            // a message that doesn't read: err says why
+        } else if (asked != status_ok) {
+            *err = why;
+        } else {
+            error_set(err, "it stopped running on %.*s", (int)l->holder.len, l->holder.ptr);
+        }
+    }
+    buf_drop(&t.in);
+    buf_drop(&t.last.playback);
+    buf_drop(&t.last.controller);
+    buf_drop(&t.last.screen);
     return result;
 }
 
 static void screen_follower(void *arg) {
     struct spt_screen_link *l = arg;
+    struct buf said; // the last reason logged: the same one every 2 s is said once
+    buf_init(&said, l->a);
     while (!screen_stopping(l)) {
-        struct error err;
+        struct error err = {0};
         if (screen_follow(l, &err) != status_ok && !screen_stopping(l)) {
-            spt_log(spt_log_warn, "The shared screen's connection to %.*s ended: %s", (int)l->server.len,
-                    l->server.ptr, err.text);
-            // problem::reason: the innermost cause, without the connect's context
-            str reason = str_from(err.text);
-            size_t colon = str_find(reason, STR(": "));
-            if (str_starts_with(reason, STR("connect to ")) && colon < reason.len) {
-                reason = str_slice(reason, colon + 2, reason.len - colon - 2);
-            } else if (str_starts_with(reason, STR("parse the session's message: "))) {
-                reason = str_slice(reason, 29, reason.len - 29);
+            platform_mutex_lock(&l->lock);
+            if (l->connected) buf_clear(&said);
+            platform_mutex_unlock(&l->lock);
+            if (!str_eq(buf_str(&said), error_text(&err))) {
+                spt_log(spt_log_warn, "The shared screen has no session: %s", err.text);
+                buf_clear(&said);
+                buf_put(&said, error_text(&err));
             }
             struct buf text;
             buf_init(&text, l->a);
-            buf_format(&text, "Can't reach the session on %.*s: %.*s", (int)l->server.len, l->server.ptr,
-                       (int)reason.len, reason.ptr);
+            buf_format(&text, "Can't reach the session: %s", err.text);
             spt_problem_set(spt_problem_screen, buf_str(&text));
             buf_drop(&text);
         }
         platform_mutex_lock(&l->lock);
         l->settled = true;
         l->connected = false;
-        if (l->has_stream) platform_stream_close(&l->stream);
-        l->has_stream = false;
         // what the session said is no longer known
         decl_drop(&spt_problems_decl, &l->problems);
         l->problems = (struct spt_problems){0};
         platform_mutex_unlock(&l->lock);
-        // the reconnect's pace, cut short by stopping (the time running out is the pause done)
+        // the next ask's pace, cut short by stopping (the time running out is the pause done)
         struct error paused;
         (void)retry_ready_wait(l->stopped, STR("the link's end"), SCREEN_RECONNECT_MS, nullptr, screen_stopped, l,
                                &paused);
     }
+    buf_drop(&said);
 }
 
-// While in control, sends the screen whenever it changes (send_changes).
+// While in control, tells the session so, and sends the screen whenever it changes (send_changes).
 static void screen_sender(void *arg) {
     struct spt_screen_link *l = arg;
-    struct buf last, screen, line;
+    struct buf last, screen, line, holder;
     buf_init(&last, l->a);
     buf_init(&screen, l->a);
     buf_init(&line, l->a);
+    buf_init(&holder, l->a);
     for (;;) {
         bool woken = false;
         if (platform_queue_recv_ms(l->wake, &woken, SCREEN_POLL_MS) == platform_recv_closed) break;
         platform_mutex_lock(&l->lock);
-        bool sending = l->connected && l->in_control;
+        const bool sending = l->connected && l->in_control;
+        const bool take = sending && l->take_due;
         platform_mutex_unlock(&l->lock);
         if (!sending) {
             // sent again in full once this PC is in control
             buf_clear(&last);
+            continue;
+        }
+        buf_clear(&holder);
+        buf_put(&holder, l->session.where(l->session.ctx));
+        struct error err;
+        if (holder.len == 0) continue; // the lease is moving: the follower asks the next holder
+        if (take && screen_take(l, buf_str(&holder), &err) != status_ok) {
+            spt_log(spt_log_warn, "Failed to take control of the shared screen: %s", err.text);
             continue;
         }
         buf_clear(&screen);
@@ -518,8 +535,7 @@ static void screen_sender(void *arg) {
         if (str_eq(buf_str(&screen), buf_str(&last))) continue;
         buf_clear(&line);
         spt_to_session_screen(&line, buf_str(&l->pc), buf_str(&screen));
-        struct error err;
-        if (screen_send(l, buf_str(&line), &err) != status_ok) {
+        if (screen_say(l, buf_str(&holder), buf_str(&line), &err) != status_ok) {
             spt_log(spt_log_warn, "Failed to send the shared screen: %s", err.text);
             continue;
         }
@@ -529,6 +545,7 @@ static void screen_sender(void *arg) {
     buf_drop(&last);
     buf_drop(&screen);
     buf_drop(&line);
+    buf_drop(&holder);
 }
 
 STATUS enum status spt_screen_start(struct spt_screen_link *l, struct error *err) {
@@ -545,20 +562,19 @@ STATUS enum status spt_screen_start(struct spt_screen_link *l, struct error *err
 void spt_screen_drop(struct spt_screen_link *l) {
     platform_mutex_lock(&l->lock);
     l->stopping = true;
-    // a read in progress ends at once
-    if (l->has_stream) platform_stream_shutdown(l->stream);
+    // the call it follows ends at once
+    if (l->calling) authclient_link_leave(l->session.link, &l->call);
     platform_mutex_unlock(&l->lock);
     if (l->stopped != nullptr) retry_ready_tell(l->stopped);
     if (l->wake != nullptr) platform_queue_close(l->wake);
     if (l->follower != nullptr) platform_thread_join(l->follower);
     if (l->sender != nullptr) platform_thread_join(l->sender);
     if (l->wake != nullptr) platform_queue_unref(l->wake);
-    if (l->has_stream) platform_stream_close(&l->stream);
     retry_ready_free(l->stopped);
     decl_drop(&spt_pc_list_decl, &l->pcs);
     decl_drop(&spt_problems_decl, &l->problems);
     platform_mutex_finish(&l->lock);
-    buf_drop(&l->server);
+    buf_drop(&l->holder);
     buf_drop(&l->pc);
     *l = (struct spt_screen_link){0};
 }

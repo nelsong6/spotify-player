@@ -51,9 +51,8 @@ message Settings {
   // The saved playback session's file; empty for last_session.json in the cache folder. The session's own last session
   // is a record on the house (spotify-player.last-session), so nothing is shared on the NAS.
   string session_file = 3;
-  // The home cast's session: Snapcast's host (and port), whose host also has the relay and the
-  // shared screen.
-  string cast_server = 4 [(default) = "spt.home.romaine.life"];
+  // cast_server, the host of the session's old doors: the PCs' own link names the PC holding the session now.
+  reserved 4;
   // The device this PC's player asks for, by its name.
   string device_name = 5 [(default) = "Home"];
   string playback_format = 6 [(default) = "{status} {track} • {artists} {liked}\n{album} • {genres}\n{metadata}"];

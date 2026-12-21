@@ -27,6 +27,9 @@
 #define SPT_CAST_TIME_KIND "spotify-player.cast-time"
 #define SPT_CAST_INFO_KIND "spotify-player.cast-info"
 
+// What a PC the session doesn't run on says to a call of the session's: the caller asks the lease's holder again.
+#define SPT_CAST_NOT_HERE "this PC doesn't hold the session"
+
 // snapserver.conf's buffer: a chunk plays this long after it was stamped.
 #define SPT_CAST_BUFFER_MS ((int64_t)600)
 // snapserver's chunk_ms: the PCM sent in chunks of this long.
@@ -40,11 +43,19 @@
 // The PCs playing the session aloud now, told as they change (on the thread that changed it, never under the
 // server's lock).
 typedef void spt_cast_heard_fn(void *ctx, const str *pcs, size_t count);
+// Every PC playing the session now, by its name, and whether it is muted (snapserver's client list), told as the
+// heard ones are.
+struct spt_cast_pc {
+    str name;
+    bool muted;
+};
+typedef void spt_cast_pcs_fn(void *ctx, const struct spt_cast_pc *pcs, size_t count);
 
 struct spt_cast_server_config {
     struct allocator *a;
     struct authclient_link *link; // the PCs' link, which the three kinds are answered on
     spt_cast_heard_fn *heard;     // nullptr: nobody
+    spt_cast_pcs_fn *pcs;         // nullptr: nobody
     void *ctx;
 };
 

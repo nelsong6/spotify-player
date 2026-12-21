@@ -39,6 +39,9 @@ struct spt_session_lease {
 enum spt_session_act spt_session_lease_told(struct spt_session_lease *l, const struct house_pc_lease *now);
 // The player went quiet or stopped being so: what to do now.
 enum spt_session_act spt_session_lease_quiet(struct spt_session_lease *l, bool quiet);
+// Whether a session that isn't running is to be tried again: it didn't start, or its connection ended, and the lease is
+// still this PC's to keep. Not while it is being handed over: then the lease's own next word is waited for.
+bool spt_session_lease_waits(const struct spt_session_lease *l);
 // Whether a player event says the player is quiet now (*quiet) or playing (!*quiet); false: it says neither.
 // Quiet: between tracks (end of track, unavailable), paused or stopped; not: loading or playing.
 bool spt_session_quiet_of(const struct librespot_player_event *e, bool *quiet);

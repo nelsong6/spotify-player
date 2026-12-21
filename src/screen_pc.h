@@ -1,14 +1,14 @@
 // A PC's side of the shared screen (screen/pc.rs): it follows the session's screen while another PC
 // is in control, and sends its own while in control. With the session out of reach, the PC is its
-// own screen. The session's playback and the PCs playing its audio come over the same connection.
+// own screen. The session's playback and the PCs playing its audio come with it.
 #ifndef SPT_SCREEN_PC_H
 #define SPT_SCREEN_PC_H
 
 #include "app_state.h"
 #include "base.h"
+#include "cast.h"
 #include "client.h"
 #include "decl.h"
-#include "platform/ipc.h"
 #include "platform/thread.h"
 #include "retry.h"
 #include "problem.h"
@@ -30,18 +30,19 @@ struct spt_screen_link {
     struct spt_state *state;
     struct spt_client *client;
     struct spt_screen_hooks hooks;
-    struct buf server; // the session's host: cast_server without its port
-    uint16_t port;     // SPT_SCREEN_PORT, or a test's
-    struct buf pc;     // this PC's host name, so a window restarted by an update keeps control
+    struct spt_cast_session session; // the PCs' link, and where the session runs
+    struct buf holder; // the PC last asked for the screen (the follower's own)
+    struct buf pc;     // this PC as the link names it, so a window restarted by an update keeps control
     // Guards everything below.
     struct platform_mutex lock;
     bool connected;
     bool in_control;
+    bool take_due; // this PC took control, and the session hasn't been told yet
     // Whether this PC knows what it shows: the session's screen arrived, or the session is out of
     // reach and the PC is its own screen.
     bool settled;
-    bool has_stream;
-    struct platform_stream stream;
+    bool calling; // the follower is in call, the screen's
+    struct authclient_link_call call;
     struct spt_pc_list pcs;
     struct spt_problems problems; // what's wrong on the session, as it last said while connected
     bool stopping;
@@ -52,14 +53,13 @@ struct spt_screen_link {
     struct platform_thread *sender;
 };
 
-// A link to the session at cast_server's host (configs' app.cast_server, its port dropped), as this
-// machine's host name.
+// A link to the session as this ix reaches it (spt_cast_session_ix), as this PC.
 void spt_screen_init(struct spt_screen_link *l, struct spt_state *state, struct spt_client *client,
                      struct allocator *a);
-// A link to host at port, as pc (tests).
-void spt_screen_init_at(struct spt_screen_link *l, struct spt_state *state, struct spt_client *client, str host,
-                        uint16_t port, str pc, struct allocator *a);
-// Connects in the background, reconnecting every 2 s, and sends the screen while in control.
+// A link to session, as pc (tests).
+void spt_screen_init_at(struct spt_screen_link *l, struct spt_state *state, struct spt_client *client,
+                        struct spt_cast_session session, str pc, struct allocator *a);
+// Asks for the screen in the background, again every 2 s once it ends, and sends the screen while in control.
 STATUS enum status spt_screen_start(struct spt_screen_link *l, struct error *err);
 // Stops the threads and lets go of the link.
 void spt_screen_drop(struct spt_screen_link *l);
