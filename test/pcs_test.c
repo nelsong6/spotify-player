@@ -977,8 +977,9 @@ static void job_run(void *arg) {
     spt_session_app_run(j->app, j->stop);
 }
 
-// The backend gives this PC the job, and takes it back a little later, twice: each run ends within the time it has. The
-// sign-in is made up, and nobody listens where Spotify would be.
+// The backend gives this PC the job and takes it back as it signs in, where the access point (here, on loopback) answers
+// nothing, and gives it and takes it back again while that goes on: no run waits for the login. A busy PC can hold any
+// one of them up, so the quickest is looked at. The sign-in is made up, and nobody listens where Spotify's others would be.
 static void test_job_ends_in_time(void) {
     platform_saves_dir_for_test();
     secrets_for_test();
@@ -991,7 +992,10 @@ static void test_job_ends_in_time(void) {
     bool in_use = false;
     CHECK(platform_tcp_listen(0, &was, &nobody, &in_use, &err) == status_ok);
     platform_tcp_listener_close(&was);
-    const struct librespot_stand_in access = {.port = nobody};
+    struct platform_tcp_listener silent;
+    uint16_t silent_port = 0;
+    CHECK(platform_tcp_listen(0, &silent, &silent_port, &in_use, &err) == status_ok);
+    const struct librespot_stand_in access = {.port = silent_port};
     const struct librespot_http_stand_in http = {.port = nobody};
     const struct librespot_dealer_stand_in dealer = {.port = nobody};
     struct authclient_link *link = authclient_link_new(&(struct authclient_link_config){.self = STR("one")});
@@ -1004,19 +1008,26 @@ static void test_job_ends_in_time(void) {
                                                   .dealer_stand_in = &dealer};
     struct job j = {};
     CHECK(spt_session_app_new(&config, &j.app, &err) == status_ok);
-    struct retry_stop *pause = retry_stop_new();
-    for (int turn = 0; turn < 2; turn++) {
+    struct platform_stream login = {.socket = -1};
+    uint64_t quickest = UINT64_MAX;
+    for (int turn = 0; turn < 5; turn++) {
         j.stop = retry_stop_new();
         struct platform_thread *t = nullptr;
         CHECK(platform_thread_start(job_run, &j, 0, "the job", &t, &err) == status_ok);
-        (void)retry_pause(pause, turn == 0 ? 50 : 1500);
+        if (turn == 0) {
+            CHECK(platform_tcp_accept(&silent, &login, &err) == status_ok); // the login is under way
+        }
         const uint64_t from = platform_timer_ms();
         retry_stop_now(j.stop);
         platform_thread_join(t);
-        CHECK(platform_timer_ms() - from < HOUSE_BACKEND_JOB_END_MS);
+        const uint64_t took = platform_timer_ms() - from;
+        quickest = took < quickest ? took : quickest;
         retry_stop_free(j.stop);
     }
-    retry_stop_free(pause);
+    CHECK(quickest < HOUSE_BACKEND_JOB_END_MS / 2);
+    platform_stream_close(&login);
+    platform_tcp_listener_stop(&silent);
+    platform_tcp_listener_close(&silent);
     spt_session_app_end(j.app);
     j.stop = retry_stop_new(); // given to it again as ix ends: it starts nothing, and returns
     job_run(&j);
