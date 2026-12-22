@@ -5,6 +5,8 @@
 //   with a play and a last session changed since, nothing is put twice and nothing changed is undone;
 // - the history on the first PC: a play put as it starts with what the item loaded said, numbered on, its progress at a
 //   pause, ended finished, the next one skipped, and the last left playing;
+// - what a release brings of spt-session's: each play once and before ix's own, one an earlier copy had unended completed,
+//   the rest only where ix has none, and again, nothing; a number that would be ix's own takes nothing more in;
 // - the first PC off, as a power cut leaves it: the second resumes the last session where it was, marks the play left
 //   playing cut_off, and numbers on;
 // - the last session followed: another PC's change is told of, and taken; the shared screen kept;
@@ -32,11 +34,16 @@
 #include <retry.h>
 #include <secrets/declare.h>
 #include <string.h>
+#include <wad.h>
+#include <wad_born.h>
 
 #include "history/records.h"
 #include "history_old/records.h"
 
 static struct allocator *heap;
+
+// The number of ix's own first play (src/backend.c).
+#define OWN 1000000U
 
 static void must(enum status s, const struct error *err) {
     if (s != status_ok) {
@@ -267,7 +274,7 @@ static struct librespot_player_event track_event(enum librespot_player_event_kin
 }
 
 // The history on the first PC, after the three plays from before: the third had been left playing. The song it leaves
-// playing is number 6.
+// playing is ix's third.
 static void test_history(void) {
     struct spt_history hist;
     spt_history_init(&hist, heap, nullptr, STR("ix 2026-12-20"));
@@ -303,7 +310,7 @@ static void test_history(void) {
     spt_history_handle(&hist, &e, &d);
 
     struct spt_rec_play p;
-    get_play(4, &p);
+    get_play(OWN + 0, &p);
     CHECK(p.track_uri.len > 0);
     CHECK(p.started_at_ms == 1766000000000 && p.start_position_ms == 1500 && p.played_ms == 0);
     CHECK(!p.has_end_reason && !p.has_ended_at_ms);
@@ -330,7 +337,7 @@ static void test_history(void) {
     clock_ms = 30000;
     e = track_event(librespot_player_paused, 1);
     spt_history_handle(&hist, &e, &d);
-    get_play(4, &p);
+    get_play(OWN + 0, &p);
     CHECK(p.played_ms == 30000 && !p.has_end_reason);
     spt_rec_play_clear(heap, &p);
     clock_ms = 40000;
@@ -339,7 +346,7 @@ static void test_history(void) {
     clock_ms = 190000;
     e = track_event(librespot_player_end_of_track, 1);
     spt_history_handle(&hist, &e, &d);
-    get_play(4, &p);
+    get_play(OWN + 0, &p);
     CHECK(p.played_ms == 180000 && p.has_end_reason && str_eq(p.end_reason, STR("finished")));
     CHECK(p.has_ended_at_ms && p.ended_at_ms == 1766000190000);
     spt_rec_play_clear(heap, &p);
@@ -350,11 +357,108 @@ static void test_history(void) {
     clock_ms += 5000;
     e = track_event(librespot_player_playing, 3);
     spt_history_handle(&hist, &e, &d);
-    get_play(5, &p);
+    get_play(OWN + 1, &p);
     CHECK(p.has_end_reason && str_eq(p.end_reason, STR("skipped")) && p.played_ms == 5000);
     CHECK(!p.has_name && p.artists.len == 0);
     spt_rec_play_clear(heap, &p);
     spt_history_drop(&hist); // the session ends without a stop
+}
+
+// --- What a release brings, in a born file a type, as ix/wad lays it
+
+static void born_add(struct buf *part, const char *key, const struct lang_desc *desc, const void *record) {
+    struct buf bytes;
+    buf_init(&bytes, heap);
+    lang_encode(desc, record, &bytes);
+    if (part->len == 0) {
+        wad_records_write(STR("spotify-player"), 1, STR(""), part);
+    }
+    wad_record_write(str_from(key), 0, buf_str(&bytes), part);
+    buf_drop(&bytes);
+}
+
+static void born_lay(str born, const char *type, struct buf *part) {
+    struct buf path;
+    buf_init(&path, heap);
+    platform_path_join(&path, born, str_from(type));
+    struct error err;
+    CHECK(platform_file_write(buf_str(&path), buf_str(part), &err) == status_ok);
+    buf_drop(&path);
+    buf_drop(part);
+}
+
+static void outside_lay(str born) {
+    struct buf plays, last, screen, kept;
+    buf_init(&plays, heap);
+    buf_init(&last, heap);
+    buf_init(&screen, heap);
+    buf_init(&kept, heap);
+    struct spt_rec_play p = {.started_at_ms = 1765000400000, // the third, which ix had as it played
+                             .has_ended_at_ms = true,
+                             .ended_at_ms = 1765000500000,
+                             .has_end_reason = true,
+                             .end_reason = STR("finished"),
+                             .played_ms = 100000,
+                             .track_uri = STR("spotify:track:made-up-3")};
+    born_add(&plays, "000000000003", &spt_rec_play_desc, &p);
+    p.started_at_ms = 1765000600000;
+    p.track_uri = STR("spotify:track:made-up-4");
+    born_add(&plays, "000000000004", &spt_rec_play_desc, &p);
+    born_add(&plays, "000000000007", &spt_rec_play_desc, // still playing as it was copied; two before it are gone
+             &(struct spt_rec_play){.started_at_ms = 1765000700000, .track_uri = STR("spotify:track:made-up-5")});
+    born_add(&last, "last", &spt_rec_last_session_desc,
+             &(struct spt_rec_last_session){.has_context_uri = true, .context_uri = STR("spotify:album:made-up")});
+    born_add(&screen, "shared", &spt_rec_screen_desc, &(struct spt_rec_screen){.screen_json = STR("{\"page\":\"made up\"}")});
+    born_add(&kept, "made-up-list-1", &spt_rec_kept_playlist_desc,
+             &(struct spt_rec_kept_playlist){.has_history_after_ms = true, .history_after_ms = 1765000500000});
+    born_add(&kept, "made-up-list-2", &spt_rec_kept_playlist_desc, &(struct spt_rec_kept_playlist){});
+    born_lay(born, WAD_BORN_SPT_PLAY, &plays);
+    born_lay(born, WAD_BORN_SPT_LAST_SESSION, &last);
+    born_lay(born, WAD_BORN_SPT_SCREEN, &screen);
+    born_lay(born, WAD_BORN_SPT_KEPT_PLAYLIST, &kept);
+}
+
+static void outside_comes(str born, size_t put, size_t same) {
+    outside_lay(born);
+    struct error err = {};
+    struct wad_born_came came;
+    wad_born_came_init(&came);
+    CHECK(spt_session_born(born, &came, &err) == status_ok);
+    CHECK(came.records == 7 && came.put == put && came.same == same && came.kept == 1);
+    CHECK(str_eq(buf_str(&came.said), STR("kept ix's own: the last session, the outside one differs\n")));
+    wad_born_came_drop(&came);
+}
+
+static void test_outside(void) {
+    struct error err = {};
+    struct buf born;
+    buf_init(&born, heap);
+    platform_path_join(&born, buf_str(&pcs[0].house.dir), STR("born"));
+    CHECK(platform_dir_create_all(buf_str(&born), &err) == status_ok);
+    outside_comes(buf_str(&born), 6, 0);
+    CHECK(plays_there() == 8);
+    struct spt_rec_play p;
+    get_play(3, &p);
+    CHECK(p.played_ms == 100000 && str_eq(p.end_reason, STR("finished")));
+    spt_rec_play_clear(heap, &p);
+    get_play(7, &p);
+    CHECK(str_eq(p.track_uri, STR("spotify:track:made-up-5")) && str_eq(p.end_reason, STR("cut_off")));
+    spt_rec_play_clear(heap, &p);
+    outside_comes(buf_str(&born), 0, 6);
+
+    struct buf plays, path;
+    buf_init(&plays, heap);
+    buf_init(&path, heap);
+    born_add(&plays, "000001000000", &spt_rec_play_desc, &(struct spt_rec_play){.track_uri = STR("spotify:track:made-up-6")});
+    born_lay(buf_str(&born), WAD_BORN_SPT_PLAY, &plays);
+    struct wad_born_came came;
+    wad_born_came_init(&came);
+    CHECK(spt_session_born(buf_str(&born), &came, &err) != status_ok && came.records == 0 && plays_there() == 8);
+    wad_born_came_drop(&came);
+    platform_path_join(&path, buf_str(&born), STR(WAD_BORN_SPT_PLAY));
+    CHECK(platform_file_exists(buf_str(&path))); // nothing of it is lost
+    buf_drop(&path);
+    buf_drop(&born);
 }
 
 // The second PC, the first one off: its next song's play is numbered on, and the one the first left playing is cut off.
@@ -368,15 +472,15 @@ static void test_history_goes_on(void) {
     struct librespot_player_event e = track_event(librespot_player_playing, 4);
     spt_history_handle(&hist, &e, &d);
     struct spt_rec_play p;
-    get_play(6, &p);
+    get_play(OWN + 2, &p);
     CHECK(p.has_end_reason && str_eq(p.end_reason, STR("cut_off")));
     spt_rec_play_clear(heap, &p);
-    get_play(7, &p);
+    get_play(OWN + 3, &p);
     CHECK(!p.has_end_reason && !p.has_release);
     CHECK(str_eq(p.track_uri, STR("spotify:track:0000000000000000000004")));
     spt_rec_play_clear(heap, &p);
     spt_history_stop(&hist);
-    get_play(7, &p);
+    get_play(OWN + 3, &p);
     CHECK(p.has_end_reason && str_eq(p.end_reason, STR("stopped")));
     spt_rec_play_clear(heap, &p);
     spt_history_drop(&hist);
@@ -451,7 +555,9 @@ static void test_screen_kept(void) {
     struct error err;
     struct buf screen;
     buf_init(&screen, heap);
-    CHECK(spt_screen_read(&screen, nullptr, &err) == status_ok && screen.len == 0);
+    CHECK(spt_screen_read(&screen, nullptr, &err) == status_ok);
+    CHECK(str_eq(buf_str(&screen), STR("{\"page\":\"made up\"}"))); // spt-session's, as a release's files brought it
+    buf_clear(&screen);
     CHECK(spt_screen_record(STR("{\"made\":\"up\"}"), nullptr, &err) == status_ok);
     CHECK(spt_screen_read(&screen, nullptr, &err) == status_ok);
     CHECK(str_eq(buf_str(&screen), STR("{\"made\":\"up\"}")));
@@ -840,6 +946,7 @@ int main(void) {
     pc_at(&pcs[0]);
     test_brought();
     test_history();
+    test_outside();
     last_started();
 
     // The first PC off: its member says nothing to the others.
@@ -849,7 +956,7 @@ int main(void) {
     pc_at(&pcs[1]);
     last_resumed();
     test_history_goes_on();
-    CHECK(plays_there() == 7);
+    CHECK(plays_there() == 9);
     test_followed();
     test_screen_kept();
     test_next_radio();

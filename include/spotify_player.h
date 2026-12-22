@@ -11,6 +11,7 @@
 #include <base.h>
 #include <language.h>
 #include <language/line.h>
+#include <wad_born.h>
 
 // spt's name in the world's app table.
 #define SPT_APP "spt"
@@ -49,5 +50,11 @@ STATUS enum status spt_bring_before(struct error *err);
 STATUS enum status spt_session_part_start(struct lang_world *world, struct error *err);
 // The session stopped here, if it runs, its place recorded: as ix ends, and before world does.
 void spt_session_part_stop(void);
+
+// What spt-session kept outside ix (history.db, last_session.json, screen.json, keeper.json), which a release with --bring
+// spotify brings (ix/wad's wad_bring.h) in the files it wrote in born (<home>\house\born\spotify-player.*), put in
+// that database over the line: every play once, the rest only where ix has none of its own, and each read back. Asked
+// again, it goes on where it stopped and puts nothing twice. Not on the house's own thread.
+STATUS enum status spt_session_born(str born, struct wad_born_came *came, struct error *err);
 
 #endif

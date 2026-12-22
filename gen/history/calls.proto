@@ -49,6 +49,13 @@ service Spotify {
   rpc Bring(BringAsk) returns (Brought) {
     option (changes) = true;
   }
+  // What spt-session kept outside ix, which a release brought in files (spotify_player.h's spt_session_born), a piece at a
+  // time: each play put where it isn't there, or in place of the same play as an earlier copy had it, not ended yet; the
+  // last session, the screen and a playlist's mark only where there is none. Any other that isn't the same stays, and is
+  // named. ix's own plays are numbered past every one of them (src/backend.c).
+  rpc BringOutside(BringOutsideAsk) returns (BroughtOutside) {
+    option (changes) = true;
+  }
 }
 
 message ReadLastAsk {}
@@ -129,6 +136,24 @@ message PlayAt {
 message BringAsk {
   repeated PlayAt plays = 1;
   repeated LastSession last = 2; // the one, or none
+}
+
+message KeptAt {
+  string id = 1; // the playlist
+  KeptPlaylist kept = 2;
+}
+
+message BringOutsideAsk {
+  repeated PlayAt plays = 1;
+  repeated LastSession last = 2; // the one, or none
+  repeated Screen screen = 3;    // the same
+  repeated KeptAt kept = 4;
+}
+
+message BroughtOutside {
+  uint64 put = 1;
+  uint64 same = 2;          // there already
+  repeated string kept = 3; // ix's own, not the same: "play 000000000012", "the last session"
 }
 
 message Brought {

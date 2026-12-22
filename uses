@@ -31,6 +31,8 @@ ix/librespot
 # The backend's job the session runs on, spotify-player's database (gen/history.c) kept by ix's backend, and the records
 # on the house's log from before it (gen/history_old.c); house_pc.h reads auth-client's link header.
 ix/house
+# What spt-session kept, from the files a release wrote (wad_born.h).
+ix/wad
 # A test's backend holds the database in SQLite's memory (language/test_backend.h).
 ix/sqlite
 ix/auth-client
