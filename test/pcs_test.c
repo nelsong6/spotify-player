@@ -9,9 +9,11 @@
 //   the rest only where ix has none, and again, nothing; a number that would be ix's own takes nothing more in;
 // - the first PC off, as a power cut leaves it: the second resumes the last session where it was, marks the play left
 //   playing cut_off, and numbers on;
+// - a play deleted from the app, asked first, and every play of a song;
 // - the job's run, with nobody listening where Spotify would be: each ends within the second it has.
 #include "../src/asks.h"
 #include "../src/brought.h"
+#include "../src/events.h"
 #include "check.h"
 #include "history.h"
 #include "platform.h"
@@ -446,6 +448,88 @@ static void test_outside(void) {
     buf_drop(&born);
 }
 
+// --- A play deleted for good
+
+static void typed(struct spt_events *e, const char *text, enum tui_key then) {
+    const str keys = str_from(text);
+    for (size_t i = 0; i <= keys.len; i++) {
+        struct tui_event ev = {.kind = tui_event_key, .key = {.kind = tui_key_press}};
+        ev.key.code = i < keys.len ? (struct tui_key_code){.key = tui_key_char, .ch = (uint32_t)keys.ptr[i]}
+                                   : (struct tui_key_code){.key = then};
+        spt_events_handle(e, &ev, 0);
+    }
+    spt_events_plays_settle(e);
+}
+
+static bool shown(const struct spt_state *s, const char *text) {
+    const str frame = buf_str(&s->ui.local_said).len > 0 ? buf_str(&s->ui.local_said) : buf_str(&s->ui.local_frame);
+    return s->ui.local_popup == spt_popup_plays && str_find(frame, str_from(text)) < frame.len;
+}
+
+// From the palette: the play picked, asked, kept on "No", deleted on "Yes", and every play of a song. One
+// deleted as it plays isn't kept again, and the song after it is put as any.
+static void test_deleted(void) {
+    struct spt_configs configs;
+    struct spt_state state;
+    struct error err;
+    CHECK(spt_configs_load(&configs, nullptr, STR("spt-pcs-test-not-there"), heap, &err) == status_ok);
+    spt_state_init(&state, &configs, heap);
+    struct spt_events e = {.state = &state};
+    const size_t before = plays_there();
+    struct buf keys[3];
+    for (int i = 0; i < 3; i++) {
+        buf_init(&keys[i], heap);
+        const struct spt_rec_play p = {.started_at_ms = 1770000000000 + i,
+                                       .track_uri = i == 1 ? STR("spotify:track:other") : STR("spotify:track:same"),
+                                       .has_name = true,
+                                       .name = i == 1 ? STR("Zebra Crossing") : STR("Quiet Harbour")};
+        CHECK(spt_play_keep(&keys[i], &p, nullptr, &err) == status_ok);
+    }
+    CHECK(plays_there() == before + 3);
+
+    typed(&e, "/delete a play", tui_key_enter);
+    CHECK(shown(&state, "Quiet Harbour") && shown(&state, "Zebra Crossing"));
+    typed(&e, "Zebra", tui_key_enter);
+    CHECK(shown(&state, "No, keep it") && !shown(&state, "plays of this song"));
+    typed(&e, "No, keep", tui_key_enter);
+    CHECK(state.ui.local_popup == spt_popup_shared && plays_there() == before + 3);
+
+    typed(&e, "/delete a play", tui_key_enter);
+    typed(&e, "Quiet", tui_key_enter);
+    CHECK(shown(&state, "Yes, delete all 2 plays of this song"));
+    typed(&e, "delete all", tui_key_enter);
+    CHECK(shown(&state, "Deleted for good: 2 plays.") && plays_there() == before + 1);
+    typed(&e, "", tui_key_esc);
+    CHECK(state.ui.local_popup == spt_popup_shared);
+
+    // The last of the three was playing: its end keeps nothing.
+    const struct spt_rec_play ended = {.started_at_ms = 1770000000002,
+                                       .has_end_reason = true,
+                                       .end_reason = STR("finished"),
+                                       .track_uri = STR("spotify:track:same")};
+    CHECK(spt_play_keep(&keys[2], &ended, nullptr, &err) == status_ok && plays_there() == before + 1);
+
+    size_t gone = 0;
+    CHECK(spt_play_forget(buf_str(&keys[1]), false, &gone, nullptr, &err) == status_ok && gone == 1);
+    CHECK(spt_play_forget(buf_str(&keys[1]), true, &gone, nullptr, &err) == status_ok && gone == 0);
+    CHECK(plays_there() == before);
+
+    // One a release brought: its files bring it no more.
+    CHECK(spt_play_forget(STR("000000000004"), false, &gone, nullptr, &err) == status_ok && gone == 1);
+    struct buf born;
+    buf_init(&born, heap);
+    platform_path_join(&born, buf_str(&pcs[0].house.dir), STR("born"));
+    outside_comes(buf_str(&born), 0, 6);
+    CHECK(plays_there() == before - 1);
+    buf_drop(&born);
+    for (int i = 0; i < 3; i++) {
+        buf_drop(&keys[i]);
+    }
+    spt_events_drop(&e);
+    spt_state_drop(&state);
+    spt_configs_drop(&configs);
+}
+
 // The second PC, the first one off: its next song's play is numbered on, and the one the first left playing is cut off.
 static void test_history_goes_on(void) {
     struct spt_history hist;
@@ -580,6 +664,7 @@ int main(void) {
     last_resumed();
     test_history_goes_on();
     CHECK(plays_there() == 9);
+    test_deleted();
 
     pc_off(&pcs[1]);
     spt_line_set((struct lang_line){});

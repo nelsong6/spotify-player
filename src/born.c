@@ -58,6 +58,16 @@ STATUS static enum status born_ask_of(struct allocator *a, enum born_type type, 
     return s;
 }
 
+// What a record of a piece is called, where ix's own is kept.
+static void born_named(enum born_type type, str key, struct buf *out) {
+    switch (type) {
+    case born_plays: buf_format(out, "play %.*s", (int)key.len, key.ptr); break;
+    case born_last: buf_put(out, STR("the last session")); break;
+    case born_screen: buf_put(out, STR("the shared screen")); break;
+    case born_kept: buf_format(out, "the kept playlist %.*s", (int)key.len, key.ptr); break;
+    }
+}
+
 STATUS static enum status born_put(void *ctx, const struct wad_born_record *records, size_t count, struct error *err) {
     const struct born_loading *b = ctx;
     struct alloc_arena arena;
@@ -78,7 +88,10 @@ STATUS static enum status born_put(void *ctx, const struct wad_born_record *reco
             b->came->put += (size_t)in.put;
             b->came->same += (size_t)in.same;
             for (size_t i = 0; i < in.kept.len; i++) {
-                wad_born_kept(b->came, in.kept.items[i], STR("differs"));
+                struct buf named; // a piece is of one type: a place in the ask is one in records
+                buf_init(&named, &arena.allocator);
+                born_named(b->type, records[in.kept.items[i]].key, &named);
+                wad_born_kept(b->came, buf_str(&named), STR("differs"));
             }
         }
         lang_clear(alloc_heap(), &spt_rec_brought_outside_desc, &in);

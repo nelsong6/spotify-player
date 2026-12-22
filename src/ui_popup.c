@@ -195,6 +195,7 @@ struct tui_rect spt_ui_popup(struct tui_frame *f, const struct spt_view *v, stru
     switch (ui->local_popup) {
     case spt_popup_theme_list: return popup_themes(f, v, rect);
     case spt_popup_output_list: return popup_outputs(f, v, rect);
+    case spt_popup_plays:
     case spt_popup_info: return rect;
     case spt_popup_shared: break;
     }

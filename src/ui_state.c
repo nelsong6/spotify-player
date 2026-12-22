@@ -679,6 +679,8 @@ void spt_ui_state_init(struct spt_ui_state *ui, struct allocator *a) {
     platform_buf_list_init(&ui->local_items, a);
     platform_buf_list_init(&ui->info_labels, a);
     platform_buf_list_init(&ui->info_values, a);
+    buf_init(&ui->local_frame, a);
+    buf_init(&ui->local_said, a);
 }
 
 void spt_ui_state_drop(struct spt_ui_state *ui) {
@@ -686,6 +688,8 @@ void spt_ui_state_drop(struct spt_ui_state *ui) {
     platform_buf_list_drop(&ui->local_items);
     platform_buf_list_drop(&ui->info_labels);
     platform_buf_list_drop(&ui->info_values);
+    buf_drop(&ui->local_frame);
+    buf_drop(&ui->local_said);
     *ui = (struct spt_ui_state){0};
 }
 

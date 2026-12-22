@@ -836,6 +836,7 @@ STATUS enum status spt_event_global_command(struct spt_event *c, struct spt_comm
     case spt_command_play_here_outputs:
         if (c->e->cast != nullptr) c->after = spt_after_output_list;
         break;
+    case spt_command_delete_play: c->after = spt_after_plays_open; break;
     case spt_command_play_here_everywhere: events_group(c, spt_group_everywhere); break;
     case spt_command_play_here_nowhere: events_group(c, spt_group_nowhere); break;
     case spt_command_play_here_only_here: events_group(c, spt_group_only_here); break;
@@ -1036,6 +1037,9 @@ static void events_after(struct spt_events *e, struct spt_event *c) {
     case spt_after_toggle_listening: spt_cast_toggle_listening(e->cast); return;
     case spt_after_set_group: spt_screen_set_group(e->screen, c->group); return;
     case spt_after_follow_spotify: spt_screen_follow_spotify(e->screen); return;
+    case spt_after_plays_open: spt_event_plays_open(e); return;
+    case spt_after_plays_forget: spt_event_plays_forget(e); return;
+    case spt_after_plays_close: spt_event_plays_drop(e); return;
     case spt_after_output_list: {
         struct platform_buf_list names;
         platform_buf_list_init(&names, e->state->a);
@@ -1092,4 +1096,5 @@ void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint
 
 void spt_events_drop(struct spt_events *e) {
     spt_event_drop_palette(e);
+    spt_event_plays_drop(e);
 }
