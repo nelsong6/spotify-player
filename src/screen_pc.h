@@ -40,6 +40,8 @@ struct spt_screen_link {
     // Whether this PC knows what it shows: the session's screen arrived, or the session is out of
     // reach and the PC is its own screen.
     bool settled;
+    // Whether the session's screen has come since this window opened, and whether he went to another page before.
+    bool heard, went;
     bool has_stream;
     struct platform_stream stream;
     struct spt_pc_list pcs;
@@ -76,6 +78,8 @@ void spt_screen_pcs(struct spt_screen_link *l, struct spt_pc_list *out, struct a
 void spt_screen_follow_spotify(struct spt_screen_link *l);
 // Make this PC the one in control.
 void spt_screen_take_control(struct spt_screen_link *l);
+// He went to another page here.
+void spt_screen_went(struct spt_screen_link *l);
 // Send the screen now, after a key press may have changed it.
 void spt_screen_changed(struct spt_screen_link *l);
 // Mute or unmute a PC: this one directly, another through the session's relay.

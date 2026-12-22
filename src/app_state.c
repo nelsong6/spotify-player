@@ -17,9 +17,11 @@ void spt_state_init(struct spt_state *s, const struct spt_configs *configs, stru
     spt_session_state_init(&s->session, buf_str(&path), a);
     buf_drop(&path);
     spt_request_tracker_init(&s->requests, a);
+    spt_loads_init(&s->loads, a);
 }
 
 void spt_state_drop(struct spt_state *s) {
+    spt_loads_drop(&s->loads);
     spt_request_tracker_drop(&s->requests);
     spt_session_state_drop(&s->session);
     spt_app_data_drop(&s->data);

@@ -1073,6 +1073,8 @@ void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint
     struct error err;
     enum status result = status_ok;
     spt_state_lock(s);
+    const size_t pages = s->ui.screen.history.len;
+    const enum spt_page_type page = spt_page_type(spt_ui_current_page(&s->ui));
     switch (event->kind) {
     case tui_event_mouse: events_mouse(&c, event->mouse); break;
     case tui_event_resize: s->ui.orientation = spt_orientation_from_size(event->width, event->height); break;
@@ -1085,12 +1087,14 @@ void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint
     case tui_event_paste:
     case tui_event_clipboard: break;
     }
+    const bool went = pages != s->ui.screen.history.len || page != spt_page_type(spt_ui_current_page(&s->ui));
     spt_state_unlock(s);
     tui_arena_drop(&c.scratch);
     if (result != status_ok) spt_log(spt_log_error, "Failed to handle terminal event: %s", err.text);
     events_after(e, &c);
     decl_drop(&spt_pc_decl, &c.pc);
     buf_drop(&c.output);
+    if (e->screen != nullptr && went) spt_screen_went(e->screen);
     if (e->screen != nullptr) spt_screen_changed(e->screen);
 }
 

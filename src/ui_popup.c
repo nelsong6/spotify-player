@@ -16,6 +16,18 @@ static struct tui_rect popup_list(struct tui_frame *f, const struct spt_view *v,
     return parts[0];
 }
 
+// The same of a part of the library: with no items it says why (spt_ui_empty).
+static struct tui_rect popup_library(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect, str title,
+                                     const struct spt_ui_item *items, size_t count, uint16_t length,
+                                     struct spt_list_state *state, str key, str none) {
+    struct tui_rect parts[2];
+    TUI_SPLIT(&f->arena->base, rect, tui_vertical, parts, TUI_FILL(0), TUI_LENGTH(length));
+    struct tui_rect inner = spt_ui_block(f, v, title, TUI_BORDER_ALL, parts[1]);
+    spt_ui_list(f, v, items, count, true, inner, state);
+    spt_ui_empty(f, v, count, key, none, inner);
+    return parts[0];
+}
+
 // A one-row popup with a bordered box at the bottom of rect, its text in it; the rest of rect.
 static struct tui_rect popup_line(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect, str title,
                                   str text) {
@@ -162,7 +174,10 @@ static struct tui_rect popup_playlists(struct tui_frame *f, const struct spt_vie
     tui_text_raw(&text, a, tui_arena_format(f->arena, "\xF0\x9F\x94\x8D %.*s", (int)query.len, query.ptr));
     struct tui_paragraph p = tui_paragraph(&text);
     tui_paragraph_render(&p, search, f->buffer);
-    return popup_list(f, v, parts[2], STR("User Playlists"), items, count, 10, &pp->list);
+    return popup_library(f, v, parts[2], STR("User Playlists"), items, count, 10, &pp->list, STR(SPT_LOAD_PLAYLISTS),
+                         query.len > 0 ? STR("No playlist here has that in its name")
+                         : browse      ? STR("No playlists")
+                                       : STR("No playlists that you can change"));
 }
 
 // A list popup of artists' names (Artist's Display).
@@ -186,7 +201,8 @@ static struct tui_rect popup_albums(struct tui_frame *f, const struct spt_view *
         spt_album_display(&text, &data->saved_albums.items[i]);
         items[i] = (struct spt_ui_item){buf_str(&text), false};
     }
-    return popup_list(f, v, rect, STR("User Saved Albums"), items, count, 7, state);
+    return popup_library(f, v, rect, STR("User Saved Albums"), items, count, 7, state, STR(SPT_LOAD_ALBUMS),
+                         STR("No saved albums"));
 }
 
 struct tui_rect spt_ui_popup(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect, bool *page_active) {
@@ -224,8 +240,13 @@ struct tui_rect spt_ui_popup(struct tui_frame *f, const struct spt_view *v, stru
     if (p->pc_list.some) return popup_pcs(f, v, &p->pc_list.value, rect);
     if (p->user_playlist_list.some) return popup_playlists(f, v, &p->user_playlist_list.value.t, rect);
     if (p->user_followed_artist_list.some) {
-        return popup_artists(f, v, rect, STR("User Followed Artists"), data->followed_artists.items,
-                             data->followed_artists.len, 7, &p->user_followed_artist_list.value);
+        const size_t count = data->followed_artists.len;
+        struct spt_ui_item *items = count > 0 ? ALLOC(&f->arena->base, struct spt_ui_item, count) : nullptr;
+        for (size_t i = 0; i < count; i++) {
+            items[i] = (struct spt_ui_item){buf_str(&data->followed_artists.items[i].name), false};
+        }
+        return popup_library(f, v, rect, STR("User Followed Artists"), items, count, 7,
+                             &p->user_followed_artist_list.value, STR(SPT_LOAD_ARTISTS), STR("No followed artists"));
     }
     if (p->user_saved_album_list.some) return popup_albums(f, v, &p->user_saved_album_list.value, rect);
     if (p->artist_list.some) {

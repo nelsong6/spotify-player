@@ -37,7 +37,12 @@ STATUS enum status spt_web_call(struct spt_web *w, str method, str endpoint, con
         return status_failed;
     }
     if (answer.status < 200 || answer.status > 299) {
-        error_set(err, "http error: status code %.*s", (int)answer.status_line.len, answer.status_line.ptr);
+        // Spotify's reason, in its body's error.message ("Player command failed: Restriction violated")
+        yyjson_doc *doc = yyjson_read(answer.body.ptr, answer.body.len, 0);
+        str said = web_str(yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(doc), "error"), "message"));
+        error_set(err, "http error: status code %.*s%s%.*s", (int)answer.status_line.len, answer.status_line.ptr,
+                  said.len > 0 ? ": " : "", (int)said.len, said.len > 0 ? said.ptr : "");
+        yyjson_doc_free(doc);
         spt_relay_answer_drop(&answer);
         return status_failed;
     }

@@ -19,6 +19,7 @@
 struct spt_relay {
     struct allocator *a;
     struct netclient_client *http;
+    struct netclient_cancel *cancel; // ends its requests where they are (spt_relay_stop)
     struct buf base; // "http://<host>:1707"
     struct platform_mutex lock;
     bool has_key;
@@ -42,6 +43,8 @@ void spt_relay_base_url(struct buf *out, str cast_server);
 // answer: the session holds one while Spotify has asked it to wait.
 void spt_relay_init(struct spt_relay *r, str base, struct allocator *a);
 void spt_relay_drop(struct spt_relay *r);
+// Gives up every request on its way and any after it, from any thread: spt is ending.
+void spt_relay_stop(struct spt_relay *r);
 
 // An answer from the relay: its status, the Retry-After the session passed on from Spotify, and its
 // body.

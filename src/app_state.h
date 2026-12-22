@@ -7,6 +7,7 @@
 #include "base.h"
 #include "config.h"
 #include "library.h"
+#include "loads.h"
 #include "platform/thread.h"
 #include "player.h"
 #include "requests.h"
@@ -31,6 +32,7 @@ struct spt_state {
     struct spt_app_data data;
     struct spt_session_state session;
     struct spt_request_tracker requests;
+    struct spt_loads loads; // what the pages wait for, under a lock of its own
     struct spt_state_hooks hooks;
     bool screen_came; // the session's screen has been shown here
 };
