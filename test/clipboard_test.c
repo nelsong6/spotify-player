@@ -1,11 +1,10 @@
 // O (OpenSpotifyLinkFromClipboard) with no Spotify link on the clipboard: what the clipboard held
-// reaches no line, neither the log's nor the logs page's. The clipboard is the test's own, and the
+// reaches no line, neither the log file's (kept for good) nor the logs page's. The clipboard is the test's own, and the
 // secret is made up.
 #include "check.h"
 #include "config.h"
 #include "events.h"
-#include "logline.h"
-#include "platform/core.h"
+#include "platform/file.h"
 #include "platform/system.h"
 #include "problem.h"
 #include "utils.h"
@@ -13,13 +12,7 @@
 #define SECRET "made-up-hunter2"
 
 static const char *held;
-static struct buf logged;
-
-static void log_line(enum logline_level level, str text) {
-    (void)level;
-    buf_put(&logged, text);
-    buf_put_byte(&logged, '\n');
-}
+static struct buf log_path;
 
 static void send_nothing(void *ctx, struct spt_client_request *r) {
     (void)ctx;
@@ -37,11 +30,17 @@ STATUS static enum status paste_held(void *ctx, struct buf *out, struct error *e
 // The key pressed with text on the clipboard logs one line, says, and nothing of the text.
 static void pressed(struct spt_events *e, struct spt_log_lines *page, const char *text, const char *says) {
     held = text;
-    buf_clear(&logged);
+    struct error err;
+    (void)platform_file_remove(buf_str(&log_path), &err);
     struct tui_event key = {.kind = tui_event_key};
     key.key = (struct tui_key_event){.code = {.key = tui_key_char, .ch = 'O'}, .kind = tui_key_press};
     spt_events_handle(e, &key, 1);
-    CHECK(str_eq(buf_str(&logged), str_from(says)));
+    struct buf logged;
+    buf_init(&logged, alloc_heap());
+    CHECK(platform_file_read(buf_str(&log_path), &logged, &err) == status_ok);
+    CHECK(str_ends_with(buf_str(&logged), str_from(says)));
+    CHECK(str_find(buf_str(&logged), STR(SECRET)) == logged.len);
+    buf_drop(&logged);
 
     struct platform_buf_list shown;
     platform_buf_list_init(&shown, alloc_heap());
@@ -56,9 +55,8 @@ static void pressed(struct spt_events *e, struct spt_log_lines *page, const char
 
 int main(void) {
     struct allocator *heap = alloc_heap();
-    buf_init(&logged, heap);
-    struct platform_upcalls calls = {.log = log_line};
-    platform_set_upcalls(&calls);
+    buf_init(&log_path, heap);
+    platform_app_log_path(STR("spotify-player"), &log_path);
     struct spt_configs configs;
     struct error err;
     CHECK(spt_configs_load(&configs, nullptr, STR("cache"), heap, &err) == status_ok);
@@ -79,8 +77,6 @@ int main(void) {
     spt_state_drop(&state);
     spt_configs_drop(&configs);
     spt_problems_finish();
-    struct platform_upcalls none = {0};
-    platform_set_upcalls(&none);
-    buf_drop(&logged);
+    buf_drop(&log_path);
     return check_end("clipboard_test");
 }

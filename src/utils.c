@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "logline.h"
 #include "platform.h"
 #include "uniseg.h"
 
@@ -44,21 +45,37 @@ static void log_keep_line(enum spt_log_level level, str message) {
     platform_mutex_unlock(&log_keeper.lock);
 }
 
+// The line in the log's file. A line opens and closes the file itself (logline), so nothing is held
+// between lines.
+static void log_write_line(enum logline_level level, str text) {
+    struct buf path;
+    buf_init(&path, alloc_heap());
+    platform_app_log_path(STR("spotify-player"), &path);
+    struct logline_logger log = {0};
+    logline_logger_open(&log, buf_str(&path));
+    logline_log(&log, level, text, nullptr, 0);
+    logline_close(&log);
+    buf_drop(&path);
+}
+
 void spt_log(enum spt_log_level level, const char *format, ...) {
     static const enum logline_level levels[] = {
         [spt_log_info] = logline_level_info,
         [spt_log_warn] = logline_level_warn,
         [spt_log_error] = logline_level_error,
     };
-    struct buf text;
+    struct buf said, text;
+    buf_init(&said, alloc_heap());
     buf_init(&text, alloc_heap());
     va_list args;
     va_start(args, format);
-    buf_vformat(&text, format, args);
+    buf_vformat(&said, format, args);
     va_end(args);
-    platform_log(levels[level], buf_str(&text));
+    logline_redact(buf_str(&said), &text);
+    log_write_line(levels[level], buf_str(&text));
     log_keep_line(level, buf_str(&text));
     buf_drop(&text);
+    buf_drop(&said);
 }
 
 void spt_log_lines_init(struct spt_log_lines *l, size_t max, struct allocator *a) {

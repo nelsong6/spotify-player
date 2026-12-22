@@ -42,7 +42,6 @@ static void state_down(void) {
 // Every setting changed, each away from its kind's zero.
 static struct spt_settings every_setting = {
     .theme = STR("solarized"), .has_theme = true,
-    .log_folder = STR("logs"), .has_log_folder = true,
     .session_file = STR("session.json"), .has_session_file = true,
     .cast_server = STR("127.0.0.1"), .has_cast_server = true,
     .device_name = STR("Den"), .has_device_name = true,
@@ -192,7 +191,6 @@ static void nelsons_settings(void) {
     CHECK(str_eq(s->playback_format, STR("{status} {track} \u2022 {artists} {liked}\n{album} \u2022 {genres}\n{metadata}")));
     CHECK(str_eq(s->play_icon, STR("\u25B6")) && str_eq(s->pause_icon, STR("\u258C\u258C")));
     CHECK(str_eq(s->liked_icon, STR("\u2665")) && str_eq(s->explicit_icon, STR("(E)")));
-    CHECK(s->log_folder.len == 0);
     CHECK(s->tracks_playback_limit == 50 && s->top_tracks_limit == 100 && s->app_refresh_duration_in_ms == 32);
     CHECK(s->page_size_in_rows == 20 && s->genre_num == 2 && s->seek_duration_secs == 5 && s->volume_scroll_step == 5);
     CHECK(s->border_type == spt_border_plain && s->progress_bar_type == spt_progress_bar_rectangle);

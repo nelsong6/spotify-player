@@ -219,6 +219,10 @@ static void test_web_token(void) {
                                           "\"refresh_token\":\"made-up-refresh-2\"}"),
                                   1797760800000, heap, &err) == status_ok);
     CHECK(str_eq(buf_str(&t.refresh_token.value), STR("made-up-refresh-2")));
+    // an answer that can't be read is said without what it held
+    CHECK(spt_web_token_refreshed(&t, STR("{\"access_token\":\"x\",\"expires_in\":\"made-up-hunter2\"}"), 1797760800000,
+                                  heap, &err) == status_failed);
+    CHECK(str_find(error_text(&err), STR("hunter2")) == error_text(&err).len);
     CHECK(spt_web_token_refreshed(&t, STR("{\"error\":\"invalid_grant\"}"), 1797760800000, heap, &err) ==
           status_failed);
     CHECK(str_eq(buf_str(&t.access_token), STR("made-up-third")));

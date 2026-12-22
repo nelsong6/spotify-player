@@ -322,12 +322,14 @@ spt reads no configuration file (kb config-is-ix-source-not-config-repos). Its s
 
 ## Caches
 
-By default, cache files are stored in `$HOME/.cache/spotify-player` (logs, credentials, audio cache, etc.). Change this with `-C <FOLDER_PATH>` or `--cache-folder <FOLDER_PATH>`.
+By default, cache files are stored in `$HOME/.cache/spotify-player` (credentials, audio cache, etc.). Change this with `-C <FOLDER_PATH>` or `--cache-folder <FOLDER_PATH>`.
 
 ### Logging
 
-Logs are stored in the cache folder (or `log_folder`) as `spotify-player-<yy-mm-dd-HH-MM>.log`, one
-per run, in [logline](https://forgejo.romaine.life/ix/logline)'s lines. The logs page (`:` then
+The log is where the world has every app's (kb world-owns-every-log),
+`%LOCALAPPDATA%\spotify-player\spotify-player.log`, in [logline](https://forgejo.romaine.life/ix/logline)'s
+lines: the window's and the session's. ix keeps them for good, and `happened [<pc>] [<day>] [<HH:MM>]
+[<minutes>m]` shows them as `spotify-player`. The logs page (`:` then
 "logs") shows the run's recent lines.
 
 ## Not ported
