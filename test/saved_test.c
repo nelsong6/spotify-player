@@ -167,7 +167,9 @@ static void the_checkpoint(void) {
     // quit with `q`: not started again
     state.ui.is_running = false;
     spt_saving_write(&saving, &state);
-    spt_saving_undone(&saving, STR("play"), &state);
+    spt_changes_asked(&state.changes, STR("play"));
+    spt_saving_write(&saving, &state);
+    spt_changes_over(&state.changes, STR("play"));
     spt_saving_close(&saving);
     CHECK(spt_saved_open(buf_str(&path), &open, heap, &err) == status_ok && !open);
 
