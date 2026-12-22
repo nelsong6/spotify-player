@@ -1,8 +1,8 @@
 // The play history and the last session in spotify-player's database (backend plan 5.8's records), on two PCs that hold it
 // and the PC that only votes, a backend of three in this process under ix/house's simulation
 // (language/test_backend.h). Every play is made up:
-// - what lay on the house's log from before is brought in once, each record where there is none of its key: asked again,
-//   with a play and a last session changed since, nothing is put twice and nothing changed is undone;
+// - plays and a last session from before ix's own put once, each where there is none of its key: asked again, with one of
+//   each changed since, nothing is put twice and nothing changed is undone;
 // - the history on the first PC: a play put as it starts with what the item loaded said, numbered on, its progress at a
 //   pause, ended finished, the next one skipped, and the last left playing;
 // - what a release brings of spt-session's: each play once and before ix's own, one an earlier copy had unended completed,
@@ -12,7 +12,6 @@
 // - a play deleted from the app, asked first, and every play of a song;
 // - the job's run, with nobody listening where Spotify would be: each ends within the second it has.
 #include "../src/asks.h"
-#include "../src/brought.h"
 #include "../src/events.h"
 #include "check.h"
 #include "history.h"
@@ -32,7 +31,6 @@
 #include <wad_born.h>
 
 #include "history/records.h"
-#include "history_old/records.h"
 
 static struct allocator *heap;
 
@@ -162,49 +160,40 @@ static size_t plays_there(void) {
 
 #define PLAYLIST "spotify:playlist:made-up"
 
-static void old_play(struct house *old, const char *key, const struct spt_old_play *p) {
-    uint64_t version = 0;
-    bool stale = false;
+static void test_before(void) {
     struct error err;
-    CHECK(spt_old_play_put(old->host, str_from(key), p, &version, &stale, &err) == status_ok && !stale);
-}
-
-static void test_brought(void) {
-    struct house old = {};
-    house_up(&old, "log");
-    struct error err;
-    CHECK(spt_old_records_declare(old.host, &err) == status_ok);
-    struct spt_old_artist artist = {.uri = STR("spotify:artist:made-up"), .name = STR("Nobody")};
-    struct spt_old_play p = {.started_at_ms = 1765000000000,
-                             .has_ended_at_ms = true,
-                             .ended_at_ms = 1765000180000,
-                             .has_end_reason = true,
-                             .end_reason = STR("finished"),
-                             .played_ms = 180000,
-                             .track_uri = STR("spotify:track:made-up-1"),
-                             .has_name = true,
-                             .name = STR("First"),
-                             .has_radio_position = true}; // the first in its list: 0, and there
-    p.artists.items = &artist;
-    p.artists.len = 1;
-    old_play(&old, "000000000001", &p);
-    p.started_at_ms += 200000;
-    p.track_uri = STR("spotify:track:made-up-2");
-    old_play(&old, "000000000002", &p);
-    old_play(&old, "000000000003",
-             &(struct spt_old_play){.started_at_ms = 1765000400000, .track_uri = STR("spotify:track:made-up-3")});
-    struct spt_old_last_session last = {.has_context_uri = true,
+    struct spt_rec_artist artist = {.uri = STR("spotify:artist:made-up"), .name = STR("Nobody")};
+    struct spt_rec_play p[3] = {{.started_at_ms = 1765000000000,
+                                 .has_ended_at_ms = true,
+                                 .ended_at_ms = 1765000180000,
+                                 .has_end_reason = true,
+                                 .end_reason = STR("finished"),
+                                 .played_ms = 180000,
+                                 .track_uri = STR("spotify:track:made-up-1"),
+                                 .has_name = true,
+                                 .name = STR("First"),
+                                 .has_radio_position = true}}; // the first in its list: 0, and there
+    p[0].artists.items = &artist;
+    p[0].artists.len = 1;
+    p[1] = p[0];
+    p[1].started_at_ms += 200000;
+    p[1].track_uri = STR("spotify:track:made-up-2");
+    p[2] = (struct spt_rec_play){.started_at_ms = 1765000400000, .track_uri = STR("spotify:track:made-up-3")};
+    struct spt_rec_play_at plays[] = {{.key = STR("000000000001"), .play = &p[0]},
+                                      {.key = STR("000000000002"), .play = &p[1]},
+                                      {.key = STR("000000000003"), .play = &p[2]}};
+    struct spt_rec_last_session last = {.has_context_uri = true,
                                         .context_uri = STR(PLAYLIST),
                                         .continue_mode = STR("SongRadio"),
-                                        .state = spt_old_session_ended};
-    uint64_t version = 0;
-    bool stale = false;
-    CHECK(spt_old_last_session_put(old.host, STR("last"), &last, &version, &stale, &err) == status_ok && !stale);
-
-    CHECK(!spt_brought_is());
-    spt_brought_from(old.host);
-    CHECK(spt_bring_before(&err) == status_ok);
-    CHECK(spt_brought_is() && plays_there() == 3);
+                                        .state = spt_rec_session_ended};
+    struct spt_rec_bring_outside_ask ask = {};
+    ask.plays.items = plays;
+    ask.plays.len = 3;
+    ask.last.items = &last;
+    ask.last.len = 1;
+    struct spt_rec_brought_outside back = {};
+    CHECK(spt_outside_ask(&ask, &back, &err) == status_ok && back.put == 4 && plays_there() == 3);
+    lang_clear(heap, &spt_rec_brought_outside_desc, &back);
     struct spt_rec_play got;
     get_play(1, &got);
     CHECK(got.started_at_ms == 1765000000000 && got.ended_at_ms == 1765000180000 && got.played_ms == 180000);
@@ -219,7 +208,7 @@ static void test_brought(void) {
     CHECK(is.state == spt_rec_session_ended);
     spt_rec_last_session_clear(heap, &is);
 
-    // The next run of ix, a play and the last session changed since: nothing more is put.
+    // A play and the last session changed since: nothing more is put.
     struct spt_last_place place = {
         .current_uri = STR("spotify:track:made-up-9"), .progress_ms = 61234, .state = spt_rec_session_paused};
     CHECK(spt_last_session_record_place(&place, nullptr, &err) == status_ok);
@@ -228,6 +217,8 @@ static void test_brought(void) {
     buf_put(&key, STR("000000000002"));
     CHECK(spt_play_keep(&key,
                         &(struct spt_rec_play){.started_at_ms = 1765000200000,
+                                               .has_ended_at_ms = true,
+                                               .ended_at_ms = 1765000300000,
                                                .track_uri = STR("spotify:track:made-up-2"),
                                                .has_name = true,
                                                .name = STR("Renamed")},
@@ -236,8 +227,8 @@ static void test_brought(void) {
     CHECK(spt_play_keep(&key, &(struct spt_rec_play){.track_uri = STR("spotify:track:made-up-8")}, nullptr, &err) !=
           status_ok);
     buf_drop(&key);
-    spt_brought_from(old.host);
-    CHECK(spt_bring_before(&err) == status_ok && plays_there() == 3);
+    CHECK(spt_outside_ask(&ask, &back, &err) == status_ok && back.put == 0 && back.kept.len == 2 && plays_there() == 3);
+    lang_clear(heap, &spt_rec_brought_outside_desc, &back);
     get_play(2, &got);
     CHECK(str_eq(got.name, STR("Renamed")));
     spt_rec_play_clear(heap, &got);
@@ -245,7 +236,6 @@ static void test_brought(void) {
     CHECK(str_eq(is.current_uri, place.current_uri) && is.progress_ms == 61234);
     CHECK(is.state == spt_rec_session_paused);
     spt_rec_last_session_clear(heap, &is);
-    house_down(&old);
 }
 
 // --- The play history
@@ -316,7 +306,7 @@ static void test_history(void) {
     CHECK(p.has_release && str_eq(p.release, STR("ix 2026-12-20")));
     spt_rec_play_clear(heap, &p);
 
-    get_play(3, &p); // from before, left playing as the house's log was last written
+    get_play(3, &p); // from before, left playing
     CHECK(p.has_end_reason && str_eq(p.end_reason, STR("cut_off")));
     spt_rec_play_clear(heap, &p);
 
@@ -656,7 +646,7 @@ int main(void) {
     }
     lang_trio_lead(b, 0); // the first leads, so its end is felt
     pc_at(&pcs[0]);
-    test_brought();
+    test_before();
     test_history();
     test_outside();
     last_started();

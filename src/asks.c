@@ -138,32 +138,6 @@ enum status spt_play_forget(str key, bool song, size_t *plays, struct retry_stop
     return status_ok;
 }
 
-enum status spt_bring_ask(const struct spt_rec_play_at *plays, size_t count, const struct spt_rec_last_session *last,
-                          size_t *put, struct error *err) {
-    enum status s = status_ok;
-    *put = 0;
-    struct buf bytes;
-    buf_init(&bytes, alloc_heap());
-    for (size_t at = 0; s == status_ok && (at < count || last != nullptr);) {
-        size_t n = 0;
-        for (buf_clear(&bytes); at + n < count && n < ASKS_PUTS && bytes.len < ASKS_BYTES; n++) {
-            lang_encode(&spt_rec_play_at_desc, &plays[at + n], &bytes);
-        }
-        struct spt_rec_bring_ask ask = {};
-        ask.plays.items = n > 0 ? (struct spt_rec_play_at *)&plays[at] : nullptr; // only read
-        ask.plays.len = n;
-        ask.last.items = (struct spt_rec_last_session *)last; // only read
-        ask.last.len = last != nullptr ? 1 : 0;
-        struct spt_rec_brought answer = {};
-        s = asks_ask(&spt_rec_bring_call, alloc_heap(), &ask, &answer, nullptr, err);
-        *put += s == status_ok ? (size_t)answer.count : 0;
-        at += n;
-        last = nullptr; // with the first
-    }
-    buf_drop(&bytes);
-    return s;
-}
-
 enum status spt_outside_ask(const struct spt_rec_bring_outside_ask *ask, struct spt_rec_brought_outside *out,
                             struct error *err) {
     *out = (struct spt_rec_brought_outside){};

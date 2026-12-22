@@ -265,49 +265,6 @@ STATUS static enum status be_is_gone(struct house_node *node, struct allocator *
     return s;
 }
 
-// --- Bring
-
-enum status spt_rec_bring_on(struct house_node *node, struct lang_writing *w, struct allocator *a,
-                             const struct spt_rec_bring_ask *in, struct spt_rec_brought *out, struct error *err) {
-    for (size_t i = 0; i < in->plays.len; i++) {
-        const struct spt_rec_play_at *p = &in->plays.items[i];
-        struct spt_rec_play there = {};
-        uint64_t version = 0;
-        if (p->play == nullptr || p->key.len == 0) {
-            error_set(err, "a play without its key can't be brought");
-            return status_failed;
-        }
-        if (spt_rec_play_get_on(node, a, p->key, &there, &version, err) != status_ok) {
-            return status_failed;
-        }
-        bool gone = false;
-        if (version == 0 && be_is_gone(node, a, p->key, &gone, err) != status_ok) {
-            return status_failed;
-        }
-        if (version == 0 && !gone) {
-            if (spt_rec_play_put_in(w, p->key, p->play, &version, err) != status_ok) {
-                return status_failed;
-            }
-            out->count++;
-        }
-    }
-    if (in->last.len > 0) {
-        struct spt_rec_last_session there = {};
-        uint64_t version = 0;
-        if (spt_rec_last_session_get_on(node, a, STR(SPT_LAST_SESSION_KEY), &there, &version, err) != status_ok) {
-            return status_failed;
-        }
-        if (version == 0) {
-            if (spt_rec_last_session_put_in(w, STR(SPT_LAST_SESSION_KEY), &in->last.items[0], &version, err) !=
-                status_ok) {
-                return status_failed;
-            }
-            out->count++;
-        }
-    }
-    return status_ok;
-}
-
 // --- BringOutside
 
 #define BE_SCREEN_KEY "shared"

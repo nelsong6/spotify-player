@@ -44,7 +44,7 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `not_yet.c`                   | "Not yet" while a song plays: to the backend that asks for the job, and in ix's status.json |
 | `play_report.c`, `history.c`  | The session's plays reported to Spotify; its play history as records        |
 | `last_session.c`              | The last session as a record (P12b): recorded as it plays, resumed by the next PC |
-| `backend.c`, `asks.c`, `brought.c` | Its database: the plays and the last session, the calls that ask it, and what lay on the house's log before |
+| `backend.c`, `asks.c` | Its database: the plays and the last session, and the calls that ask it |
 | `follow.c`                    | The session following Spotify's cluster, and the player playing along (P12b)          |
 | `web_session.c`               | The session's own Web API client: the PKCE token from ix/secrets, refreshed (P12b)     |
 

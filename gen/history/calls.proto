@@ -31,10 +31,6 @@ service Spotify {
     option (changes) = true;
     option (for_good) = true;
   }
-  // Rows from before (src/brought.c), each put only where there is none: asked again, it changes nothing.
-  rpc Bring(BringAsk) returns (Brought) {
-    option (changes) = true;
-  }
   // What spt-session kept outside ix, which a release brought in files (spotify_player.h's spt_session_born), a piece at a
   // time: each play put where it isn't there, or in place of the same play as an earlier copy had it, not ended yet; the
   // last session, the screen and a playlist's mark only where there is none. Any other that isn't the same stays, and is
@@ -104,11 +100,6 @@ message PlayAt {
   Play play = 2;
 }
 
-message BringAsk {
-  repeated PlayAt plays = 1;
-  repeated LastSession last = 2; // the one, or none
-}
-
 message KeptAt {
   string id = 1; // the playlist
   KeptPlaylist kept = 2;
@@ -125,8 +116,4 @@ message BroughtOutside {
   uint64 put = 1;
   uint64 same = 2;          // there already, or deleted by him
   repeated uint32 kept = 3; // ix's own, not the same: their places in the ask, the plays first, as its fields are
-}
-
-message Brought {
-  uint64 count = 1; // how many were put
 }

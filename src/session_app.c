@@ -26,7 +26,6 @@
 
 #include "asks.h"
 #include "base/codec.h"
-#include "brought.h"
 #include "follow.h"
 #include "history.h"
 #include "last_session.h"
@@ -522,10 +521,6 @@ STATUS static enum status app_wanted(struct spt_session_app *app, uint64_t turn,
 // cuts its calls to Spotify short, but the login to the access point, which takes as long as it takes.
 STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t turn, struct app_run **out,
                                         struct error *err) {
-    if (!spt_brought_is()) {
-        error_set(err, "the plays from before aren't in spotify-player's database yet");
-        return status_failed;
-    }
     struct allocator *a = app->a;
     struct app_run *r = ALLOC_ZEROED(a, struct app_run, 1);
     r->app = app;

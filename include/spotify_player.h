@@ -36,10 +36,6 @@ int spt_world_typed(const struct lang_app_run *run, struct lang_world *w);
 // The line to spotify-player's database (spt_database.h: the play history and the last session), as ix starts, before
 // anything of spotify-player's asks; an empty one: none.
 void spt_line_set(struct lang_line line);
-// The plays and the last session on the house's log from before that database, brought into it, each where there is none
-// of its key; once a run of ix. Fails, to be asked again, while this PC hasn't what the PCs share or the database can't
-// be asked.
-STATUS enum status spt_bring_before(struct error *err);
 
 // What spt-session kept outside ix (history.db, last_session.json, screen.json, keeper.json), which a release with --bring
 // spotify brings (ix/wad's wad_bring.h) in the files it wrote in born (<home>\house\born\spotify-player.*), put in
