@@ -129,8 +129,8 @@ void spt_credentials_write(const struct librespot_credentials *c, struct buf *ou
 // all: within HOUSE_BACKEND_JOB_END_MS.
 enum : uint64_t { APP_STOP_MS = 700, APP_END_MS = 900 };
 static_assert(APP_STOP_MS < APP_END_MS && APP_END_MS < HOUSE_BACKEND_JOB_END_MS);
-// A start that a stop found before it could play is waited for by nobody: a login takes as long as it takes, and the
-// session it would give is let go of unplayed (app_sure).
+// A start that a stop found before it could play is waited for by nobody: it is cut, and lets go of itself unplayed
+// (app_sure).
 // A session that didn't start is tried again after a second, doubling to a minute.
 enum : uint64_t { APP_AGAIN_FIRST_MS = 1000, APP_AGAIN_MAX_MS = 60000 };
 
@@ -602,7 +602,8 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
                 points[i].host = buf_str(&hosts[i]);
             }
             const struct librespot_session_config session = {.device_id = buf_str(&r->device_id),
-                                                             .stand_in = app->config.ap_stand_in};
+                                                             .stand_in = app->config.ap_stand_in,
+                                                             .stop = r->asks};
             result = librespot_session_connect(&session, points, count, &stored, &r->session, &reusable, err);
         }
         for (size_t i = 0; i < 3; i++) {

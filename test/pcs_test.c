@@ -602,9 +602,49 @@ static void job_run(void *arg) {
     spt_session_app_run(j->app, j->stop);
 }
 
+// Spotify's list of its access points (here, on loopback), answered to each that asks: with nobody there a start would ask
+// for a minute, three times, before its login.
+static void places_serve(void *arg) {
+    struct platform_tcp_listener *l = arg;
+    struct platform_stream s;
+    struct error err;
+    while (platform_tcp_accept(l, &s, &err) == status_ok) {
+        char asked[2048];
+        size_t got = 0;
+        enum platform_stream_failure why;
+        const str answer = STR("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 160\r\n"
+                               "Connection: close\r\n\r\n"
+                               "{\"accesspoint\":[\"ap-a.spotify.com:4070\",\"ap-b.spotify.com:443\",\"ap-c.spotify.com:80\"],"
+                               "\"dealer\":[\"dealer-a.spotify.com:443\"],\"spclient\":[\"sp-a.spotify.com:443\"]}");
+        if (platform_stream_read_within(s, asked, sizeof asked, 5000, &got, &why, &err) == status_ok) {
+            (void)platform_stream_write_all(s, answer, &err);
+        }
+        platform_stream_close(&s);
+    }
+}
+
+// Whether the other end lets the connection go within ms.
+static bool let_go(struct platform_stream s, uint64_t ms) {
+    const uint64_t until = platform_timer_ms() + ms;
+    for (uint64_t now = platform_timer_ms(); now < until; now = platform_timer_ms()) {
+        char bytes[512];
+        size_t got = 0;
+        enum platform_stream_failure why;
+        struct error err;
+        if (platform_stream_read_within(s, bytes, sizeof bytes, until - now, &got, &why, &err) != status_ok) {
+            return why != platform_stream_timed_out;
+        }
+        if (got == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The backend gives this PC the job and takes it back as it signs in, where the access point (here, on loopback) answers
-// nothing, and gives it and takes it back again while that goes on: no run waits for the login. A busy PC can hold any
-// one of them up, so the quickest is looked at. The sign-in is made up, and nobody listens where Spotify's others would be.
+// nothing, three times: no run waits for the login, and the login ends then, not at its handshake's 5 s, so the next has
+// its turn. A busy PC can hold any one of them up, so the quickest is looked at. The sign-in is made up, and nothing else
+// of Spotify's is asked.
 static void test_job_ends_in_time(void) {
     platform_saves_dir_for_test();
     secrets_for_test();
@@ -612,17 +652,18 @@ static void test_job_ends_in_time(void) {
     CHECK(secrets_write(test_secret_credentials,
                         STR("{\"username\":\"someone\",\"auth_type\":1,\"auth_data\":\"bWFkZS11cA==\"}"), 0, &err) ==
           status_ok);
-    struct platform_tcp_listener was; // a port nobody listens on: free a moment ago
-    uint16_t nobody = 0;
     bool in_use = false;
-    CHECK(platform_tcp_listen(0, &was, &nobody, &in_use, &err) == status_ok);
-    platform_tcp_listener_close(&was);
+    struct platform_tcp_listener places;
+    uint16_t places_port = 0;
+    CHECK(platform_tcp_listen(0, &places, &places_port, &in_use, &err) == status_ok);
+    struct platform_thread *places_thread = nullptr;
+    CHECK(platform_thread_start(places_serve, &places, 0, "places", &places_thread, &err) == status_ok);
     struct platform_tcp_listener silent;
     uint16_t silent_port = 0;
     CHECK(platform_tcp_listen(0, &silent, &silent_port, &in_use, &err) == status_ok);
     const struct librespot_stand_in access = {.port = silent_port};
-    const struct librespot_http_stand_in http = {.port = nobody};
-    const struct librespot_dealer_stand_in dealer = {.port = nobody};
+    const struct librespot_http_stand_in http = {.port = places_port};
+    const struct librespot_dealer_stand_in dealer = {.port = places_port};
     const struct spt_session_app_config config = {.a = alloc_process(),
                                                   .device_name = STR("Home"),
                                                   .initial_volume = 1000,
@@ -632,27 +673,31 @@ static void test_job_ends_in_time(void) {
                                                   .dealer_stand_in = &dealer};
     struct job j = {};
     CHECK(spt_session_app_new(&config, &j.app, &err) == status_ok);
-    struct platform_stream login = {.socket = -1};
     uint64_t quickest = UINT64_MAX;
-    for (int turn = 0; turn < 5; turn++) {
+    int cut = 0;
+    for (int turn = 0; turn < 3; turn++) {
         j.stop = retry_stop_new();
         struct platform_thread *t = nullptr;
         CHECK(platform_thread_start(job_run, &j, 0, "the job", &t, &err) == status_ok);
-        if (turn == 0) {
-            CHECK(platform_tcp_accept(&silent, &login, &err) == status_ok); // the login is under way
-        }
+        struct platform_stream login;
+        CHECK(platform_tcp_accept(&silent, &login, &err) == status_ok); // the login is under way
         const uint64_t from = platform_timer_ms();
         retry_stop_now(j.stop);
         platform_thread_join(t);
         const uint64_t took = platform_timer_ms() - from;
         quickest = took < quickest ? took : quickest;
+        cut += let_go(login, 2500) ? 1 : 0;
+        platform_stream_close(&login);
         retry_stop_free(j.stop);
     }
     CHECK(quickest < HOUSE_BACKEND_JOB_END_MS / 2);
-    platform_stream_close(&login);
+    CHECK(cut > 0);
     platform_tcp_listener_stop(&silent);
     platform_tcp_listener_close(&silent);
     spt_session_app_end(j.app);
+    platform_tcp_listener_stop(&places);
+    platform_thread_join(places_thread);
+    platform_tcp_listener_close(&places);
     j.stop = retry_stop_new(); // given to it again as ix ends: it starts nothing, and returns
     job_run(&j);
     retry_stop_free(j.stop);
