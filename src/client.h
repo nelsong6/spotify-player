@@ -126,6 +126,9 @@ struct spt_client {
     // The requests sent that change something (a play, an add, a delete) and aren't done: an end waits for them.
     atomic_uint changing;
     struct retry_ready *changed; // told as one is done
+    // The end has begun: one that fails from then on is named in undone (under the state's lock until the end is done).
+    atomic_bool stopping;
+    struct buf undone;
     // The page-change watcher's memory (PlayerEventHandlerState).
     uint64_t last_get_context_ms;
     bool library_loaded;

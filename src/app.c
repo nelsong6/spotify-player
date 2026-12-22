@@ -63,8 +63,6 @@ static void app_drain(struct spt_app *app) {
 }
 
 void spt_app_drop(struct spt_app *app) {
-    // a clean end: the save's pages reach the disk
-    spt_saving_close(&app->save);
     // the media keys send to the client, so they stop first
     spt_media_close(&app->media);
     // the screen and play here use the client, so they go first, and the client before the state
@@ -72,6 +70,10 @@ void spt_app_drop(struct spt_app *app) {
     if (app->has_cast) spt_cast_drop(&app->cast);
     // the cast's threads fed it, so it goes after them
     spt_viz_drop(&app->viz);
+    spt_client_stop(&app->client);
+    // a clean end: what didn't go through any more is kept to be said, and the save's pages reach the disk
+    spt_saving_undone(&app->save, buf_str(&app->client.undone), &app->state);
+    spt_saving_close(&app->save);
     spt_client_drop(&app->client);
     spt_events_drop(&app->events);
     spt_state_drop(&app->state);

@@ -111,6 +111,34 @@ static void a_quit_is_quick(void) {
     state_down();
 }
 
+// A song put into a playlist that has it: found by what it was added as, and nothing is taken out or added.
+static void a_song_that_is_there_stays(void) {
+    state_up();
+    CHECK(fake_start_at(SPT_RELAY_PORT));
+    ROUTES({"GET /v1/playlists/made/items?market=from_token&limit=50&offset=0", 200,
+            "{\"items\":[{\"item\":{\"uri\":\"spotify:track:b\",\"linked_from\":{\"uri\":\"spotify:track:a\"}}}]}"});
+    struct spt_client_request r = {.kind = spt_request_add_playable_to_playlist};
+    buf_init(&r.id, alloc_heap());
+    buf_init(&r.uri, alloc_heap());
+    buf_put(&r.id, STR("made"));
+    buf_put(&r.uri, STR("spotify:track:a"));
+    struct error err;
+    CHECK(spt_client_handle(&client, &r, &err) == status_ok);
+    struct buf said;
+    buf_init(&said, alloc_heap());
+    CHECK(spt_problem_get(spt_problem_command, &said) && str_eq(buf_str(&said), STR("It is in that playlist already")));
+    buf_drop(&said);
+    fake_stop();
+
+    // Nobody answers any more: it is named as spt ends, for the next window.
+    client.relay.reconnect_ms = 60000;
+    CHECK(spt_client_start(&client, 1, &err) == status_ok);
+    spt_client_send(&client, &r);
+    spt_client_stop(&client);
+    CHECK(str_eq(buf_str(&client.undone), STR("add to the playlist")));
+    state_down();
+}
+
 // The first try finds nobody; the session then says this PC is in control, with the page he had.
 static void the_page_he_had(void) {
     state_up();
@@ -171,6 +199,7 @@ int main(void) {
 
     the_page_he_had();
     a_quit_is_quick();
+    a_song_that_is_there_stays();
     the_library_comes_back();
 
     (void)secrets_remove(spt_relay_key_secret(), &err);
