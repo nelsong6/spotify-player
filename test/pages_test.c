@@ -229,7 +229,7 @@ static void home_is_away(void) {
     spt_state_unlock(&state);
     CHECK(page_says("Loading..."));
     spt_problem_set(spt_problem_screen, STR("made up"));
-    CHECK(page_says("The music session can't be reached, so what plays isn't known here."));
+    CHECK(page_says("What plays isn't known here just now"));
     CHECK(!page_says("Nothing is queued"));
     spt_problem_clear(spt_problem_screen);
     spt_player_set_playback(&state.player, false, nullptr, platform_timer_ms());
