@@ -45,7 +45,6 @@ spotify_player -o device.volume=80 -o theme=dracula
 | `client_id`                       | Spotify client ID for API access (see notes).                                                        | See code (default: ncspot's client ID)                                 |
 | `client_id_command`               | Shell command that outputs client ID to stdout (overrides `client_id`).                             | `None`                                                                 |
 | `login_redirect_uri`              | Redirect URI for authentication.                                                                    | `http://127.0.0.1:8989/login`                                          |
-| `log_folder`                      | Path to store log files.                                                                            | `None`                                                                 |
 | `session_file`                    | Saved playback session file; instances pointing at the same file share their session.               | `<cache folder>/last_session.json`                                     |
 | `kept_playlists`                  | Playlists the home cast's session keeps; see [Kept playlists](#kept-playlists).                     | `[]`                                                                   |
 | `tracks_playback_limit`           | Maximum number of tracks in a playback session.                                                     | `50`                                                                   |

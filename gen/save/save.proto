@@ -46,8 +46,8 @@ enum AsciiCoverMode {
 message Settings {
   // The theme by its name; one the themes don't have is the first of them.
   string theme = 1 [(default) = "dracula"];
-  // The log file's folder in a process of its own; empty for the cache folder.
-  string log_folder = 2;
+  // Was log_folder: the world has every app's log (kb world-owns-every-log).
+  reserved 2;
   // The saved playback session, shared by the PCs; its folder holds the session's own files.
   string session_file = 3 [(default) = "\\\\NelsonNAS\\spt\\last_session.json"];
   // The home cast's session: Snapcast's host (and port), whose host also has the relay and the

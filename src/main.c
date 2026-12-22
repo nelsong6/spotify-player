@@ -1,9 +1,10 @@
 // spotify-player as its own program (spt), for this repo's builds and a PC without the world's app
 // table yet; in the world, its app table runs spt_world_app (include/spotify_player.h, ORD-698).
-// What a process owns is here: its stdout and stderr, and the log file spt_log's lines go to.
+// What a process owns is here: its stdout and stderr, and where platform's own lines go: spt's log.
 #include <logline.h>
 
 #include "platform/core.h"
+#include "platform/system.h"
 #include "platform/tty.h"
 #include "run.h"
 #include "tui_event.h"
@@ -32,9 +33,12 @@ static void main_log_fields(enum logline_level level, str message, const struct 
     logline_log(&main_logger, level, message, kept, n);
 }
 
-static void main_log_to(void *ctx, str path) {
-    (void)ctx;
-    logline_logger_open(&main_logger, path);
+static void main_log_open(void) {
+    struct buf path;
+    buf_init(&path, alloc_heap());
+    platform_app_log_path(STR("spotify-player"), &path);
+    logline_logger_open(&main_logger, buf_str(&path));
+    buf_drop(&path);
     struct platform_upcalls calls = {.log = main_log, .log_fields = main_log_fields};
     platform_set_upcalls(&calls);
 }
@@ -45,7 +49,8 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < count; i++) {
         args[i] = str_from(argv[i + 1]);
     }
-    struct spt_run_hooks hooks = {.write = main_write, .log_to = main_log_to};
+    main_log_open();
+    struct spt_run_hooks hooks = {.write = main_write};
     int code = spt_run(count, args, hooks);
     struct platform_upcalls none = {0};
     platform_set_upcalls(&none);

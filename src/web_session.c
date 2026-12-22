@@ -55,7 +55,10 @@ static void web_set_opt(bool *some, struct buf *b, str value, struct allocator *
 STATUS enum status spt_web_token_refreshed(struct spt_web_token *t, str answer, int64_t now_ms, struct allocator *a,
                                            struct error *err) {
     struct spt_web_answer got = {};
-    if (decl_json_read(&spt_web_answer_decl, answer, &got, a, err) != status_ok) {
+    struct error why;
+    if (decl_json_read(&spt_web_answer_decl, answer, &got, a, &why) != status_ok) {
+        // why can quote the token, and what is said here is logged
+        error_set(err, "Spotify's answer with the Web API's token can't be read");
         return status_failed;
     }
     enum status result = status_ok;
@@ -88,7 +91,10 @@ STATUS static enum status web_token_read(struct spt_web_token *t, struct allocat
     struct secrets_value value;
     enum status result = secrets_read(spt_web_secret_token, &value, err);
     if (result == status_ok) {
-        result = decl_json_read(&spt_web_token_decl, buf_str(&value.text), t, a, err);
+        struct error why;
+        result = decl_json_read(&spt_web_token_decl, buf_str(&value.text), t, a, &why);
+        // why can quote the token, and what is said here is logged
+        if (result != status_ok) error_set(err, "the Web API's token kept in ix can't be read");
     }
     secrets_value_drop(&value);
     return result;

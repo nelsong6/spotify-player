@@ -110,7 +110,7 @@ desktop). Check what the change touches, and:
   leaves the search for the list, then clears it, then closes the palette (fzt's
   design). `:` holds `info`; select it and Enter shows Repo, Link, Version, Built,
   Installed and Checkout, and any key closes it.
-- The log is `$sptQaCache\spotify-player-*.log`, each line starting with an RFC 3339
+- The log is `%LOCALAPPDATA%\spotify-player\spotify-player.log`, each line starting with an RFC 3339
   UTC time, and it names the refused connections. Nothing new appears in
   `%USERPROFILE%\.cache\spotify-player`.
 - **Quitting.** `q` ends spt and the window stays, dead, with `spotify stopped (exit
@@ -206,12 +206,11 @@ Check it with read-only commands; send no keys to his pane:
 ```powershell
 (Get-Item 'C:\Program Files\at-home\spt\current').Target
 & 'C:\Program Files\at-home\spt\current\spotify_player.exe' --version
-search logs "restarted spt pane" --pc $env:COMPUTERNAME.ToLower() --since (Get-Date -Format yyyy-MM-dd)
 ordos -L at pane list -a -F '#{pane_id}|#{pane_current_command}|#{pane_pid}|#{pane_dead}' | Select-String '\|spotify_player\|'
 Get-CimInstance Win32_Process -Filter "Name='spotify_player.exe'" | Select-Object ProcessId, CreationDate, CommandLine
 ```
 
-The `current` junction names the new tag, the pane's `pane_pid` is the
+In ix, `happened` shows what spt logged around then, as `spotify-player`. The `current` junction names the new tag, the pane's `pane_pid` is the
 `spotify_player.exe` whose `CreationDate` follows home-sync's `Restarted ... spt` line,
 and the pane is alive. `ExecutablePath` reads `current` before and after a release, so
 it doesn't tell the version. Then `pane capture -p -t <pane>` shows the change.
