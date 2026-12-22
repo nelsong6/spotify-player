@@ -608,7 +608,8 @@ static bool events_spotify_link(str text, str *type, str *id) {
 }
 
 // OpenSpotifyLinkFromClipboard: a track link plays the track; a playlist, artist or album link
-// opens its page.
+// opens its page. The clipboard may hold anything of his, a password too, and the lines are kept for
+// good: neither they nor an error say what it held, nor how long it was.
 STATUS static enum status events_open_link(struct spt_event *c, struct error *err) {
     struct buf content;
     buf_init(&content, c->a);
@@ -621,8 +622,7 @@ STATUS static enum status events_open_link(struct spt_event *c, struct error *er
     str type, id;
     enum status result = status_ok;
     if (!events_spotify_link(buf_str(&content), &type, &id)) {
-        spt_log(spt_log_warn, "clipboard's content (%.*s) is not a valid Spotify link!", (int)content.len,
-                content.ptr);
+        spt_log(spt_log_warn, "the clipboard held no Spotify link");
     } else if (str_eq(type, STR("track"))) {
         // a track from a link plays in no tracks context
         if (c->s->player.has_tracks_id) decl_drop(&spt_tracks_id_decl, &c->s->player.tracks_id);
@@ -640,7 +640,7 @@ STATUS static enum status events_open_link(struct spt_event *c, struct error *er
     } else if (str_eq(type, STR("album"))) {
         spt_event_browse_id(c, spt_context_album, id);
     } else {
-        error_set(err, "unsupported Spotify type %.*s!", (int)type.len, type.ptr);
+        error_set(err, "the clipboard's Spotify link is to no track, playlist, artist or album");
         result = status_failed;
     }
     buf_drop(&content);
