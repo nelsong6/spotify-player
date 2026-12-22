@@ -157,8 +157,8 @@ void spt_credentials_write(const struct librespot_credentials *c, struct buf *ou
 // all: within HOUSE_BACKEND_JOB_END_MS.
 enum : uint64_t { APP_STOP_MS = 700, APP_END_MS = 900 };
 static_assert(APP_STOP_MS < APP_END_MS && APP_END_MS < HOUSE_BACKEND_JOB_END_MS);
-// A start that a stop found before it could play is waited for by nobody: a login takes as long as it takes, and the
-// session it would give is let go of unplayed (app_sure).
+// A start that a stop found before it could play is waited for by nobody: it is cut, and lets go of itself unplayed
+// (app_sure).
 // A session that didn't start, or whose connection ended, is tried again after a second, doubling to a minute; one that
 // lasted long enough starts that afresh.
 enum : uint64_t { APP_AGAIN_FIRST_MS = 1000, APP_AGAIN_MAX_MS = 60000, APP_LASTED_MS = 300000 };
