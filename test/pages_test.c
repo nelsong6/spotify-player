@@ -5,6 +5,7 @@
 #include "app_state.h"
 #include "check.h"
 #include "client.h"
+#include "events.h"
 #include "fake_relay.h"
 #include "platform/system.h"
 #include "problem.h"
@@ -111,6 +112,29 @@ static void a_quit_is_quick(void) {
     state_down();
 }
 
+// Keys as he presses them, through the client's own hooks: handled at once, under the state's lock, and what they ask for
+// is under way.
+static void keys_reach_the_client(void) {
+    state_up();
+    client.relay.reconnect_ms = 60000; // nobody answers
+    struct error err;
+    CHECK(spt_client_start(&client, 1, &err) == status_ok);
+    struct spt_events events = {.state = &state, .hooks = spt_events_client_hooks(&client)};
+    const char keys[] = {' ', 'n', 'p'}; // play or pause, next, previous
+    for (size_t i = 0; i < sizeof keys; i++) {
+        const struct tui_event press = {.kind = tui_event_key, .key = tui_key_new(tui_char((uint32_t)keys[i]), 0)};
+        spt_events_handle(&events, &press, platform_timer_ms());
+    }
+    struct buf open;
+    buf_init(&open, alloc_heap());
+    spt_changes_text(&state.changes, &open);
+    CHECK(str_eq(buf_str(&open), STR("play, skip to the next song, go back a song")));
+    buf_drop(&open);
+    spt_client_stop(&client);
+    spt_events_drop(&events);
+    state_down();
+}
+
 // A song put into a playlist that has it: found by what it was added as, and nothing is taken out or added.
 static void a_song_that_is_there_stays(void) {
     state_up();
@@ -135,7 +159,11 @@ static void a_song_that_is_there_stays(void) {
     CHECK(spt_client_start(&client, 1, &err) == status_ok);
     spt_client_send(&client, &r);
     spt_client_stop(&client);
-    CHECK(state.changes.len == 1 && str_eq(state.changes.items[0], STR("add to the playlist")));
+    struct buf open;
+    buf_init(&open, alloc_heap());
+    spt_changes_text(&state.changes, &open);
+    CHECK(str_eq(buf_str(&open), STR("add to the playlist")));
+    buf_drop(&open);
     state_down();
 }
 
@@ -199,6 +227,7 @@ int main(void) {
 
     the_page_he_had();
     a_quit_is_quick();
+    keys_reach_the_client();
     a_song_that_is_there_stays();
     the_library_comes_back();
 

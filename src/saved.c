@@ -102,13 +102,10 @@ void spt_saving_write(struct spt_saving *s, struct spt_state *state) {
     if (!s->open || save_lent()) return;
     struct buf undone;
     buf_init(&undone, s->a);
+    spt_changes_text(&state->changes, &undone);
     spt_state_lock(state);
     struct spt_save save;
     spt_save_fill(&save, state);
-    for (size_t i = 0; i < state->changes.len; i++) {
-        if (i > 0) buf_put(&undone, STR(", "));
-        buf_put(&undone, state->changes.items[i]);
-    }
     save.undone = buf_str(&undone);
     const struct spt_theme *theme = state->ui.theme;
     spt_state_unlock(state);

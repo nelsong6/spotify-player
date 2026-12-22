@@ -27,6 +27,7 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `ui_state.c`                  | Pages and their history, the popup, each window's place                     |
 | `client.c`, `web_api.c`       | The app's requests, on a pool of workers, as Web API calls                  |
 | `loads.c`                     | What a page waits for or couldn't be given, why, and when it is asked again  |
+| `changes.c`                   | What he asked for that isn't done yet, for the save                          |
 | `relay.c`                     | The session's relay: a PC's only way to Spotify, its key ix/secrets'        |
 | `requests.c`, `problem.c`     | Requests in flight and failed; what's wrong, for the problems row           |
 | `config.c`, `gen/save/`       | The settings (the save's Settings, defaults in source), keymaps, themes     |
