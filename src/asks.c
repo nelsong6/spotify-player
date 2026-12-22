@@ -131,3 +131,9 @@ enum status spt_bring_ask(const struct spt_rec_play_at *plays, size_t count, con
     buf_drop(&bytes);
     return s;
 }
+
+enum status spt_outside_ask(const struct spt_rec_bring_outside_ask *ask, struct spt_rec_brought_outside *out,
+                            struct error *err) {
+    *out = (struct spt_rec_brought_outside){};
+    return asks_ask(&spt_rec_bring_outside_call, alloc_heap(), ask, out, nullptr, err);
+}

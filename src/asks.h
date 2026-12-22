@@ -25,4 +25,10 @@ STATUS enum status spt_play_keep(struct buf *key, const struct spt_rec_play *pla
 STATUS enum status spt_bring_ask(const struct spt_rec_play_at *plays, size_t count,
                                  const struct spt_rec_last_session *last, size_t *put, struct error *err);
 
+// What a release brought from outside, a piece of it (calls.proto's BringOutside). out is alloc_heap's, for lang_clear.
+struct spt_rec_bring_outside_ask;
+struct spt_rec_brought_outside;
+STATUS enum status spt_outside_ask(const struct spt_rec_bring_outside_ask *ask, struct spt_rec_brought_outside *out,
+                                   struct error *err);
+
 #endif

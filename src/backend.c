@@ -1,5 +1,5 @@
-// spotify-player's database (spt_database.h): the play history and the last session, and the named calls that read and
-// change them (gen/history/calls.proto), answered on the database's thread. Nothing here plays or reaches Spotify.
+// spotify-player's database (spt_database.h): the play history, the last session, the shared screen and the kept
+// playlists' marks, and the named calls that read and change them (gen/history/calls.proto), answered on the database's thread. Nothing here plays or reaches Spotify.
 #include "spt_database.h"
 
 #include "last_session.h"
@@ -96,15 +96,28 @@ static bool be_same_play(const struct spt_rec_play *x, const struct spt_rec_play
     return x->started_at_ms == y->started_at_ms && str_eq(x->track_uri, y->track_uri);
 }
 
-// The play after key (none: the first): twelve digits.
-static str be_next_key(struct allocator *a, str key) {
-    unsigned long long id = 0;
-    for (size_t i = 0; i < key.len && key.ptr[i] >= '0' && key.ptr[i] <= '9'; i++) {
-        id = id * 10 + (unsigned long long)(key.ptr[i] - '0');
+// ix's own plays are numbered from here, and history.db's, which a release brings at any time (BringOutside), are below
+// it: they come first, as they were played first, and none ever takes another's number.
+enum : uint64_t { BE_OWN_FROM = 1'000'000 };
+
+// A play's number, of its key's twelve digits; 0: it isn't one.
+static uint64_t be_number(str key) {
+    uint64_t id = 0;
+    for (size_t i = 0; i < key.len; i++) {
+        if (key.len != 12 || key.ptr[i] < '0' || key.ptr[i] > '9') {
+            return 0;
+        }
+        id = id * 10 + (uint64_t)(key.ptr[i] - '0');
     }
+    return id;
+}
+
+// ix's play after key (none: the first).
+static str be_next_key(struct allocator *a, str key) {
+    const uint64_t last = be_number(key);
     struct buf b;
     buf_init(&b, a);
-    buf_format(&b, "%012llu", id + 1);
+    buf_format(&b, "%012llu", (unsigned long long)(last < BE_OWN_FROM ? BE_OWN_FROM : last + 1));
     return buf_str(&b);
 }
 
@@ -186,4 +199,138 @@ enum status spt_rec_bring_on(struct house_node *node, struct lang_writing *w, st
         }
     }
     return status_ok;
+}
+
+// --- BringOutside
+
+#define BE_SCREEN_KEY "shared"
+
+static bool be_same(struct allocator *a, const struct lang_desc *desc, const void *x, const void *y) {
+    struct buf bx, by;
+    buf_init(&bx, a);
+    buf_init(&by, a);
+    lang_encode(desc, x, &bx);
+    lang_encode(desc, y, &by);
+    return str_eq(buf_str(&bx), buf_str(&by));
+}
+
+// One that is there: the same as the one brought, or ix's own, kept and named.
+static void be_there(struct allocator *a, bool same, const char *what, str key, struct spt_rec_brought_outside *out) {
+    if (same) {
+        out->same++;
+        return;
+    }
+    struct buf named;
+    buf_init(&named, a);
+    buf_format(&named, "%s%.*s", what, (int)key.len, key.ptr);
+    out->kept.items[out->kept.len++] = buf_str(&named);
+}
+
+// history.db's play, its row's number the key. One still playing in the copy brought was cut off, once ix has played
+// since: only the last play there is can be playing.
+STATUS static enum status be_play_outside(struct house_node *node, struct lang_writing *w, struct allocator *a,
+                                          const struct spt_rec_play_at *p, bool ix_played,
+                                          struct spt_rec_brought_outside *out, struct error *err) {
+    const uint64_t number = be_number(p->key);
+    if (p->play == nullptr || number == 0 || number >= BE_OWN_FROM) {
+        error_set(err, "the play %.*s can't be brought: its number isn't one of 1 to %llu", (int)p->key.len, p->key.ptr,
+                  (unsigned long long)(BE_OWN_FROM - 1));
+        return status_failed;
+    }
+    struct spt_rec_play play = *p->play;
+    if (ix_played && !play.has_end_reason) {
+        play.has_end_reason = true;
+        play.end_reason = STR("cut_off");
+    }
+    struct spt_rec_play there = {};
+    uint64_t version = 0;
+    if (spt_rec_play_get_on(node, a, p->key, &there, &version, err) != status_ok) {
+        return status_failed;
+    }
+    if (version != 0 && !be_same_play(&there, &play)) { // neither of the two may be lost
+        error_set(err, "the play %.*s in ix is another than the one brought", (int)p->key.len, p->key.ptr);
+        return status_failed;
+    }
+    if (version != 0 && (there.has_ended_at_ms || !play.has_ended_at_ms)) {
+        be_there(a, be_same(a, &spt_rec_play_desc, &there, &play), "play ", p->key, out);
+        return status_ok;
+    }
+    out->put++;
+    return spt_rec_play_put_in(w, p->key, &play, &version, err);
+}
+
+STATUS static enum status be_last_outside(struct house_node *node, struct lang_writing *w, struct allocator *a,
+                                          const struct spt_rec_last_session *last, struct spt_rec_brought_outside *out,
+                                          struct error *err) {
+    struct spt_rec_last_session there = {};
+    uint64_t version = 0;
+    if (spt_rec_last_session_get_on(node, a, STR(SPT_LAST_SESSION_KEY), &there, &version, err) != status_ok) {
+        return status_failed;
+    }
+    if (version != 0) {
+        be_there(a, be_same(a, &spt_rec_last_session_desc, &there, last), "the last session", STR(""), out);
+        return status_ok;
+    }
+    out->put++;
+    return spt_rec_last_session_put_in(w, STR(SPT_LAST_SESSION_KEY), last, &version, err);
+}
+
+STATUS static enum status be_screen_outside(struct house_node *node, struct lang_writing *w, struct allocator *a,
+                                            const struct spt_rec_screen *screen, struct spt_rec_brought_outside *out,
+                                            struct error *err) {
+    struct spt_rec_screen there = {};
+    uint64_t version = 0;
+    if (spt_rec_screen_get_on(node, a, STR(BE_SCREEN_KEY), &there, &version, err) != status_ok) {
+        return status_failed;
+    }
+    if (version != 0) {
+        be_there(a, be_same(a, &spt_rec_screen_desc, &there, screen), "the shared screen", STR(""), out);
+        return status_ok;
+    }
+    out->put++;
+    return spt_rec_screen_put_in(w, STR(BE_SCREEN_KEY), screen, &version, err);
+}
+
+STATUS static enum status be_playlist_outside(struct house_node *node, struct lang_writing *w, struct allocator *a,
+                                              const struct spt_rec_kept_at *k, struct spt_rec_brought_outside *out,
+                                              struct error *err) {
+    if (k->id.len == 0 || k->kept == nullptr) {
+        error_set(err, "a kept playlist without its id can't be brought");
+        return status_failed;
+    }
+    struct spt_rec_kept_playlist there = {};
+    uint64_t version = 0;
+    if (spt_rec_kept_playlist_get_on(node, a, k->id, &there, &version, err) != status_ok) {
+        return status_failed;
+    }
+    if (version != 0) {
+        be_there(a, be_same(a, &spt_rec_kept_playlist_desc, &there, k->kept), "the kept playlist ", k->id, out);
+        return status_ok;
+    }
+    out->put++;
+    return spt_rec_kept_playlist_put_in(w, k->id, k->kept, &version, err);
+}
+
+enum status spt_rec_bring_outside_on(struct house_node *node, struct lang_writing *w, struct allocator *a,
+                                     const struct spt_rec_bring_outside_ask *in, struct spt_rec_brought_outside *out,
+                                     struct error *err) {
+    const size_t count = in->plays.len + in->last.len + in->screen.len + in->kept.len;
+    out->kept.items = count > 0 ? ALLOC(a, str, count) : nullptr; // each is named at most once
+    struct be_last_play last = {.a = a};
+    const struct lang_keys keys = {.descending = true, .limit = 1};
+    enum status s = in->plays.len > 0 ? spt_rec_play_list_keys_on(node, a, &keys, be_last_play_is, &last, err) : status_ok;
+    const bool ix_played = be_number(last.key) >= BE_OWN_FROM;
+    for (size_t i = 0; i < in->plays.len && s == status_ok; i++) {
+        s = be_play_outside(node, w, a, &in->plays.items[i], ix_played, out, err);
+    }
+    for (size_t i = 0; i < in->last.len && s == status_ok; i++) {
+        s = be_last_outside(node, w, a, &in->last.items[i], out, err);
+    }
+    for (size_t i = 0; i < in->screen.len && s == status_ok; i++) {
+        s = be_screen_outside(node, w, a, &in->screen.items[i], out, err);
+    }
+    for (size_t i = 0; i < in->kept.len && s == status_ok; i++) {
+        s = be_playlist_outside(node, w, a, &in->kept.items[i], out, err);
+    }
+    return s;
 }
