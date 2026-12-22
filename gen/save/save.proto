@@ -97,4 +97,7 @@ message Save {
   reserved 4;
   // The settings changed while ix ran; the rest are this build's defaults.
   Settings settings = 5;
+  // What he asked for last that failed, or had no answer yet, as spt closed ("add to the playlist, play"): the next
+  // window says it.
+  string undone = 6;
 }

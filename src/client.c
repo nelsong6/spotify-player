@@ -217,6 +217,7 @@ void spt_client_init_at(struct spt_client *c, struct spt_state *state, str base,
     spt_relay_init(&c->relay, base, a);
     c->web = (struct spt_web){.relay = &c->relay, .a = a};
     c->changed = retry_ready_new();
+    buf_init(&c->undone, a);
 }
 
 void spt_client_init(struct spt_client *c, struct spt_state *state, struct allocator *a) {
@@ -231,6 +232,7 @@ void spt_client_drop(struct spt_client *c) {
     spt_client_stop(c);
     spt_relay_drop(&c->relay);
     retry_ready_free(c->changed);
+    buf_drop(&c->undone);
     *c = (struct spt_client){0};
 }
 
@@ -996,7 +998,12 @@ static struct spt_context *client_cached_playlist(struct spt_state *s, str playl
 }
 
 STATUS static enum status client_add_to_playlist(struct spt_client *c, str playlist_id, str uri, struct error *err) {
-    if (spt_web_playlist_add(&c->web, playlist_id, uri, err) != status_ok) return status_failed;
+    bool there = false;
+    if (spt_web_playlist_add(&c->web, playlist_id, uri, &there, err) != status_ok) return status_failed;
+    if (there) {
+        spt_problem_show_for(spt_problem_command, STR("It is in that playlist already"), CLIENT_COMMAND_FAILURE_SHOWN_MS);
+        return status_ok;
+    }
     // the playlist is fetched again next time it's shown
     struct buf key;
     buf_init(&key, c->a);
@@ -1445,6 +1452,12 @@ static void client_work(void *arg) {
         buf_drop(&reason);
         buf_drop(&key);
         if (client_changes(r->kind)) {
+            if (failed && atomic_load(&c->stopping)) { // no window is left to say it
+                spt_state_lock(s);
+                if (c->undone.len > 0) buf_put(&c->undone, STR(", "));
+                buf_put(&c->undone, action);
+                spt_state_unlock(s);
+            }
             atomic_fetch_sub(&c->changing, 1);
             retry_ready_tell(c->changed);
         }
@@ -1497,6 +1510,7 @@ static bool client_changes_done(void *context) {
 
 void spt_client_stop(struct spt_client *c) {
     if (c->queue == nullptr) return;
+    atomic_store(&c->stopping, true);
     platform_queue_close(c->queue);
     struct error late;
     if (retry_ready_wait(c->changed, STR("what was asked for last"), CLIENT_LAST_CHANGES_MS, nullptr,

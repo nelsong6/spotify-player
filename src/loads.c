@@ -95,8 +95,13 @@ bool spt_loads_failed(struct spt_loads *l, str key, struct buf *why) {
 bool spt_loads_due(struct spt_loads *l, str key, uint64_t now_ms) {
     platform_mutex_lock(&l->lock);
     const struct spt_load *item = loads_find(l, key);
-    bool due = item == nullptr ||
-               (item->asked == 0 && (!item->failed || now_ms - item->at_ms >= SPT_LOAD_AGAIN_MS));
+    bool due = false;
+    if (item != nullptr) {
+        due = item->asked == 0 && (!item->failed || now_ms - item->at_ms >= SPT_LOAD_AGAIN_MS);
+    } else { // one more than the places couldn't be noted, and would be asked for over and over
+        due = l->len < SPT_LOADS_MAX;
+        for (size_t i = 0; i < l->len && !due; i++) due = l->items[i].asked == 0;
+    }
     platform_mutex_unlock(&l->lock);
     return due;
 }

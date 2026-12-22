@@ -75,7 +75,8 @@ static struct spt_settings every_setting = {
 
 // Together they set every field away from its default.
 static struct spt_save sample_one(void) {
-    return (struct spt_save){.open = true, .theme = STR("solarized"), .settings = &every_setting};
+    return (struct spt_save){
+        .open = true, .theme = STR("solarized"), .settings = &every_setting, .undone = STR("add to the playlist")};
 }
 
 static struct spt_save sample_two(void) {
@@ -166,6 +167,7 @@ static void the_checkpoint(void) {
     // quit with `q`: not started again
     state.ui.is_running = false;
     spt_saving_write(&saving, &state);
+    spt_saving_undone(&saving, STR("play"), &state);
     spt_saving_close(&saving);
     CHECK(spt_saved_open(buf_str(&path), &open, heap, &err) == status_ok && !open);
 
@@ -175,6 +177,16 @@ static void the_checkpoint(void) {
     state.ui.is_running = true;
     CHECK(spt_saving_open(&saving, buf_str(&path), false, &state, heap, &err) == status_ok);
     CHECK(str_eq(theme_name(), STR("default")) && state.ui.mouse_capture);
+    // what the last window left undone is said once
+    struct buf said;
+    buf_init(&said, heap);
+    CHECK(spt_problem_get(spt_problem_command, &said));
+    CHECK(str_eq(buf_str(&said), STR("As spt closed last time, this may not have gone through: play")));
+    spt_problem_clear(spt_problem_command);
+    spt_saving_close(&saving);
+    CHECK(spt_saving_open(&saving, buf_str(&path), false, &state, heap, &err) == status_ok);
+    CHECK(!spt_problem_get(spt_problem_command, &said));
+    buf_drop(&said);
     spt_saving_close(&saving);
 
     (void)platform_file_remove(buf_str(&path), &err);

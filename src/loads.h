@@ -47,7 +47,8 @@ void spt_loads_answered(struct spt_loads *l, str key, str why, uint64_t now_ms);
 bool spt_loads_awaited(struct spt_loads *l, str key);
 // Whether the last answer was a failure, its reason appended to why (nullptr for the bare question).
 bool spt_loads_failed(struct spt_loads *l, str key, struct buf *why);
-// Whether it may be asked for: nothing is awaited, and no failure is newer than SPT_LOAD_AGAIN_MS.
+// Whether it may be asked for: it isn't awaited, no failure of it is newer than SPT_LOAD_AGAIN_MS, and not every
+// place is awaited.
 bool spt_loads_due(struct spt_loads *l, str key, uint64_t now_ms);
 
 #endif
