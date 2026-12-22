@@ -37,7 +37,7 @@ str spt_client_request_action(const struct spt_client_request *r) {
     case spt_request_keep_continue_mode: return STR("set what plays after the end");
     case spt_request_mute_pc: return STR("mute a PC");
     case spt_request_get_browse_categories:
-    case spt_request_get_browse_category_playlists: return STR("load browse");
+    case spt_request_get_browse_category_playlists: return STR("load the categories");
     case spt_request_refresh_library: return STR("refresh the library");
     case spt_request_get_user_playlists:
     case spt_request_get_user_saved_albums:
@@ -206,6 +206,8 @@ static void client_reason(const struct error *err, struct buf *out) {
         client_refusal(out, str_slice(cause, status.len, cause.len - status.len));
     } else if (str_starts_with(cause, STR("gave up on the session"))) {
         buf_put(out, STR("the music session can't be reached"));
+    } else if (str_starts_with(cause, STR(SPT_RELAY_UNANSWERED))) {
+        buf_put(out, STR("the music session gave no answer"));
     } else if (str_starts_with(cause, STR("read the relay's key"))) {
         buf_put(out, STR("ix has no key to the music session yet"));
     } else if (str_eq(cause, STR("no playback found"))) {
@@ -1570,6 +1572,9 @@ static void client_work(void *arg) {
         buf_init(&key, c->a);
         buf_init(&reason, c->a);
         if (failed) client_reason(&err, &reason);
+        if (failed && client_changes(r->kind) && str_starts_with(client_cause(&err), STR(SPT_RELAY_UNANSWERED))) {
+            buf_put(&reason, STR("; it may have gone through all the same"));
+        }
         if (client_load_key(r, &key)) spt_loads_answered(&s->loads, buf_str(&key), buf_str(&reason), client_now());
         if (failed) {
             spt_log(spt_log_error, "Failed to handle client request: %s", err.text);

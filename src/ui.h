@@ -80,6 +80,8 @@ void spt_ui_problems_render(struct tui_frame *f, const struct platform_buf_list 
 // The playback window at its place in rect; the rest of rect.
 struct tui_rect spt_ui_playback(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect);
 // What the window says when Spotify has no playback, appended to out.
+// What is said in place of what plays while the session hasn't told it, or can't be reached; empty once it is known.
+str spt_ui_unknown(const struct spt_view *v);
 void spt_ui_idle_text(const struct spt_view *v, struct buf *out);
 
 // The shortcuts that finish the keys typed so far, at the bottom of rect; the rest of rect.

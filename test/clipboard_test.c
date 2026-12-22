@@ -27,8 +27,9 @@ STATUS static enum status paste_held(void *ctx, struct buf *out, struct error *e
     return status_ok;
 }
 
-// The key pressed with text on the clipboard logs one line, says, and nothing of the text.
-static void pressed(struct spt_events *e, struct spt_log_lines *page, const char *text, const char *says) {
+// The key pressed with text on the clipboard logs one line, says, and nothing of the text; the screen says shows.
+static void pressed(struct spt_events *e, struct spt_log_lines *page, const char *text, const char *says,
+                    const char *shows) {
     held = text;
     struct error err;
     (void)platform_file_remove(buf_str(&log_path), &err);
@@ -52,6 +53,11 @@ static void pressed(struct spt_events *e, struct spt_log_lines *page, const char
         CHECK(str_find(line, STR(SECRET)) == line.len);
     }
     platform_buf_list_drop(&shown);
+
+    struct buf said;
+    buf_init(&said, alloc_heap());
+    CHECK(spt_problem_get(spt_problem_command, &said) && str_eq(buf_str(&said), str_from(shows)));
+    buf_drop(&said);
 }
 
 int main(void) {
@@ -68,9 +74,11 @@ int main(void) {
     spt_log_keep(&page);
     struct spt_events e = {.state = &state, .hooks = {.send = send_nothing, .paste = paste_held}};
 
-    pressed(&e, &page, SECRET, "the clipboard held no Spotify link\n");
+    pressed(&e, &page, SECRET, "the clipboard held no Spotify link\n",
+            "There is no Spotify link on the clipboard");
     pressed(&e, &page, "https://open.spotify.com/" SECRET "/x",
-            "Failed to handle terminal event: the clipboard's Spotify link is to no track, playlist, artist or album\n");
+            "Failed to handle terminal event: the clipboard's Spotify link is to no track, playlist, artist or album\n",
+            "The link on the clipboard is to no song, playlist, artist or album");
 
     spt_events_drop(&e);
     spt_log_keep(nullptr);

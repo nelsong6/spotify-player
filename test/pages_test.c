@@ -262,12 +262,49 @@ static void the_page_he_had(void) {
     state_down();
 }
 
+// The session out of reach, as he sees it: what plays isn't known, and nothing claims that nothing is queued. Once it has
+// told what plays, an empty queue and a playlist with no songs say so.
+static void home_is_away(void) {
+    state_up();
+    struct spt_page page;
+    spt_page_new_scroll(&page, spt_page_queue);
+    spt_state_lock(&state);
+    *DECL_PUSH(state.ui.screen.history, alloc_heap()) = page;
+    spt_state_unlock(&state);
+    CHECK(page_says("Loading..."));
+    spt_problem_set(spt_problem_screen, STR("made up"));
+    CHECK(page_says("The music session can't be reached, so what plays isn't known here."));
+    CHECK(!page_says("Nothing is queued"));
+    spt_problem_clear(spt_problem_screen);
+    spt_player_set_playback(&state.player, false, nullptr, platform_timer_ms());
+    CHECK(page_says("Nothing is queued"));
+
+    struct spt_context_id id = {0};
+    spt_context_id_set(&id, spt_context_playlist, STR("made"), alloc_heap());
+    struct spt_context empty = {.kind = spt_context_playlist};
+    struct buf uri;
+    buf_init(&uri, alloc_heap());
+    spt_context_id_uri(&uri, &id);
+    spt_page_new_context(&page, true, &id, alloc_heap());
+    page.context.value.id.some = true;
+    spt_context_id_copy(&page.context.value.id.value, &id, alloc_heap());
+    spt_state_lock(&state);
+    spt_cache_insert(&state.data.caches.context, buf_str(&uri), &empty, 60000, platform_timer_ms());
+    *DECL_PUSH(state.ui.screen.history, alloc_heap()) = page;
+    spt_state_unlock(&state);
+    CHECK(page_says("No songs here"));
+    buf_drop(&uri);
+    decl_drop(&spt_context_id_decl, &id);
+    state_down();
+}
+
 int main(void) {
     platform_saves_dir_for_test();
     link = authclient_link_new(&(struct authclient_link_config){.self = STR("den")});
     struct spt_relay_hooks hooks = {.a = alloc_heap(), .live = hook_live, .web = hook_web};
     spt_relay_serve(link, &hooks);
 
+    home_is_away();
     the_page_he_had();
     a_quit_is_quick();
     keys_reach_the_client();

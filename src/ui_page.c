@@ -26,21 +26,32 @@ static void page_say(struct tui_frame *f, str s, struct tui_style style, struct 
     tui_paragraph_render(&p, rect, f->buffer);
 }
 
-// What a page with nothing to show says, wrapped in rect: why its load failed, or that it is under way.
-static void page_awaited(struct tui_frame *f, const struct spt_view *v, str key, str loading, struct tui_rect rect) {
-    struct allocator *a = &f->arena->base;
-    struct buf why;
-    buf_init(&why, a);
-    const bool failed = spt_loads_failed(&v->state->loads, key, &why);
-    struct tui_text text;
-    tui_text_raw(&text, a,
-                 failed ? tui_arena_format(f->arena, "Couldn't load this: %.*s. It is tried again every half minute.",
-                                           (int)why.len, why.ptr)
-                        : loading);
-    struct tui_paragraph p = tui_paragraph(&text);
+// text, wrapped in rect.
+static void page_wrapped(struct tui_frame *f, str text, struct tui_rect rect) {
+    struct tui_text t;
+    tui_text_raw(&t, &f->arena->base, text);
+    struct tui_paragraph p = tui_paragraph(&t);
     p.has_wrap = true;
     p.trim = true;
     tui_paragraph_render(&p, rect, f->buffer);
+}
+
+// A page about what plays, with nothing to show: text, or that what plays isn't known.
+static void page_nothing(struct tui_frame *f, const struct spt_view *v, str text, struct tui_rect rect) {
+    str unknown = spt_ui_unknown(v);
+    page_wrapped(f, unknown.len > 0 ? unknown : text, rect);
+}
+
+// What a page with nothing to show says, wrapped in rect: why its load failed, or that it is under way.
+static void page_awaited(struct tui_frame *f, const struct spt_view *v, str key, str loading, struct tui_rect rect) {
+    struct buf why;
+    buf_init(&why, &f->arena->base);
+    const bool failed = spt_loads_failed(&v->state->loads, key, &why);
+    page_wrapped(f,
+                 failed ? tui_arena_format(f->arena, "Couldn't load this: %.*s. It is tried again every half minute.",
+                                           (int)why.len, why.ptr)
+                        : loading,
+                 rect);
 }
 
 // The search popup's query in lower case, as filtered_items_from_query takes it.
@@ -49,6 +60,11 @@ static str page_query(struct tui_frame *f, const struct spt_view *v) {
     buf_init(&lower, &f->arena->base);
     spt_lowercase(&lower, spt_ui_search_query(&v->state->ui));
     return buf_str(&lower);
+}
+
+// What an empty list says: none, or while a search narrows it, that nothing in it matches.
+static str page_none(str query, str none, str unmatched) {
+    return query.len > 0 ? unmatched : none;
 }
 
 // A table cell of s, aligned right when right.
@@ -185,9 +201,14 @@ static str page_playing(struct tui_frame *f, const struct spt_view *v, enum spt_
 
 // --- Track and episode tables ------------------------------------------------------------------------
 
-// render_track_table: the tracks, the one playing marked, into the table state s (none draws nothing).
+// render_track_table: the tracks, the one playing marked, into the table state s (none draws nothing); none is said
+// when there are no tracks.
 static void page_track_table(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect, bool active,
-                             const struct spt_track *const *tracks, size_t n, struct spt_table_state *s) {
+                             const struct spt_track *const *tracks, size_t n, str none, struct spt_table_state *s) {
+    if (n == 0 && none.len > 0) {
+        page_wrapped(f, none, rect);
+        return;
+    }
     struct allocator *a = &f->arena->base;
     const struct spt_settings *app = &v->state->configs->app;
     const struct spt_theme *theme = spt_ui_theme(v);
@@ -392,9 +413,9 @@ static void page_artist(struct tui_frame *f, const struct spt_view *v, bool acti
     }
 
     page_track_table(f, v, rows[0], active && focus == spt_artist_focus_top_tracks, tracks, n_tracks,
-                     &ap->top_track_table);
-    page_track_table(f, v, liked_rect, active && focus == spt_artist_focus_liked_songs, liked, n_liked,
-                     &ap->liked_track_table);
+                     page_none(query, STR("No songs"), STR("No song here has that in it")), &ap->top_track_table);
+    page_track_table(f, v, liked_rect, active && focus == spt_artist_focus_liked_songs, liked, n_liked, STR(""),
+                     &ap->liked_track_table); // the liked songs may not be loaded: nothing is claimed
     page_table_render(f, &albums, albums_rect, n_albums, &ap->album_table);
     spt_ui_list(f, v, artists, n_artists, active && focus == spt_artist_focus_related_artists, related_rect,
                 &ap->related_artist_list);
@@ -419,11 +440,11 @@ static void page_context(struct tui_frame *f, const struct spt_view *v, bool act
     spt_context_page_title(&cv->context_page_type, &title);
     rect = spt_ui_block(f, v, buf_str(&title), TUI_BORDER_ALL, rect);
     if (!cv->id.some) {
-        page_say(f,
-                 spt_player_currently_playing(&v->state->player) == nullptr
-                     ? STR("Nothing is playing")
-                     : STR("What plays comes from no playlist, album, artist or show"),
-                 tui_style(), rect);
+        page_nothing(f, v,
+                     spt_player_currently_playing(&v->state->player) == nullptr
+                         ? STR("Nothing is playing")
+                         : STR("What plays comes from no playlist, album, artist or show"),
+                     rect);
         return;
     }
     struct buf uri;
@@ -463,7 +484,9 @@ static void page_context(struct tui_frame *f, const struct spt_view *v, bool act
     case spt_context_tracks: {
         const struct spt_track **tracks = nullptr;
         size_t n = page_filter_tracks(f, v, query, c->tracks.items, c->tracks.len, &tracks);
-        page_track_table(f, v, rect, active, tracks, n, page_track_state(cv, false));
+        page_track_table(f, v, rect, active, tracks, n,
+                         page_none(query, STR("No songs here"), STR("No song here has that in it")),
+                         page_track_state(cv, false));
         return;
     }
     case spt_context_show: {
@@ -478,6 +501,10 @@ static void page_context(struct tui_frame *f, const struct spt_view *v, bool act
         }
         struct spt_table_state *s =
             cv->state.some && cv->state.value.show.some ? &cv->state.value.show.value.episode_table : nullptr;
+        if (n == 0) {
+            page_wrapped(f, page_none(query, STR("No episodes"), STR("No episode here has that in it")), rect);
+            return;
+        }
         page_episode_table(f, v, rect, active, episodes, n, s);
         return;
     }
@@ -616,6 +643,7 @@ static void page_search(struct tui_frame *f, const struct spt_view *v, bool acti
     for (size_t i = 0; i < 6; i++) {
         bool window_active = active && (size_t)focus == i + 1;
         spt_ui_list(f, v, items[i].items, items[i].count, window_active, windows[i], states[i]);
+        if (results != nullptr && items[i].count == 0) page_wrapped(f, STR("None found"), windows[i]);
     }
 }
 
@@ -762,6 +790,7 @@ static void page_browse(struct tui_frame *f, const struct spt_view *v, bool acti
         if (spt_query_matches(query, buf_str(&text))) items[n++] = (struct spt_ui_item){buf_str(&p->name), false};
     }
     spt_ui_list(f, v, items, n, active, rect, &cp->state);
+    if (n == 0) page_wrapped(f, page_none(query, STR("No playlists"), STR("No playlist here has that in its name")), rect);
 }
 
 // --- The lyrics, queue, command help and logs pages --------------------------------------------------
@@ -775,7 +804,7 @@ static void page_lyrics(struct tui_frame *f, const struct spt_view *v, struct tu
     TUI_SPLIT(a, rect, tui_vertical, parts, TUI_LENGTH(2), TUI_FILL(0));
     int64_t progress = 0;
     if (!spt_player_progress_ms(&v->state->player, v->mono_ms, &progress)) {
-        page_say(f, STR("Nothing is playing"), tui_style(), rect);
+        page_nothing(f, v, STR("Nothing is playing"), rect);
         return;
     }
     const struct spt_lyrics *lyrics = spt_cache_get(&v->state->data.caches.lyrics, buf_str(&lv->track_uri), v->mono_ms);
@@ -864,7 +893,8 @@ static void page_command_help(struct tui_frame *f, const struct spt_view *v, str
         spt_command_debug(&debug, e->command);
         spt_command_desc(&desc, e->command);
         struct tui_table_cell *cells = ALLOC(a, struct tui_table_cell, 3);
-        cells[0] = page_cell(f, buf_str(&debug), false);
+        // its name alone: what is in its braces, the description says in words
+        cells[0] = page_cell(f, str_slice(buf_str(&debug), 0, str_find(buf_str(&debug), STR(" {"))), false);
         cells[1] = page_cell(f, tui_arena_format(f->arena, "[%.*s]", (int)e->keys.len, e->keys.ptr), false);
         cells[2] = page_cell(f, buf_str(&desc), false);
         rows[i] = tui_row(cells, 3);
@@ -889,7 +919,7 @@ static void page_queue(struct tui_frame *f, const struct spt_view *v, struct tui
     rect = spt_ui_block(f, v, STR("Queue"), TUI_BORDER_ALL, rect);
     const struct spt_queue *q = &player->queue;
     if (!player->has_queue || q->len == 0) {
-        page_say(f, STR("Nothing is queued"), tui_style(), rect);
+        page_nothing(f, v, STR("Nothing is queued"), rect);
         return;
     }
     size_t offset = page_scroll(scroll, q->len);

@@ -117,7 +117,13 @@ static enum retry_try relay_try_once(void *context, uint32_t attempt, struct err
         if (authclient_link_ask(s->link, &call, err) != status_ok) {
             // refused by a PC that no longer holds it, it did nothing; any other failure may have done it
             const bool undone = str_find(error_text(err), STR(SPT_CAST_NOT_HERE)) < error_text(err).len;
-            result = undone || t->get ? relay_unreached(err) : retry_refused;
+            if (undone || t->get) {
+                result = relay_unreached(err);
+            } else {
+                const struct error why = *err;
+                error_set(err, SPT_RELAY_UNANSWERED "%s", why.text);
+                result = retry_refused;
+            }
         } else if (relay_read_answer(t->r->a, buf_str(&got), t->out, err) != status_ok) {
             result = retry_refused;
         }
@@ -163,7 +169,7 @@ STATUS static enum status relay_answered(const struct spt_relay_answer *answer, 
         return status_failed;
     }
     if (answer->status < 200 || answer->status > 299) {
-        error_set(err, "the relay answered %.*s: %.*s", (int)answer->status_line.len, answer->status_line.ptr,
+        error_set(err, "the music session answered %.*s: %.*s", (int)answer->status_line.len, answer->status_line.ptr,
                   (int)answer->body.len, answer->body.ptr);
         return status_failed;
     }

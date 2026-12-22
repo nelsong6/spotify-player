@@ -35,6 +35,7 @@
 struct cast_failure {
     struct buf context;
     struct error root;
+    bool unplayable; // the session's stream came, and this PC can't play it
 };
 
 static void cast_fail(struct cast_failure *f, const char *context) {
@@ -481,7 +482,7 @@ static bool cast_part(void *ctx, str bytes) {
         memmove(r->pending.ptr, &r->pending.ptr[used], r->pending.len - used);
         r->pending.len -= used;
     }
-    if (!going) r->failed = true;
+    if (!going) r->failed = r->f->unplayable = true;
     return going && !cast_stopping(r->c);
 }
 
@@ -575,6 +576,7 @@ static void cast_connection_run(void *arg) {
     while (!cast_stopping(c)) {
         buf_clear(&f.context);
         f.root = (struct error){0};
+        f.unplayable = false;
         cast_connect(c, &f);
         if (!cast_stopping(c)) {
             buf_clear(&text);
@@ -582,7 +584,10 @@ static void cast_connection_run(void *arg) {
             buf_format(&text, "%s", f.root.text);
             spt_log(spt_log_warn, "The cast from the session ended: %.*s", (int)text.len, text.ptr);
             buf_clear(&text);
-            buf_format(&text, "No audio from the session: %s", f.root.text);
+            buf_format(&text,
+                       f.unplayable ? "No sound: the music session sends none this PC can play: %s"
+                                    : "No sound from the music session: %s; still trying",
+                       f.root.text);
             spt_problem_set(spt_problem_audio, buf_str(&text));
         }
         (void)cast_pause(c, CAST_RECONNECT_MS, false);

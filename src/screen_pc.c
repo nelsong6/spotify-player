@@ -22,6 +22,8 @@ DECL_DESCRIBE(spt_pc_list, SPT_PC_LIST_FIELDS);
 #define SCREEN_POLL_MS ((uint64_t)100)
 // How long saying something to the session may take.
 #define SCREEN_SAY_MS ((uint64_t)5000)
+// How the error of a message this PC can't read begins.
+#define SCREEN_UNREAD "parse the session's message: "
 
 // --- The link ------------------------------------------------------------------------------------------
 
@@ -257,7 +259,7 @@ STATUS static enum status screen_message(struct spt_screen_link *l, str line, st
     struct spt_from_session message;
     struct error why;
     if (decl_json_read(&spt_from_session_decl, line, &message, l->a, &why) != status_ok) {
-        error_set(err, "parse the session's message: %s", why.text);
+        error_set(err, SCREEN_UNREAD "%s", why.text);
         return status_failed;
     }
     platform_mutex_lock(&l->lock);
@@ -450,7 +452,11 @@ static void screen_follower(void *arg) {
             }
             struct buf text;
             buf_init(&text, l->a);
-            buf_format(&text, "Can't reach the session: %s", err.text);
+            if (str_starts_with(error_text(&err), STR(SCREEN_UNREAD))) {
+                buf_put(&text, STR("The music session says what this spt can't read; the log says what"));
+            } else {
+                buf_format(&text, "Can't reach the music session: %s; still trying", err.text);
+            }
             spt_problem_set(spt_problem_screen, buf_str(&text));
             buf_drop(&text);
         }

@@ -8,6 +8,7 @@
 #include "events_internal.h"
 #include "platform/clipboard.h"
 #include "platform/process.h"
+#include "problem.h"
 #include "utils.h"
 
 // --- Requests ------------------------------------------------------------------------------------------
@@ -607,6 +608,11 @@ static bool events_spotify_link(str text, str *type, str *id) {
     return false;
 }
 
+// Said on the screen for a while: a key he pressed did nothing, and why.
+static void events_say(str text) {
+    spt_problem_show_for(spt_problem_command, text, 10000);
+}
+
 // OpenSpotifyLinkFromClipboard: a track link plays the track; a playlist, artist or album link
 // opens its page. The clipboard may hold anything of his, a password too, and the lines are kept for
 // good: neither they nor an error say what it held, nor how long it was.
@@ -616,12 +622,14 @@ STATUS static enum status events_open_link(struct spt_event *c, struct error *er
     struct error cause;
     if (c->e->hooks.paste(c->e->hooks.ctx, &content, &cause) != status_ok) {
         buf_drop(&content);
+        events_say(STR("The clipboard can't be read just now"));
         error_set(err, "get clipboard's content: %s", cause.text);
         return status_failed;
     }
     str type, id;
     enum status result = status_ok;
     if (!events_spotify_link(buf_str(&content), &type, &id)) {
+        events_say(STR("There is no Spotify link on the clipboard"));
         spt_log(spt_log_warn, "the clipboard held no Spotify link");
     } else if (str_eq(type, STR("track"))) {
         // a track from a link plays in no tracks context
@@ -640,6 +648,7 @@ STATUS static enum status events_open_link(struct spt_event *c, struct error *er
     } else if (str_eq(type, STR("album"))) {
         spt_event_browse_id(c, spt_context_album, id);
     } else {
+        events_say(STR("The link on the clipboard is to no song, playlist, artist or album"));
         error_set(err, "the clipboard's Spotify link is to no track, playlist, artist or album");
         result = status_failed;
     }
