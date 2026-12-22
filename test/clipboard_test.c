@@ -38,7 +38,8 @@ static void pressed(struct spt_events *e, struct spt_log_lines *page, const char
     struct buf logged;
     buf_init(&logged, alloc_heap());
     CHECK(platform_file_read(buf_str(&log_path), &logged, &err) == status_ok);
-    CHECK(str_ends_with(buf_str(&logged), str_from(says)));
+    // Not the last line for certain: the app's other tests, run beside this one, log to the same file.
+    CHECK(str_find(buf_str(&logged), str_from(says)) < logged.len);
     CHECK(str_find(buf_str(&logged), STR(SECRET)) == logged.len);
     buf_drop(&logged);
 

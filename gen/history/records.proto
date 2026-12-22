@@ -48,6 +48,13 @@ message Play {
   optional string release = 21;
 }
 
+// spotify-player.play-gone: a play he deleted for good, by its id alone, so that what still has it, the house's log from
+// before and a release's files, brings it no more.
+message PlayGone {
+  option (record) = true;
+  string play = 1 [(key) = true]; // its id
+}
+
 // --- The last session (state/session.rs's SavedSession, once last_session.json beside the session's slots): what
 // the session plays and where it is in it, so the PC the backend gives the session to resumes it.
 // Fields are last_session.json's, and state: whether it was playing, paused or had just played out its song as the

@@ -19,9 +19,17 @@ service Spotify {
     option (changes) = true;
   }
   // A play as it is now. A new one is numbered on from the last there is, which is marked cut_off if it was left playing;
-  // asked again, it is the same one.
+  // asked again, it is the same one. One he deleted while it played stays deleted.
   rpc KeepPlay(KeepPlayAsk) returns (KeepPlayAnswer) {
     option (changes) = true;
+  }
+  // The plays, the newest first, a page at a time: what he picks one to delete from (src/events_plays.c).
+  rpc Plays(PlaysAsk) returns (PlaysAnswer);
+  // Nelson's deleting, for good: a play, or every play of its song. No copy keeps it: the logs' and the backups' go too,
+  // once the backend has it (backend plan 4.5).
+  rpc ForgetPlay(ForgetPlayAsk) returns (Forgot) {
+    option (changes) = true;
+    option (for_good) = true;
   }
   // Rows from before (src/brought.c), each put only where there is none: asked again, it changes nothing.
   rpc Bring(BringAsk) returns (Brought) {
@@ -60,8 +68,35 @@ message KeepPlayAsk {
   Play play = 2;
 }
 
+// With a delete for good, no change answers with text: a play is its number, its key's twelve digits.
 message KeepPlayAnswer {
+  uint64 number = 1;
+}
+
+message PlaysAsk {
+  string after = 1; // the last page's last key; empty: from the newest
+}
+
+message PlayRow {
   string key = 1;
+  int64 started_at_ms = 2;
+  string track_uri = 3;
+  string name = 4; // empty: it wasn't known
+  repeated string artists = 5;
+}
+
+message PlaysAnswer {
+  repeated PlayRow rows = 1;
+  bool more = 2;
+}
+
+message ForgetPlayAsk {
+  string key = 1;
+  bool song = 2; // every play of its song
+}
+
+message Forgot {
+  uint64 plays = 1; // 0: it was gone already
 }
 
 message PlayAt {
@@ -88,8 +123,8 @@ message BringOutsideAsk {
 
 message BroughtOutside {
   uint64 put = 1;
-  uint64 same = 2;          // there already
-  repeated string kept = 3; // ix's own, not the same: "play 000000000012", "the last session"
+  uint64 same = 2;          // there already, or deleted by him
+  repeated uint32 kept = 3; // ix's own, not the same: their places in the ask, the plays first, as its fields are
 }
 
 message Brought {

@@ -50,6 +50,11 @@
     - {name: "only this PC", description: "Play here on this PC and no other", action: "PlayHereOnlyHere"}
     - {name: "all but this PC", description: "Play here on every PC but this one", action: "PlayHereAllButHere"}
     - {name: "follow spotify", description: "Show what Spotify plays from anywhere, until play takes control back", action: "FollowSpotify"}
+- name: "history"
+  description: "The songs played before"
+  children:
+    - {name: "recently played", description: "Spotify's list of what was played last", action: "RecentlyPlayedTrackPage"}
+    - {name: "delete a play", description: "Pick a play of ix's play history and delete it for good", action: "DeletePlay"}
 - name: "library"
   description: "Your playlists, artists, albums and liked songs"
   children:

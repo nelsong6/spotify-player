@@ -95,6 +95,7 @@
     X(play_here_all_but_here, "PlayHereAllButHere", "turn play here off for this PC and on for every other")           \
     X(follow_spotify, "FollowSpotify",                                                                                 \
       "follow what Spotify plays, wherever it's driven from, until play takes control back")                           \
+    X(delete_play, "DeletePlay", "pick a play of the play history and delete it for good")                             \
     X(open_command_palette, "OpenCommandPalette", "open the command palette: search and run what's in the menu")
 
 #define SPT_COMMAND_ENUMERATOR_(id, name, desc) spt_command_##id,
