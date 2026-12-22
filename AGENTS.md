@@ -39,6 +39,7 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `cli*.c`                      | Subcommands, and the thread the open copy answers them on                   |
 | `saved.c`                     | spt's save (ix/save): the world's restore, and the settings changed         |
 | `session_app.c`               | The session in ix, a job of the backend's (P12): sign-in, player, Spirc, pause |
+| `not_yet.c`                   | "Not yet" while a song plays: to the backend that asks for the job, and in ix's status.json |
 | `play_report.c`, `history.c`  | The session's plays reported to Spotify; its play history as records        |
 | `last_session.c`              | The last session as a record (P12b): recorded as it plays, resumed by the next PC |
 | `backend.c`, `asks.c`, `brought.c` | Its database: the plays and the last session, the calls that ask it, and what lay on the house's log before |

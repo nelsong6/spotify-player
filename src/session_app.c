@@ -11,7 +11,8 @@
 // into Spirc, at the same track and place, playing or paused as it was. What the stop's own pause says is not recorded,
 // so the place and the state stay those it was stopped in.
 //
-// A job of the backend's ends within HOUSE_BACKEND_JOB_END_MS, a song's end or not. The music stops first; what is still
+// Asked for the job, the session goes on until its song is over or paused (not_yet.c), and a release waits for that too.
+// Once stopped it ends within HOUSE_BACKEND_JOB_END_MS, a song's end or not. The music stops first; what is still
 // asked of the database or of Spotify by then is cut short, and what the app then has left to let go, it lets go of with
 // nothing playing and nothing more written.
 //
@@ -29,6 +30,7 @@
 #include "follow.h"
 #include "history.h"
 #include "last_session.h"
+#include "not_yet.h"
 #include "platform/core.h"
 #include "platform/thread.h"
 #include "play_report.h"
@@ -192,6 +194,8 @@ struct spt_session_app {
     struct librespot_http *cut_http;
     struct retry_stop *cut_asks;
     struct app_run *cut_run; // once it plays, until its Spirc has ended
+    struct spt_not_yet not_yet; // whether a song plays that a stop would cut; its own lock
+    uint64_t moved;             // how often that changed
     // Who plays it aloud (the PCs' names, set from any thread), and whether the session plays.
     bool playing;
     bool heard_known;
@@ -227,6 +231,14 @@ static void app_pause(struct app_run *r, const char *why) {
         status_ok) {
         spt_log(spt_log_warn, "The session couldn't pause: %s", error_text(&err).ptr);
     }
+}
+
+// What the players do changed: the job's run looks at not_yet again.
+static void app_moved(struct spt_session_app *app) {
+    platform_mutex_lock(&app->lock);
+    app->moved++;
+    platform_mutex_unlock(&app->lock);
+    retry_ready_tell(app->told);
 }
 
 // Where the session is, under the app's lock.
@@ -272,9 +284,12 @@ static void app_events_run(void *arg) {
             spt_along_stopped(&r->along);
         }
         platform_mutex_unlock(&app->lock);
+        spt_not_yet_event(&app->not_yet, &e, platform_timer_ms());
         if (along) {
             librespot_player_stop(r->along_player);
+            spt_not_yet_along(&app->not_yet, false, platform_timer_ms());
         }
+        app_moved(app);
         spt_play_report_handle(&r->report, &e, describe.context_uri);
         spt_history_handle(&r->history, &e, &describe);
         struct spt_last_place place;
@@ -308,8 +323,10 @@ static void app_events_run(void *arg) {
 
 // What a play-along step says, done to the player playing along.
 static void app_along_do(struct app_run *r, const struct spt_along_do *d) {
+    struct spt_not_yet *n = &r->app->not_yet;
     if (d->stop) {
         librespot_player_stop(r->along_player);
+        spt_not_yet_along(n, false, platform_timer_ms());
     }
     if (d->load) {
         struct librespot_spotify_uri track;
@@ -319,9 +336,11 @@ static void app_along_do(struct app_run *r, const struct spt_along_do *d) {
                     error_text(&err).ptr);
             librespot_player_stop(r->along_player);
             spt_along_stopped(&r->along);
+            spt_not_yet_along(n, false, platform_timer_ms());
             return;
         }
         librespot_player_load(r->along_player, &track, d->play, d->position_ms);
+        spt_not_yet_along_loads(n, d->play, platform_timer_ms());
         return;
     }
     if (d->seek) {
@@ -329,9 +348,11 @@ static void app_along_do(struct app_run *r, const struct spt_along_do *d) {
     }
     if (d->play) {
         librespot_player_play(r->along_player);
+        spt_not_yet_along(n, true, platform_timer_ms());
     }
     if (d->pause) {
         librespot_player_pause(r->along_player);
+        spt_not_yet_along(n, false, platform_timer_ms());
     }
 }
 
@@ -375,6 +396,7 @@ static void app_follow_run(void *arg) {
                     spt_log(spt_log_warn, "The radio's place wasn't moved on: %s", error_text(&err).ptr);
                 }
                 app_along_do(r, &d);
+                app_moved(app);
             }
             alloc_arena_finish(&arena);
         }
@@ -844,6 +866,38 @@ static bool app_turn_end(struct app_turn *t) {
     return true;
 }
 
+// As the session's run waits for its end: what its players do.
+struct app_look {
+    struct spt_session_app *app;
+    uint64_t seen;
+};
+
+static bool app_looks(void *ctx) {
+    const struct app_look *l = ctx;
+    platform_mutex_lock(&l->app->lock);
+    const bool is = l->app->over || l->app->moved != l->seen;
+    platform_mutex_unlock(&l->app->lock);
+    return is;
+}
+
+// The session runs, until stop or ix's end; meanwhile its World is told as a song plays that a restart would take.
+static void app_plays(struct spt_session_app *app, struct retry_stop *stop) {
+    struct app_look l = {.app = app};
+    while (!retry_stopped(stop) && !app_over(app)) {
+        platform_mutex_lock(&app->lock);
+        l.seen = app->moved;
+        platform_mutex_unlock(&app->lock);
+        const uint64_t next = spt_not_yet_tell(&app->not_yet, platform_timer_ms());
+        struct error ended; // looked at again above
+        (void)retry_ready_wait_until(app->told, STR("the end of the music session"), next, stop, app_looks, &l, &ended);
+    }
+}
+
+bool spt_session_app_may_end(void *ctx, uint64_t asked_ms) {
+    struct spt_session_app *app = ctx;
+    return spt_not_yet_may_end(&app->not_yet, asked_ms);
+}
+
 void spt_session_app_run(void *ctx, struct retry_stop *stop) {
     struct spt_session_app *app = ctx;
     struct retry_pace pace = {.first_ms = APP_AGAIN_FIRST_MS, .max_ms = APP_AGAIN_MAX_MS};
@@ -869,9 +923,10 @@ void spt_session_app_run(void *ctx, struct retry_stop *stop) {
                                          app, &ended);
             continue;
         }
-        (void)retry_ready_wait(app->told, STR("the end of the music session"), retry_no_limit, stop, app_over, app,
-                               &ended);
+        app_plays(app, stop);
         (void)app_turn_end(&t);
+        spt_not_yet_over(&app->not_yet, platform_timer_ms());
+        (void)spt_not_yet_tell(&app->not_yet, platform_timer_ms());
     }
 }
 
@@ -888,6 +943,7 @@ enum status spt_session_app_new(const struct spt_session_app_config *config, str
     buf_init(&app->client_id, kept);
     buf_put(&app->client_id, config->client_id);
     platform_mutex_init(&app->lock);
+    spt_not_yet_init(&app->not_yet, config->world);
     alloc_arena_init(&app->heard_arena, kept);
     strs_init(&app->heard, kept);
     app->told = retry_ready_new_on(kept);
@@ -902,7 +958,7 @@ enum status spt_session_app_start(const struct spt_session_app_config *config, s
         return status_failed;
     }
     const struct house_backend_job job = {
-        .name = HOUSE_BACKEND_JOB_SPOTIFY, .run = spt_session_app_run, .ctx = *out};
+        .name = HOUSE_BACKEND_JOB_SPOTIFY, .run = spt_session_app_run, .may_end = spt_session_app_may_end, .ctx = *out};
     return house_backend_pc_job(&job, err);
 }
 

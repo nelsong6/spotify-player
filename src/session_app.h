@@ -2,13 +2,15 @@
 // its job to (ix/house's house_backend_pc.h), in place of spt-session's two slots, its handover and its pod. That PC
 // signs in with the stored credentials (ix/secrets), plays as the Connect device "Home" through
 // ix/librespot's player and Spirc, reports its plays to Spotify (play_report.c), writes the play history as records
-// (history.c), and pauses when no PC plays it aloud. A job that moves doesn't wait for a song's end: the session stops
-// within HOUSE_BACKEND_JOB_END_MS, where it was in the song is recorded, and the PC given it next plays on from there.
+// (history.c), and pauses when no PC plays it aloud. While a song plays, neither a move of the job nor a release
+// takes it: they wait for the song's end or a pause (not_yet.h). Stopped, the session ends within
+// HOUSE_BACKEND_JOB_END_MS, where it was in the song is recorded, and the PC given it next plays on from there.
 #ifndef SPT_SESSION_APP_H
 #define SPT_SESSION_APP_H
 
 #include "base.h"
 #include "decl.h"
+#include "language.h"
 #include "librespot.h"
 
 #include <retry.h>
@@ -45,6 +47,7 @@ struct spt_session_app_config {
     uint16_t initial_volume;
     str release;  // the build, kept with each play; empty: none
     str client_id; // the Web API's client_id (D2); empty: the keymaster's
+    struct lang_world *world;   // the app's: told while a song plays (not_yet.h); nullptr: nobody is
     struct librespot_sink sink; // the cast's PCM (P13): its write is required, or the session doesn't start
     const struct librespot_stand_in *ap_stand_in;
     const struct librespot_http_stand_in *http_stand_in;
@@ -59,6 +62,8 @@ STATUS enum status spt_session_app_new(const struct spt_session_app_config *conf
 // The job's run (house_backend_pc.h's house_backend_job), app its ctx: the session started, tried again while it
 // doesn't start, and stopped, its place recorded, once stop is.
 void spt_session_app_run(void *app, struct retry_stop *stop);
+// Its may_end: whether the session may be given to another PC now, asked for since asked_ms.
+bool spt_session_app_may_end(void *app, uint64_t asked_ms);
 // The app made, and its job followed from now on: nothing runs until the backend gives this PC the job.
 STATUS enum status spt_session_app_start(const struct spt_session_app_config *config, struct spt_session_app **out,
                                          struct error *err);

@@ -6,15 +6,20 @@
 // - following Spotify: follow.rs's position and follows tests, a cluster followed on purpose with a player playing
 //   along, the radio's place moved on inside it, and driving again on our speaker;
 // - the Web API's token as rspotify keeps it, expired 10 s early, and refreshed;
+// - "not yet" while a song plays, on a clock of the test's own: the answer to the backend, and what the session's World is
+//   told, song after song, paused, playing along, and past the longest it may last;
 // - the stored credentials read and written as credentials.json, and the pause when nobody plays it aloud.
 // The play history and the last session in their database, and the job's run: pcs_test.c.
 #include "check.h"
 #include "follow.h"
 #include "web_session.h"
 #include "last_session.h"
+#include "not_yet.h"
 #include "platform.h"
 #include "play_report.h"
 #include "session_app.h"
+
+#include <house_backend.h>
 
 #include <string.h>
 
@@ -353,6 +358,83 @@ static void test_play_report(void) {
     spt_play_report_drop(&r);
 }
 
+// --- Not yet, while a song plays
+
+static void busy_said(void *ctx, str what) {
+    CHECK(str_eq(what, STR("a song")));
+    ++*(int *)ctx;
+}
+
+static void busy_done(void *ctx) {
+    --*(int *)ctx;
+}
+
+static void not_yet_event(struct spt_not_yet *n, enum librespot_player_event_kind kind, uint64_t song, uint64_t now) {
+    spt_not_yet_event(n, &(struct librespot_player_event){.kind = kind, .play_request_id = song}, now);
+}
+
+static void door_post(void *ctx, struct lang_envelope *e) {
+    (void)ctx;
+    lang_envelope_free(e);
+}
+
+static void test_not_yet(void) {
+    struct lang_door *d = lang_door_new(heap, door_post, nullptr);
+    struct lang_world *w = nullptr;
+    struct lang_world_error werr;
+    CHECK(lang_world_in_process(heap, d, nullptr, &w, &werr) == status_ok);
+    int busy = 0;
+    lang_world_on_busy(w, &(struct lang_world_busy_calls){.busy = busy_said, .done = busy_done, .ctx = &busy});
+    struct spt_not_yet n;
+    spt_not_yet_init(&n, w);
+    CHECK(spt_not_yet_may_end(&n, 500) && spt_not_yet_tell(&n, 1000) == retry_no_limit && busy == 0);
+    // A song of three minutes, from 1 s on: asked for at 60 s, not yet; nor as it seeks.
+    not_yet_event(&n, librespot_player_loading, 1, 1000);
+    not_yet_event(&n, librespot_player_playing, 1, 1200);
+    CHECK(spt_not_yet_tell(&n, 1200) == 4000 && busy == 0); // a release may still take over
+    CHECK(spt_not_yet_tell(&n, 4000) == 1000 + HOUSE_JOB_NOT_YET_MS && busy == 1);
+    not_yet_event(&n, librespot_player_seeked, 1, 70000);
+    CHECK(!spt_not_yet_may_end(&n, 60000) && spt_not_yet_tell(&n, 70000) != retry_no_limit && busy == 1);
+    // It is over, and the next begins at once: that answers the ask, and leaves a release its moment; not a later ask.
+    not_yet_event(&n, librespot_player_end_of_track, 1, 181000);
+    CHECK(spt_not_yet_may_end(&n, 60000));
+    not_yet_event(&n, librespot_player_playing, 2, 181010);
+    CHECK(spt_not_yet_may_end(&n, 60000) && !spt_not_yet_may_end(&n, 182000));
+    CHECK(spt_not_yet_tell(&n, 181010) == 184010 && busy == 0);
+    (void)spt_not_yet_tell(&n, 184010);
+    CHECK(busy == 1);
+    // Skipped: another song's id, with no end of the one before.
+    not_yet_event(&n, librespot_player_playing, 3, 200000);
+    CHECK(spt_not_yet_may_end(&n, 190000) && spt_not_yet_tell(&n, 200000) == 203000 && busy == 0);
+    // Paused: at once, and for as long as it is.
+    (void)spt_not_yet_tell(&n, 203000);
+    CHECK(busy == 1 && !spt_not_yet_may_end(&n, 201000));
+    not_yet_event(&n, librespot_player_paused, 3, 210000);
+    CHECK(spt_not_yet_may_end(&n, 209000) && spt_not_yet_may_end(&n, 300000));
+    CHECK(spt_not_yet_tell(&n, 210000) == retry_no_limit && busy == 0);
+    // Playing along with a followed device: its songs count as the session's own.
+    spt_not_yet_along_loads(&n, true, 300000);
+    (void)spt_not_yet_tell(&n, 303000);
+    CHECK(busy == 1 && !spt_not_yet_may_end(&n, 301000));
+    spt_not_yet_along_loads(&n, true, 400000);
+    CHECK(spt_not_yet_may_end(&n, 301000) && spt_not_yet_tell(&n, 400000) == 403000 && busy == 0);
+    spt_not_yet_along(&n, false, 401000);
+    CHECK(spt_not_yet_may_end(&n, 402000));
+    // An hour's mix: a restart takes it once HOUSE_JOB_NOT_YET_MS of it have played (the backend's own ask, ix/house's).
+    not_yet_event(&n, librespot_player_playing, 4, 500000);
+    (void)spt_not_yet_tell(&n, 503000);
+    CHECK(busy == 1);
+    CHECK(spt_not_yet_tell(&n, 500000 + HOUSE_JOB_NOT_YET_MS) == retry_no_limit && busy == 0);
+    // The session stops in the middle of one.
+    not_yet_event(&n, librespot_player_playing, 5, 2000000);
+    (void)spt_not_yet_tell(&n, 2004000);
+    CHECK(busy == 1);
+    spt_not_yet_over(&n, 2005000);
+    CHECK(spt_not_yet_tell(&n, 2005000) == retry_no_limit && busy == 0);
+    lang_world_free(w);
+    lang_door_free(d);
+}
+
 // --- The stored credentials, and the pause when nobody plays it aloud
 
 static void test_credentials_and_unheard(void) {
@@ -394,5 +476,6 @@ int main(void) {
     test_last_session();
     test_follow();
     test_web_token();
+    test_not_yet();
     return check_end("session_app_test");
 }
