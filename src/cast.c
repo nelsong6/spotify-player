@@ -502,7 +502,13 @@ static void cast_connect(struct spt_cast *c, struct cast_failure *f) {
     struct platform_stream s = {0};
     // Its door (doors.h): the name looked up, and each of its addresses tried.
     enum platform_stream_failure why;
-    enum status dialed = spt_door_cast_dial(nullptr, host, port, CAST_CONNECT_MS, 0, &s, &why, &f->root);
+    struct decl_door_test test; // a test's cast server, on loopback
+    struct buf url;
+    buf_init(&url, c->a);
+    buf_format(&url, "tcp://%.*s", (int)addr.len, addr.ptr);
+    const struct decl_door_test *stand_in = decl_door_stand_in(buf_str(&url), &test) ? &test : nullptr;
+    enum status dialed = spt_door_cast_dial(stand_in, host, port, CAST_CONNECT_MS, 0, &s, &why, &f->root);
+    buf_drop(&url);
     if (dialed != status_ok) {
         buf_clear(&f->context);
         buf_format(&f->context, "connect to %.*s", (int)addr.len, addr.ptr);

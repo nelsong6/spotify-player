@@ -9,6 +9,7 @@
 #include "language.h"
 #include "logline.h"
 #include "platform/file.h"
+#include "platform/ipc.h"
 #include "platform/system.h"
 #include "platform/thread.h"
 #include "problem.h"
@@ -97,6 +98,7 @@ static void core_key(const char *text) {
 
 static struct lang_door *door;
 static struct buf folder, cache_folder, save_file;
+static uint16_t nobody; // a loopback port nobody listens on: free a moment ago
 
 struct spt_thread {
     struct lang_world *w;
@@ -110,7 +112,7 @@ static void spt_thread_run(void *arg) {
     // as entry's app thread: the app's World is the thread's
     lang_world_set_current(t->w);
     const str args[] = {STR("-C"), buf_str(&cache_folder)};
-    struct spt_run_places places = {.save = buf_str(&save_file)};
+    struct spt_run_places places = {.save = buf_str(&save_file), .screen = nobody};
     int code = spt_run_world(sizeof args / sizeof *args, args, t->w, &places);
     lang_world_set_current(nullptr);
     platform_mutex_lock(&core.lock);
@@ -190,7 +192,19 @@ static void folders_up(void) {
     CHECK(platform_dir_create_all(buf_str(&folder), &err) == status_ok);
     // the session where nothing listens: a setting changed in spt's save, as one changed while ix ran
     struct spt_save save = {0};
-    spt_settings_set_cast_server(alloc_heap(), &save, STR("127.0.0.1"));
+    struct platform_tcp_listener was;
+    bool in_use = false;
+    CHECK(platform_tcp_listen(0, &was, &nobody, &in_use, &err) == status_ok);
+    platform_tcp_listener_close(&was);
+    struct buf server, session;
+    buf_init(&server, alloc_heap());
+    buf_format(&server, "127.0.0.1:%u", (unsigned)nobody);
+    spt_settings_set_cast_server(alloc_heap(), &save, buf_str(&server));
+    buf_drop(&server);
+    buf_init(&session, alloc_heap());
+    platform_path_join(&session, buf_str(&folder), STR("last_session.json")); // not Nelson's own, on the NAS
+    spt_settings_set_session_file(alloc_heap(), &save, buf_str(&session));
+    buf_drop(&session);
     struct save_file f;
     bool held = false;
     CHECK(save_open_at(buf_str(&save_file), spt_save_declaration, &f, &held, &err) == status_ok);

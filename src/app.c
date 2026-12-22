@@ -116,6 +116,7 @@ STATUS enum status spt_app_attach(struct spt_app *app, struct error *err) {
         return status_failed;
     }
     spt_screen_init(&app->screen, &app->state, &app->client, app->a);
+    if (app->screen_port != 0) app->screen.port = app->screen_port;
     app->has_screen = true;
     app->events.screen = &app->screen;
     if (spt_screen_start(&app->screen, &why) != status_ok) {

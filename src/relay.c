@@ -123,7 +123,9 @@ static enum retry_try relay_try_once(void *context, uint32_t attempt, struct err
     struct spt_relay *r = t->r;
     struct netclient_response *response = nullptr;
     struct netclient_error failure;
-    if (spt_door_relay(nullptr, r->http, t->request, &response, &failure) == status_ok) { // its door (doors.h)
+    struct decl_door_test test; // a test's relay, on loopback
+    const struct decl_door_test *stand_in = decl_door_stand_in(t->request->url, &test) ? &test : nullptr;
+    if (spt_door_relay(stand_in, r->http, t->request, &response, &failure) == status_ok) { // its door (doors.h)
         struct spt_relay_answer *out = t->out;
         *out = (struct spt_relay_answer){.status = netclient_response_status(response)};
         buf_init(&out->status_line, r->a);

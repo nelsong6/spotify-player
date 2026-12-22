@@ -32,6 +32,7 @@ struct spt_app {
     bool has_cast;
     struct spt_screen_link screen;
     bool has_screen;
+    uint16_t screen_port; // the screen's port when a test names one, else 0
     struct spt_events events;
     // The OS's media controls, when the settings' enable_media_control opened them at the start.
     struct spt_media media;

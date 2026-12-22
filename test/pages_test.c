@@ -17,6 +17,7 @@ static struct spt_configs configs;
 static struct spt_state state;
 static struct spt_client client;
 static struct buf base;
+static uint16_t nobody; // a loopback port nobody listens on until a test does: free a moment ago
 
 static void state_up(void) {
     struct buf cache;
@@ -84,7 +85,7 @@ static void the_library_comes_back(void) {
     spt_client_page_events(&client, true, false, platform_timer_ms());
     CHECK(!library_awaited());
 
-    CHECK(fake_start_at(SPT_RELAY_PORT));
+    CHECK(fake_start_at(nobody));
     ROUTES({"GET /v1/me/playlists?market=from_token&limit=50&offset=0", 200, "{\"items\":[],\"total\":0}"},
            {"GET /v1/me/albums?market=from_token&limit=50&offset=0", 403,
             "{\"error\":{\"status\":403,\"message\":\"Made-up reason\"}}"});
@@ -138,7 +139,7 @@ static void keys_reach_the_client(void) {
 // A song put into a playlist that has it: found by what it was added as, and nothing is taken out or added.
 static void a_song_that_is_there_stays(void) {
     state_up();
-    CHECK(fake_start_at(SPT_RELAY_PORT));
+    CHECK(fake_start_at(nobody));
     ROUTES({"GET /v1/playlists/made/items?market=from_token&limit=50&offset=0", 200,
             "{\"items\":[{\"item\":{\"uri\":\"spotify:track:b\",\"linked_from\":{\"uri\":\"spotify:track:a\"}}}]}"});
     struct spt_client_request r = {.kind = spt_request_add_playable_to_playlist};
@@ -171,7 +172,7 @@ static void a_song_that_is_there_stays(void) {
 static void the_page_he_had(void) {
     state_up();
     struct platform_tcp_listener listener;
-    uint16_t port = SPT_SCREEN_PORT; // the door dials no other; nobody is on it for the first try
+    uint16_t port = nobody; // nobody is on it for the first try
     bool in_use = false;
     struct error err;
     struct spt_screen_link link;
@@ -220,9 +221,13 @@ static void the_page_he_had(void) {
 int main(void) {
     platform_saves_dir_for_test();
     secrets_for_test();
-    buf_init(&base, alloc_heap());
-    buf_format(&base, "http://127.0.0.1:%u", (unsigned)SPT_RELAY_PORT);
     struct error err;
+    struct platform_tcp_listener was;
+    bool in_use = false;
+    CHECK(platform_tcp_listen(0, &was, &nobody, &in_use, &err) == status_ok);
+    platform_tcp_listener_close(&was);
+    buf_init(&base, alloc_heap());
+    buf_format(&base, "http://127.0.0.1:%u", (unsigned)nobody);
     CHECK(secrets_write(spt_relay_key_secret(), STR("made-up-key"), 0, &err) == status_ok);
 
     the_page_he_had();

@@ -93,21 +93,16 @@ static void form_encoding(void) {
 int main(void) {
     platform_saves_dir_for_test();
     secrets_for_test();
-    // the relay's door is the session's port, so the recorded relay is on loopback's
+    CHECK(fake_start_at(0));
     buf_init(&base, alloc_heap());
-    buf_format(&base, "http://127.0.0.1:%u", (unsigned)SPT_RELAY_PORT);
+    buf_format(&base, "http://127.0.0.1:%u", (unsigned)fake.port);
 
     the_declaration_holds();
     no_key_no_request();
     form_encoding();
-    if (fake_start_at(SPT_RELAY_PORT)) {
-        the_key_is_the_secret();
-        fake_stop();
-        out_of_reach();
-    } else {
-        (void)fprintf(stderr, "relay_test: port %u is taken here, so the key's requests and the retry aren't tried\n",
-                      (unsigned)SPT_RELAY_PORT);
-    }
+    the_key_is_the_secret();
+    fake_stop();
+    out_of_reach();
 
     struct error err;
     (void)secrets_remove(spt_relay_key_secret(), &err);

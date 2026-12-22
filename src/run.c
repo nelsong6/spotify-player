@@ -111,6 +111,7 @@ static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs
     } else {
         spt_app_init(&app, configs, alloc_heap());
     }
+    if (places != nullptr) app.screen_port = places->screen;
     str path = places != nullptr ? places->save : STR("");
     if (spt_app_save(&app, path, run_restores(w, path), &err) != status_ok) {
         spt_log(spt_log_error, "Failed to open the save: %s", err.text);

@@ -340,8 +340,14 @@ STATUS static enum status screen_connect(struct spt_screen_link *l, struct platf
     struct error why;
     // Its door (doors.h): the name looked up, and each of its addresses tried.
     enum platform_stream_failure failure;
+    struct decl_door_test test; // a test's session, on loopback
+    struct buf url;
+    buf_init(&url, l->a);
+    buf_format(&url, "tcp://%.*s:%u", (int)l->server.len, l->server.ptr, (unsigned)l->port);
+    const struct decl_door_test *stand_in = decl_door_stand_in(buf_str(&url), &test) ? &test : nullptr;
     enum status result =
-        spt_door_screen_dial(nullptr, buf_str(&l->server), l->port, SCREEN_DIAL_MS, 0, out, &failure, &why);
+        spt_door_screen_dial(stand_in, buf_str(&l->server), l->port, SCREEN_DIAL_MS, 0, out, &failure, &why);
+    buf_drop(&url);
     if (result != status_ok) {
         error_set(err, "connect to %.*s:%u: %s", (int)l->server.len, l->server.ptr, (unsigned)l->port, why.text);
     }

@@ -611,9 +611,14 @@ static void test_job_ends_in_time(void) {
     CHECK(secrets_write(test_secret_credentials,
                         STR("{\"username\":\"someone\",\"auth_type\":1,\"auth_data\":\"bWFkZS11cA==\"}"), 0, &err) ==
           status_ok);
-    const struct librespot_stand_in access = {.port = 1};
-    const struct librespot_http_stand_in http = {.port = 1};
-    const struct librespot_dealer_stand_in dealer = {.port = 1};
+    struct platform_tcp_listener was; // a port nobody listens on: free a moment ago
+    uint16_t nobody = 0;
+    bool in_use = false;
+    CHECK(platform_tcp_listen(0, &was, &nobody, &in_use, &err) == status_ok);
+    platform_tcp_listener_close(&was);
+    const struct librespot_stand_in access = {.port = nobody};
+    const struct librespot_http_stand_in http = {.port = nobody};
+    const struct librespot_dealer_stand_in dealer = {.port = nobody};
     const struct spt_session_app_config config = {.a = alloc_process(),
                                                   .device_name = STR("Home"),
                                                   .initial_volume = 1000,
