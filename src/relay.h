@@ -35,12 +35,14 @@ struct spt_relay {
     // How long a request keeps trying to reach the session, and how often (30 s and 1 s).
     uint64_t reconnect_ms;
     uint64_t reconnect_interval_ms;
-    struct retry_stop *stop; // ends the waits a rate limit asks for (spt_web_call's), as the client stops
+    struct retry_stop *stop; // spt_relay_stop's: ends the calls, the tries and the waits a rate limit asks for
 };
 
 // A relay to the session as this ix reaches it (spt_cast_session_ix), or a test's.
 void spt_relay_init(struct spt_relay *r, struct spt_cast_session session, struct allocator *a);
 void spt_relay_drop(struct spt_relay *r);
+// Gives up every request on its way and any after it, from any thread: spt is ending.
+void spt_relay_stop(struct spt_relay *r);
 
 // An answer from the relay: its status, the Retry-After the session passed on from Spotify, and its
 // body.

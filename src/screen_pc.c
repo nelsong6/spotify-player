@@ -117,6 +117,12 @@ void spt_screen_follow_spotify(struct spt_screen_link *l) {
     buf_drop(&holder);
 }
 
+void spt_screen_went(struct spt_screen_link *l) {
+    platform_mutex_lock(&l->lock);
+    if (l->settled) l->went = true;
+    platform_mutex_unlock(&l->lock);
+}
+
 void spt_screen_changed(struct spt_screen_link *l) {
     if (l->wake == nullptr) return;
     // a wake already waiting is enough (a channel of one)
@@ -203,57 +209,8 @@ static void screen_default(struct spt_screen *out, const struct spt_configs *con
     spt_page_new_library(DECL_PUSH(out->history, a));
 }
 
-// What this PC hasn't loaded of a page another PC opened (data_requests); context pages and lyrics
-// load on their own once shown. Under the state's lock; the request is set when there is one.
-static bool screen_data_request(struct spt_state *s, struct spt_client_request *out) {
-    struct spt_page *page = spt_ui_current_page(&s->ui);
-    struct spt_app_data *data = &s->data;
-    uint64_t now = platform_timer_ms();
-    *out = (struct spt_client_request){0};
-    if (page->search.some) {
-        str query = buf_str(&page->search.value.current_query);
-        if (query.len > 0 && spt_search_begin(&data->caches, query, now)) {
-            out->kind = spt_request_search;
-            buf_init(&out->text, s->a);
-            buf_put(&out->text, query);
-            return true;
-        }
-    } else if (page->browse.some) {
-        struct spt_browse_page *browse = &page->browse.value.state;
-        if (browse->category_list.some && !data->browse.categories.some) {
-            out->kind = spt_request_get_browse_categories;
-            return true;
-        }
-        if (browse->category_playlist_list.some) {
-            const struct spt_category *category = &browse->category_playlist_list.value.category;
-            bool loaded = false;
-            for (size_t i = 0; i < data->browse.category_playlists.len; i++) {
-                if (str_eq(buf_str(&data->browse.category_playlists.items[i].key), buf_str(&category->id))) {
-                    loaded = true;
-                }
-            }
-            if (!loaded) {
-                out->kind = spt_request_get_browse_category_playlists;
-                out->category.some = true;
-                screen_copy(&spt_category_decl, category, &out->category.value, s->a);
-                return true;
-            }
-        }
-    } else if (page->context.some && page->context.value.id.some && page->context.value.id.value.tracks.some) {
-        // a radio page's tracks come from the shared session, not from Spotify
-        const struct spt_tracks_id *id = &page->context.value.id.value.tracks.value;
-        str uri = buf_str(&id->uri);
-        if (!str_starts_with(uri, STR("radio:")) && spt_cache_get(&data->caches.context, uri, now) == nullptr) {
-            out->kind = spt_request_get_context;
-            out->context.some = true;
-            spt_context_id_copy(&out->context.value, &page->context.value.id.value, s->a);
-            return true;
-        }
-    }
-    return false;
-}
-
-// Shows another PC's screen here, taking what *screen owns, and fetches what its page shows.
+// Shows another PC's screen here, taking what *screen owns; the watcher (spt_client_page_events) asks for what its page
+// shows and isn't here.
 static void screen_show(struct spt_screen_link *l, struct spt_screen *screen) {
     if (screen->history.len == 0) {
         decl_drop(&spt_screen_decl, screen);
@@ -267,10 +224,7 @@ static void screen_show(struct spt_screen_link *l, struct spt_screen *screen) {
     s->ui.screen = *screen;
     s->screen_came = true;
     *screen = (struct spt_screen){0};
-    struct spt_client_request request;
-    bool send = screen_data_request(s, &request);
     spt_state_unlock(s);
-    if (send) spt_client_send(l->client, &request);
 }
 
 // Whether two optional raw values are the same.
@@ -334,13 +288,13 @@ STATUS static enum status screen_message(struct spt_screen_link *l, str line, st
     screen_set_raw(&last->screen_some, &last->screen, message.screen.some, &message.screen.value);
     bool in_control = message.controller.some && str_eq(buf_str(&message.controller.value), buf_str(&l->pc));
     platform_mutex_lock(&l->lock);
-    bool settled = l->settled;
+    bool own = l->heard || l->went;
     // taken here since the session said this: it will say so once it is told
     if (l->take_due) in_control = true;
     platform_mutex_unlock(&l->lock);
-    // a window just started in control, as after an update, picks up where the screen was before
-    // sending its own
-    if (!in_control || !settled) {
+    // a window just started in control, as after an update, picks up where the screen was before sending its own, also
+    // when the session couldn't be reached at first; one he has gone to another page in meanwhile is the newer
+    if (!in_control || !own) {
         struct spt_screen screen = {0};
         bool parsed = false;
         if (message.screen.some && !str_eq(buf_str(&message.screen.value), STR("null"))) {
@@ -356,6 +310,7 @@ STATUS static enum status screen_message(struct spt_screen_link *l, str line, st
     platform_mutex_lock(&l->lock);
     l->in_control = in_control || l->take_due;
     l->settled = true;
+    l->heard = true;
     platform_mutex_unlock(&l->lock);
     if (in_control) spt_screen_changed(l);
     decl_drop(&spt_from_session_decl, &message);

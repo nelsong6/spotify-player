@@ -46,13 +46,12 @@ enum AsciiCoverMode {
 message Settings {
   // The theme by its name; one the themes don't have is the first of them.
   string theme = 1 [(default) = "dracula"];
-  // The log file's folder in a process of its own; empty for the cache folder.
-  string log_folder = 2;
+  // Was log_folder: the world has every app's log (kb world-owns-every-log); and cast_server, the host of the session's
+  // old doors: the PCs' own link names the PC holding the session now.
+  reserved 2, 4;
   // The saved playback session's file, which nothing reads or writes any more: the session is a record on the house
   // (spotify-player.last-session), and each PC reads its own copy.
   string session_file = 3;
-  // cast_server, the host of the session's old doors: the PCs' own link names the PC holding the session now.
-  reserved 4;
   // The device this PC's player asks for, by its name.
   string device_name = 5 [(default) = "Home"];
   string playback_format = 6 [(default) = "{status} {track} • {artists} {liked}\n{album} • {genres}\n{metadata}"];
@@ -97,4 +96,7 @@ message Save {
   reserved 4;
   // The settings changed while ix ran; the rest are this build's defaults.
   Settings settings = 5;
+  // What he asked for that has no answer yet, or failed as spt closed ("add to the playlist, play"): the next window
+  // says it, also after a crash or a release.
+  string undone = 6;
 }

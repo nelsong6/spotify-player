@@ -20,7 +20,7 @@
 // words after its name, as spt's command line takes them (a subcommand, -C).
 // - In the one process (entry started it on a thread whose World is w: lang_world_current() == w),
 //   the app draws in a native pane on w until `q`, or until entry stops it by closing w. What it
-//   would print goes to the world's log.
+//   would print goes to spt's own log.
 // - Typed outside the world (ix.md §4, Q1: the launcher runs it standalone, w over the wire or
 //   nullptr), it is spt as a program of its own: a subcommand prints to stdout and stderr, and with
 //   none the app takes this process's console.

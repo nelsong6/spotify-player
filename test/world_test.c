@@ -160,7 +160,8 @@ static void runs_in_its_pane(void) {
     platform_mutex_unlock(&core.lock);
 }
 
-// The world's log, as the test's stderr: what spt says when a check fails.
+// The world's log, as the test's stderr: what the platform says when a check fails (spt's own lines are
+// in its log).
 static void world_log(enum logline_level level, str text) {
     (void)fprintf(stderr, "spt %.*s: %.*s\n", (int)logline_level_name(level).len, logline_level_name(level).ptr,
                   (int)text.len, text.ptr);

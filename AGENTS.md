@@ -26,6 +26,8 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `library.c`, `session.c`      | The library's cache files; the saved session                                |
 | `ui_state.c`                  | Pages and their history, the popup, each window's place                     |
 | `client.c`, `web_api.c`       | The app's requests, on a pool of workers, as Web API calls                  |
+| `loads.c`                     | What a page waits for or couldn't be given, why, and when it is asked again  |
+| `changes.c`                   | What he asked for that isn't done yet, for the save                          |
 | `relay.c`                     | The session's relay, a PC's side: its only way to Spotify, calls on the PCs' link |
 | `relay_serve.c`, `relay_spotify.c` | The relay on the session's holder: the Web API, lyrics, radios, covers (P13) |
 | `requests.c`, `problem.c`     | Requests in flight and failed; what's wrong, for the problems row           |

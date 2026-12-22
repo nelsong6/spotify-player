@@ -385,6 +385,9 @@ enum status spt_event_popup_keys(struct spt_event *c, const struct spt_key_seque
         spt_ui_close_popup(ui);
         *handled = true;
         return status_ok;
+    case spt_popup_plays:
+        *handled = true;
+        return spt_event_plays_keys(c, seq, err);
     case spt_popup_theme_list:
         if (has_command) evpop_theme_list(c, command, handled);
         return status_ok;
@@ -532,8 +535,7 @@ void spt_event_open_palette(struct spt_event *c) {
     buf_put(&popup->failed.value, str_from(err.text));
 }
 
-// The key as fzt names it, false for one it doesn't take.
-static bool evpop_fzt_key(struct spt_key key, struct fzt_key_event *ev) {
+bool spt_event_fzt_key(struct spt_key key, struct fzt_key_event *ev) {
     if (key.mod != spt_key_plain) return false;
     const char *name = nullptr;
     switch (key.code.key) {
@@ -777,7 +779,7 @@ enum status spt_event_palette_keys(struct spt_event *c, const struct spt_key_seq
     }
     if (seq->len == 0) return status_ok;
     struct fzt_key_event ev = {0};
-    if (!evpop_fzt_key(seq->keys[seq->len - 1], &ev)) return status_ok;
+    if (!spt_event_fzt_key(seq->keys[seq->len - 1], &ev)) return status_ok;
     struct error inner;
     enum status s = fzt_host_key(&palette->host, &ev, &palette->frame, &inner);
     fzt_text_drop(&ev.key);

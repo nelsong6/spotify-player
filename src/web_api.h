@@ -127,7 +127,8 @@ STATUS enum status spt_web_add_to_queue(struct spt_web *w, str uri, const str *d
 // --- Playlists and the library ---------------------------------------------------------------------
 
 // Adds an item to a playlist once: every copy of it removed, then it added.
-STATUS enum status spt_web_playlist_add(struct spt_web *w, str playlist_id, str uri, struct error *err);
+// *there: the playlist has it already, and is left as it is.
+STATUS enum status spt_web_playlist_add(struct spt_web *w, str playlist_id, str uri, bool *there, struct error *err);
 // Removes every copy of an item from a playlist.
 STATUS enum status spt_web_playlist_remove(struct spt_web *w, str playlist_id, str uri, struct error *err);
 // Moves range_length items (none: one) at range_start to insert_index.

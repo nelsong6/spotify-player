@@ -236,9 +236,41 @@ enum status spt_play_keep(struct buf *key, const struct spt_rec_play *play, stru
         return status_failed;
     }
     if (key->len == 0) {
-        buf_put(key, answer.key);
+        buf_format(key, "%012llu", (unsigned long long)answer.number);
     }
     lang_clear(alloc_heap(), &spt_rec_keep_play_answer_desc, &answer);
+    return status_ok;
+}
+
+enum status spt_plays_read(struct allocator *a, struct spt_plays *out, struct retry_stop *stop, struct error *err) {
+    for (bool more = true; more;) {
+        const struct spt_rec_plays_ask ask = {.after = out->len > 0 ? out->items[out->len - 1].key : STR("")};
+        struct spt_rec_plays_answer page = {};
+        if (asks_ask(&spt_rec_plays_call, a, &ask, &page, stop, err) != status_ok) {
+            return status_failed;
+        }
+        if (out->len + page.rows.len > out->cap) {
+            const size_t cap = (out->len + page.rows.len) * 2;
+            out->items = out->cap == 0 ? ALLOC(a, struct spt_rec_play_row, cap)
+                                       : ALLOC_RESIZE(a, out->items, out->cap, cap);
+            out->cap = cap;
+        }
+        for (size_t i = 0; i < page.rows.len; i++) {
+            out->items[out->len++] = page.rows.items[i];
+        }
+        more = page.more && page.rows.len > 0;
+    }
+    return status_ok;
+}
+
+enum status spt_play_forget(str key, bool song, size_t *plays, struct retry_stop *stop, struct error *err) {
+    const struct spt_rec_forget_play_ask ask = {.key = key, .song = song};
+    struct spt_rec_forgot forgot = {};
+    *plays = 0;
+    if (asks_ask(&spt_rec_forget_play_call, alloc_heap(), &ask, &forgot, stop, err) != status_ok) {
+        return status_failed;
+    }
+    *plays = (size_t)forgot.plays;
     return status_ok;
 }
 

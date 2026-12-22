@@ -6,6 +6,9 @@
 #define SPT_CLIENT_H
 
 #include "app_state.h"
+#include "retry.h"
+
+#include <stdatomic.h>
 #include "base.h"
 #include "decl.h"
 #include "model.h"
@@ -138,6 +141,10 @@ struct spt_client {
     struct platform_queue *queue; // struct spt_client_request *
     struct platform_thread **workers;
     size_t worker_count;
+    // The requests sent that change something (a play, an add, a delete) and aren't done: an end waits for them.
+    atomic_uint changing;
+    struct retry_ready *changed; // told as one is done
+    atomic_bool stopping; // the end has begun: one that fails from then on stays in the state's changes
     // The page-change watcher's memory (PlayerEventHandlerState).
     uint64_t last_get_context_ms;
     bool library_loaded;
@@ -168,13 +175,15 @@ STATUS enum status spt_client_handle_player(struct spt_client *c, const struct s
 STATUS enum status spt_client_start(struct spt_client *c, size_t workers, struct error *err);
 // Sends a request to the workers, taking what *r owns.
 void spt_client_send(struct spt_client *c, struct spt_client_request *r);
-// Ends the loop: requests already sent are handled first.
+// Ends the loop. What he asked for last (a pause, a song added) gets CLIENT_LAST_CHANGES_MS to go through; what is
+// then still waiting for the session, a page's load or a try to reach it, is given up, so an end never waits on it.
 void spt_client_stop(struct spt_client *c);
 
 // The page-change watcher's step (handle_page_change_event), run every 100 ms: a context page's id
-// follows what it shows and its data is asked for, a radio page's tracks are put back from the
-// saved session, the library loads the first time it's seen once settled (and the visualization
-// is off), and the lyrics page follows the song playing.
+// follows what it shows, a radio page's tracks are put back from the saved session, the library loads
+// the first time it's seen once settled (and the visualization is off), and the lyrics page follows
+// the song playing. Whatever the page shows and isn't here (never asked for, as after a restart; let
+// go after its hour; or failed, half a minute ago) is asked for.
 void spt_client_page_events(struct spt_client *c, bool settled, bool visualization_shown, uint64_t now_ms);
 
 // --- Radios --------------------------------------------------------------------------------------------

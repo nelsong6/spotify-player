@@ -131,12 +131,9 @@ static void palette_open(struct tui_frame *f, const struct spt_view *v, yyjson_v
     tui_paragraph_render(&p, parts[2], f->buffer);
 }
 
-void spt_ui_palette(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect) {
-    const struct spt_ui_state *ui = &v->state->ui;
-    if (ui->local_popup != spt_popup_shared || !ui->screen.popup.some) return;
-    const struct spt_popup *popup = &ui->screen.popup.value;
-    if (!popup->command_palette.some) return;
-    const struct spt_palette_popup *palette = &popup->command_palette.value;
+// A box over the page, titled title: said in it, or fzt's frame (JSON) drawn when nothing is said.
+static void palette_box(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect, str title, str said,
+                        str frame) {
     struct allocator *a = &f->arena->base;
     struct tui_rect across[1], area[1];
     const struct tui_constraint width[] = {TUI_PERCENTAGE(70)}, height[] = {TUI_PERCENTAGE(70)};
@@ -147,23 +144,36 @@ void spt_ui_palette(struct tui_frame *f, const struct spt_view *v, struct tui_re
     l.flex = tui_flex_center;
     tui_layout_split(a, &l, across[0], area);
     tui_clear_render(area[0], f->buffer);
-    struct tui_rect inner = spt_ui_block(f, v, STR("Command palette"), TUI_BORDER_ALL, area[0]);
-    if (palette->failed.some) {
-        str err = buf_str(&palette->failed.value);
+    struct tui_rect inner = spt_ui_block(f, v, title, TUI_BORDER_ALL, area[0]);
+    if (said.len > 0) {
         struct tui_text text;
         tui_text_raw(&text, a,
-                     tui_arena_format(f->arena, "%.*s\n\nPress any key to close.", (int)err.len, err.ptr));
+                     tui_arena_format(f->arena, "%.*s\n\nPress any key to close.", (int)said.len, said.ptr));
         struct tui_paragraph p = tui_paragraph(&text);
         p.has_wrap = true;
         p.trim = false;
         tui_paragraph_render(&p, inner, f->buffer);
         return;
     }
-    if (!palette->shown.some) return;
-    yyjson_doc *doc = yyjson_read(palette->shown.value.ptr, palette->shown.value.len, 0);
+    if (frame.len == 0) return;
+    yyjson_doc *doc = yyjson_read(frame.ptr, frame.len, 0);
     if (doc == nullptr) return;
     palette_open(f, v, yyjson_doc_get_root(doc), inner);
     yyjson_doc_free(doc);
+}
+
+void spt_ui_palette(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect) {
+    const struct spt_ui_state *ui = &v->state->ui;
+    if (ui->local_popup == spt_popup_plays) {
+        palette_box(f, v, rect, STR("Delete a play for good"), buf_str(&ui->local_said), buf_str(&ui->local_frame));
+        return;
+    }
+    if (ui->local_popup != spt_popup_shared || !ui->screen.popup.some) return;
+    const struct spt_popup *popup = &ui->screen.popup.value;
+    if (!popup->command_palette.some) return;
+    const struct spt_palette_popup *palette = &popup->command_palette.value;
+    palette_box(f, v, rect, STR("Command palette"), palette->failed.some ? buf_str(&palette->failed.value) : STR(""),
+                palette->shown.some ? buf_str(&palette->shown.value) : STR(""));
 }
 
 // --- The info panel ------------------------------------------------------------------------------------

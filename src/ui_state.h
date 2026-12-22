@@ -404,6 +404,7 @@ enum spt_popup_local : uint8_t {
     spt_popup_theme_list,
     spt_popup_output_list,
     spt_popup_info,
+    spt_popup_plays, // the play history, to delete one of (events_plays.c)
 };
 
 // Whether any shared popup is set.
@@ -445,6 +446,9 @@ struct spt_ui_state {
     struct tui_rect progress_bar;
     // The theme list's themes by name, the current one first, or the output list's outputs.
     struct platform_buf_list local_items;
+    // The play history's popup: fzt's frame as JSON, or what it says in its place while this isn't empty.
+    struct buf local_frame;
+    struct buf local_said;
     // The info panel's lines: each label, and its value at the same index.
     struct platform_buf_list info_labels;
     struct platform_buf_list info_values;

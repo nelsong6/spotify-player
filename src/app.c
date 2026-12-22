@@ -57,8 +57,6 @@ static void app_drain(struct spt_app *app) {
 }
 
 void spt_app_drop(struct spt_app *app) {
-    // a clean end: the save's pages reach the disk
-    spt_saving_close(&app->save);
     // the media keys send to the client, so they stop first
     spt_media_close(&app->media);
     // the screen and play here use the client, so they go first, and the client before the state
@@ -66,6 +64,10 @@ void spt_app_drop(struct spt_app *app) {
     if (app->has_cast) spt_cast_drop(&app->cast);
     // the cast's threads fed it, so it goes after them
     spt_viz_drop(&app->viz);
+    spt_client_stop(&app->client);
+    // a clean end: the save has what didn't go through any more, and its pages reach the disk
+    spt_saving_write(&app->save, &app->state);
+    spt_saving_close(&app->save);
     spt_client_drop(&app->client);
     spt_events_drop(&app->events);
     spt_state_drop(&app->state);
@@ -238,6 +240,8 @@ STATUS static enum status app_loop(struct spt_app *app, struct tui_terminal *t, 
     spt_state_unlock(&app->state);
     uint64_t refresh = app->configs->app.app_refresh_duration_in_ms;
     for (;;) {
+        // what he asked for since is in the save before a move takes it
+        spt_saving_write(&app->save, &app->state);
         // a busy loop's stopping spot: a move holds spt here, between two turns
         if (app->world != nullptr) lang_world_turn(app->world);
         spt_state_lock(&app->state);

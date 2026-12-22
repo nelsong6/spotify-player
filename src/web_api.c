@@ -3,6 +3,7 @@
 
 #include "budget.h"
 #include "platform/core.h"
+#include "ui.h"
 #include "utils.h"
 #include "yyjson.h"
 
@@ -44,8 +45,11 @@ STATUS enum status spt_web_call(struct spt_web *w, str method, str endpoint, con
         const uint64_t seconds = spt_web_held_s(answer.has_retry_after, answer.retry_after_s);
         spt_relay_answer_drop(&answer);
         if (!keeps && platform_timer_ms() + seconds * 1000 > until) {
-            error_set(&why, "Spotify's rate limit holds the session's requests for %llu s more",
-                      (unsigned long long)seconds);
+            struct buf wait;
+            buf_init(&wait, w->a);
+            spt_ui_duration(&wait, seconds);
+            error_set(&why, "Spotify's rate limit holds the session's requests: %.*s left", (int)wait.len, wait.ptr);
+            buf_drop(&wait);
             result = status_failed;
             break;
         }
@@ -63,7 +67,13 @@ STATUS enum status spt_web_call(struct spt_web *w, str method, str endpoint, con
         return status_failed;
     }
     if (answer.status < 200 || answer.status > 299) {
-        error_set(err, "http error: status code %.*s", (int)answer.status_line.len, answer.status_line.ptr);
+        // Spotify's reason, as the session passes it on: "Response status code: 403 Forbidden: Restriction violated"
+        const str body = buf_str(&answer.body), head = STR("Response status code: ");
+        str said = str_starts_with(body, head) ? str_slice(body, head.len, body.len - head.len) : (str){0};
+        const size_t colon = str_find(said, STR(": "));
+        said = colon < said.len ? str_slice(said, colon + 2, said.len - colon - 2) : (str){0};
+        error_set(err, "http error: status code %.*s%s%.*s", (int)answer.status_line.len, answer.status_line.ptr,
+                  said.len > 0 ? ": " : "", (int)said.len, said.len > 0 ? said.ptr : "");
         spt_relay_answer_drop(&answer);
         return status_failed;
     }
@@ -937,9 +947,32 @@ STATUS enum status spt_web_playlist_remove(struct spt_web *w, str playlist_id, s
     return result;
 }
 
-STATUS enum status spt_web_playlist_add(struct spt_web *w, str playlist_id, str uri, struct error *err) {
-    // every copy removed first, so the playlist holds it once
-    if (spt_web_playlist_remove(w, playlist_id, uri, err) != status_ok) return status_failed;
+struct web_look {
+    str uri;
+    bool found;
+};
+
+// A playlist's item, whether it is the one looked for: as it plays here, or as it was added (linked_from).
+static void web_each_look(void *ctx, yyjson_val *item) {
+    struct web_look *look = ctx;
+    yyjson_val *track = yyjson_obj_get(item, "item");
+    if (track == nullptr) track = yyjson_obj_get(item, "track");
+    if (str_eq(web_str(yyjson_obj_get(track, "uri")), look->uri) ||
+        str_eq(web_str(yyjson_obj_get(yyjson_obj_get(track, "linked_from"), "uri")), look->uri)) {
+        look->found = true;
+    }
+}
+
+STATUS enum status spt_web_playlist_add(struct spt_web *w, str playlist_id, str uri, bool *there, struct error *err) {
+    // looked for first, so the playlist holds it once and never loses it
+    struct web_look look = {.uri = uri};
+    struct buf items;
+    buf_init(&items, w->a);
+    web_endpoint(&items, "playlists/", playlist_id, "/items");
+    enum status looked = spt_web_all_pages(w, buf_str(&items), 0, web_each_look, &look, err);
+    buf_drop(&items);
+    *there = look.found;
+    if (looked != status_ok || look.found) return looked;
     struct buf body;
     buf_init(&body, w->a);
     struct decl_json_writer j;

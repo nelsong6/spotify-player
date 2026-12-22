@@ -1,6 +1,7 @@
 // spotify-player's save (saved.h).
 #include "saved.h"
 
+#include "problem.h"
 #include "utils.h"
 
 #include "save/save.h"
@@ -62,51 +63,72 @@ void spt_saved_read(str path, struct spt_save *out, struct allocator *a) {
     save_close(&f);
 }
 
+// How long the next window says what the last one left undone.
+#define SAVED_UNDONE_SHOWN_MS ((uint64_t)60 * 1000)
+
 STATUS enum status spt_saving_open(struct spt_saving *s, str path, bool restore, struct spt_state *state,
                                    struct allocator *a, struct error *err) {
     *s = (struct spt_saving){.a = a};
+    buf_init(&s->was_undone, a);
     if (saved_file_open(path, &s->file, err) != status_ok) return status_failed;
     s->open = true;
-    if (restore) {
-        struct spt_save saved = {0};
-        enum save_got got = save_got_none;
-        struct error why;
-        if (save_read(&s->file, a, &spt_save_desc, &saved, &got, &why) != status_ok) {
-            // saves, none whole: spt opens as configured, and says why
-            spt_log(spt_log_error, "The save can't be restored: %s", why.text);
-        } else if (got != save_got_none) {
+    struct spt_save saved = {0};
+    enum save_got got = save_got_none;
+    struct error why;
+    if (save_read(&s->file, a, &spt_save_desc, &saved, &got, &why) != status_ok) {
+        // saves, none whole: spt opens as configured, and says why
+        spt_log(spt_log_error, "The save can't be restored: %s", why.text);
+    } else if (got != save_got_none) {
+        if (restore) {
             spt_state_lock(state);
             spt_save_restore(&saved, state);
             spt_state_unlock(state);
         }
-        lang_clear(a, &spt_save_desc, &saved);
+        if (saved.undone.len > 0) {
+            struct buf text;
+            buf_init(&text, a);
+            buf_format(&text, "As spt closed last time, this may not have gone through: %.*s", (int)saved.undone.len,
+                       saved.undone.ptr);
+            spt_problem_show_for(spt_problem_command, buf_str(&text), SAVED_UNDONE_SHOWN_MS);
+            buf_drop(&text);
+        }
     }
+    lang_clear(a, &spt_save_desc, &saved);
     spt_saving_write(s, state);
     return status_ok;
 }
 
 void spt_saving_write(struct spt_saving *s, struct spt_state *state) {
-    if (!s->open) return;
+    if (!s->open || save_lent()) return;
+    struct buf undone;
+    buf_init(&undone, s->a);
+    spt_changes_text(&state->changes, &undone);
     spt_state_lock(state);
     struct spt_save save;
     spt_save_fill(&save, state);
+    save.undone = buf_str(&undone);
     const struct spt_theme *theme = state->ui.theme;
     spt_state_unlock(state);
     // the theme's name lives in the configs, which outlive the state, so it holds past the lock
     if (s->written && s->was_open == save.open && s->was_mouse_to_terminal == save.mouse_to_terminal &&
-        s->was_theme == theme) {
+        s->was_theme == theme && str_eq(buf_str(&s->was_undone), save.undone)) {
+        buf_drop(&undone);
         return;
     }
     struct error err;
     if (save_write(&s->file, &spt_save_desc, &save, &err) != status_ok) {
         if (!s->failed) spt_log(spt_log_error, "The save can't be written: %s", err.text);
         s->failed = true;
+        buf_drop(&undone);
         return;
     }
     s->written = true;
     s->was_open = save.open;
     s->was_mouse_to_terminal = save.mouse_to_terminal;
     s->was_theme = theme;
+    buf_clear(&s->was_undone);
+    buf_put(&s->was_undone, save.undone);
+    buf_drop(&undone);
 }
 
 void spt_saving_close(struct spt_saving *s) {
@@ -118,6 +140,7 @@ void spt_saving_close(struct spt_saving *s) {
         spt_log(spt_log_error, "The save wasn't flushed: %s", err.text);
     }
     save_close(&s->file);
+    buf_drop(&s->was_undone);
     *s = (struct spt_saving){.a = s->a};
 }
 

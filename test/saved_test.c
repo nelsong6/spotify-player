@@ -42,7 +42,6 @@ static void state_down(void) {
 // Every setting changed, each away from its kind's zero.
 static struct spt_settings every_setting = {
     .theme = STR("solarized"), .has_theme = true,
-    .log_folder = STR("logs"), .has_log_folder = true,
     .session_file = STR("session.json"), .has_session_file = true,
     .device_name = STR("Den"), .has_device_name = true,
     .playback_format = STR("{track}"), .has_playback_format = true,
@@ -75,7 +74,8 @@ static struct spt_settings every_setting = {
 
 // Together they set every field away from its default.
 static struct spt_save sample_one(void) {
-    return (struct spt_save){.open = true, .theme = STR("solarized"), .settings = &every_setting};
+    return (struct spt_save){
+        .open = true, .theme = STR("solarized"), .settings = &every_setting, .undone = STR("add to the playlist")};
 }
 
 static struct spt_save sample_two(void) {
@@ -166,6 +166,9 @@ static void the_checkpoint(void) {
     // quit with `q`: not started again
     state.ui.is_running = false;
     spt_saving_write(&saving, &state);
+    spt_changes_asked(&state.changes, STR("play"));
+    spt_saving_write(&saving, &state);
+    spt_changes_over(&state.changes, STR("play"));
     spt_saving_close(&saving);
     CHECK(spt_saved_open(buf_str(&path), &open, heap, &err) == status_ok && !open);
 
@@ -175,6 +178,16 @@ static void the_checkpoint(void) {
     state.ui.is_running = true;
     CHECK(spt_saving_open(&saving, buf_str(&path), false, &state, heap, &err) == status_ok);
     CHECK(str_eq(theme_name(), STR("default")) && state.ui.mouse_capture);
+    // what the last window left undone is said once
+    struct buf said;
+    buf_init(&said, heap);
+    CHECK(spt_problem_get(spt_problem_command, &said));
+    CHECK(str_eq(buf_str(&said), STR("As spt closed last time, this may not have gone through: play")));
+    spt_problem_clear(spt_problem_command);
+    spt_saving_close(&saving);
+    CHECK(spt_saving_open(&saving, buf_str(&path), false, &state, heap, &err) == status_ok);
+    CHECK(!spt_problem_get(spt_problem_command, &said));
+    buf_drop(&said);
     spt_saving_close(&saving);
 
     (void)platform_file_remove(buf_str(&path), &err);
@@ -189,7 +202,6 @@ static void nelsons_settings(void) {
     CHECK(str_eq(s->playback_format, STR("{status} {track} \u2022 {artists} {liked}\n{album} \u2022 {genres}\n{metadata}")));
     CHECK(str_eq(s->play_icon, STR("\u25B6")) && str_eq(s->pause_icon, STR("\u258C\u258C")));
     CHECK(str_eq(s->liked_icon, STR("\u2665")) && str_eq(s->explicit_icon, STR("(E)")));
-    CHECK(s->log_folder.len == 0);
     CHECK(s->tracks_playback_limit == 50 && s->top_tracks_limit == 100 && s->app_refresh_duration_in_ms == 32);
     CHECK(s->page_size_in_rows == 20 && s->genre_num == 2 && s->seek_duration_secs == 5 && s->volume_scroll_step == 5);
     CHECK(s->border_type == spt_border_plain && s->progress_bar_type == spt_progress_bar_rectangle);

@@ -12,9 +12,13 @@ void spt_state_init(struct spt_state *s, const struct spt_configs *configs, stru
     spt_app_data_init(&s->data, buf_str(&configs->cache_folder), a);
     spt_session_state_init(&s->session, a);
     spt_request_tracker_init(&s->requests, a);
+    spt_loads_init(&s->loads, a);
+    spt_changes_init(&s->changes, a);
 }
 
 void spt_state_drop(struct spt_state *s) {
+    spt_loads_drop(&s->loads);
+    spt_changes_drop(&s->changes);
     spt_request_tracker_drop(&s->requests);
     spt_session_state_drop(&s->session);
     spt_app_data_drop(&s->data);

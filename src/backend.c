@@ -253,11 +253,14 @@ enum status spt_rec_keep_play_on(struct house_node *node, struct lang_writing *w
         if (spt_rec_play_get_on(node, a, in->key, &there, &version, err) != status_ok) {
             return status_failed;
         }
-        if (version == 0 || !be_same_play(&there, in->play)) {
+        out->number = be_number(in->key);
+        if (version == 0) {
+            return status_ok; // he deleted it as it played: nothing of it is kept again
+        }
+        if (!be_same_play(&there, in->play)) {
             error_set(err, "%.*s is no such play", (int)in->key.len, in->key.ptr);
             return status_failed;
         }
-        out->key = in->key;
         return spt_rec_play_put_in(w, in->key, in->play, &version, err);
     }
     struct be_last_play last = {.a = a};
@@ -265,8 +268,8 @@ enum status spt_rec_keep_play_on(struct house_node *node, struct lang_writing *w
     if (spt_rec_play_list_keys_on(node, a, &keys, be_last_play_is, &last, err) != status_ok) {
         return status_failed;
     }
+    str key = last.key;
     if (last.key.len > 0 && be_same_play(last.play, in->play)) { // asked again: it was put, and its answer was lost
-        out->key = last.key;
         version = last.version;
     } else {
         if (last.key.len > 0 && !last.play->has_end_reason) {
@@ -276,9 +279,109 @@ enum status spt_rec_keep_play_on(struct house_node *node, struct lang_writing *w
                 return status_failed;
             }
         }
-        out->key = be_next_key(a, last.key);
+        key = be_next_key(a, last.key);
     }
-    return spt_rec_play_put_in(w, out->key, in->play, &version, err);
+    out->number = be_number(key);
+    return spt_rec_play_put_in(w, key, in->play, &version, err);
+}
+
+// --- Plays, and one deleted
+
+enum : size_t { BE_PAGE = 500 };
+
+struct be_page {
+    struct allocator *a;
+    struct spt_rec_plays_answer *out;
+};
+
+static bool be_page_one(void *ctx, str key, uint64_t version, const struct spt_rec_play *play) {
+    (void)version;
+    struct be_page *p = ctx;
+    if (p->out->rows.len == BE_PAGE) {
+        p->out->more = true;
+        return false;
+    }
+    struct spt_rec_play_row *row = &p->out->rows.items[p->out->rows.len++];
+    *row = (struct spt_rec_play_row){.key = lang_str_copy(p->a, key),
+                                     .started_at_ms = play->started_at_ms,
+                                     .track_uri = lang_str_copy(p->a, play->track_uri),
+                                     .name = lang_str_copy(p->a, play->has_name ? play->name : STR(""))};
+    row->artists.items = play->artists.len > 0 ? ALLOC(p->a, str, play->artists.len) : nullptr;
+    for (; row->artists.len < play->artists.len; row->artists.len++) {
+        row->artists.items[row->artists.len] = lang_str_copy(p->a, play->artists.items[row->artists.len].name);
+    }
+    return true;
+}
+
+enum status spt_rec_plays_on(struct house_node *node, struct allocator *a, const struct spt_rec_plays_ask *in,
+                             struct spt_rec_plays_answer *out, struct error *err) {
+    struct be_page p = {.a = a, .out = out};
+    out->rows.items = ALLOC(a, struct spt_rec_play_row, BE_PAGE);
+    const struct lang_keys keys = {.after = in->after, .descending = true};
+    return spt_rec_play_list_keys_on(node, a, &keys, be_page_one, &p, err);
+}
+
+struct be_song {
+    struct allocator *a;
+    struct be_song_play {
+        str key;
+        uint64_t version;
+    } *items;
+    size_t len, cap;
+};
+
+static bool be_song_one(void *ctx, str key, uint64_t version, const struct spt_rec_play *play) {
+    (void)play;
+    struct be_song *s = ctx;
+    if (s->len == s->cap) {
+        const size_t cap = s->cap == 0 ? 16 : s->cap * 2;
+        s->items = s->cap == 0 ? ALLOC(s->a, struct be_song_play, cap) : ALLOC_RESIZE(s->a, s->items, s->cap, cap);
+        s->cap = cap;
+    }
+    s->items[s->len++] = (struct be_song_play){.key = lang_str_copy(s->a, key), .version = version};
+    return true;
+}
+
+enum status spt_rec_forget_play_on(struct house_node *node, struct lang_writing *w, struct allocator *a,
+                                   const struct spt_rec_forget_play_ask *in, struct spt_rec_forgot *out,
+                                   struct error *err) {
+    struct spt_rec_play play = {};
+    uint64_t version = 0;
+    if (spt_rec_play_get_on(node, a, in->key, &play, &version, err) != status_ok) {
+        return status_failed;
+    }
+    if (version == 0) {
+        return status_ok;
+    }
+    struct be_song song = {.a = a};
+    if (!in->song) {
+        (void)be_song_one(&song, in->key, version, &play);
+    } else if (spt_rec_play_list_by_track_on(node, a, &play.track_uri, &play.track_uri, nullptr, be_song_one, &song,
+                                             err) != status_ok) {
+        return status_failed;
+    }
+    for (size_t i = 0; i < song.len; i++) {
+        const struct be_song_play *gone = &song.items[i];
+        struct spt_rec_play_gone mark = {.play = gone->key};
+        struct spt_rec_play_gone there = {};
+        uint64_t marked = 0; // one of its number can have been deleted before
+        if (spt_rec_play_remove_in(w, gone->key, gone->version, err) != status_ok ||
+            spt_rec_play_gone_get_on(node, a, gone->key, &there, &marked, err) != status_ok ||
+            (marked == 0 && spt_rec_play_gone_put_in(w, &mark, &marked, err) != status_ok)) {
+            return status_failed;
+        }
+    }
+    out->plays = song.len;
+    return status_ok;
+}
+
+// Whether he deleted the play at key: what is brought doesn't put it again.
+STATUS static enum status be_is_gone(struct house_node *node, struct allocator *a, str key, bool *gone, struct error *err) {
+    struct spt_rec_play_gone mark = {};
+    uint64_t version = 0;
+    const enum status s = spt_rec_play_gone_get_on(node, a, key, &mark, &version, err);
+    *gone = s == status_ok && version != 0;
+    return s;
 }
 
 // --- Bring
@@ -296,7 +399,11 @@ enum status spt_rec_bring_on(struct house_node *node, struct lang_writing *w, st
         if (spt_rec_play_get_on(node, a, p->key, &there, &version, err) != status_ok) {
             return status_failed;
         }
-        if (version == 0) {
+        bool gone = false;
+        if (version == 0 && be_is_gone(node, a, p->key, &gone, err) != status_ok) {
+            return status_failed;
+        }
+        if (version == 0 && !gone) {
             if (spt_rec_play_put_in(w, p->key, p->play, &version, err) != status_ok) {
                 return status_failed;
             }
@@ -331,22 +438,19 @@ static bool be_same(struct allocator *a, const struct lang_desc *desc, const voi
     return str_eq(buf_str(&bx), buf_str(&by));
 }
 
-// One that is there: the same as the one brought, or ix's own, kept and named.
-static void be_there(struct allocator *a, bool same, const char *what, str key, struct spt_rec_brought_outside *out) {
+// One that is there: the same as the one brought, or ix's own, kept and named by its place in the ask.
+static void be_there(bool same, size_t place, struct spt_rec_brought_outside *out) {
     if (same) {
         out->same++;
         return;
     }
-    struct buf named;
-    buf_init(&named, a);
-    buf_format(&named, "%s%.*s", what, (int)key.len, key.ptr);
-    out->kept.items[out->kept.len++] = buf_str(&named);
+    out->kept.items[out->kept.len++] = (uint32_t)place;
 }
 
 // history.db's play, its row's number the key. One still playing in the copy brought was cut off, once ix has played
 // since: only the last play there is can be playing.
 STATUS static enum status be_play_outside(struct house_node *node, struct lang_writing *w, struct allocator *a,
-                                          const struct spt_rec_play_at *p, bool ix_played,
+                                          const struct spt_rec_play_at *p, size_t place, bool ix_played,
                                           struct spt_rec_brought_outside *out, struct error *err) {
     const uint64_t number = be_number(p->key);
     if (p->play == nullptr || number == 0 || number >= BE_OWN_FROM) {
@@ -364,12 +468,20 @@ STATUS static enum status be_play_outside(struct house_node *node, struct lang_w
     if (spt_rec_play_get_on(node, a, p->key, &there, &version, err) != status_ok) {
         return status_failed;
     }
+    bool gone = false;
+    if (version == 0 && be_is_gone(node, a, p->key, &gone, err) != status_ok) {
+        return status_failed;
+    }
+    if (gone) {
+        out->same++; // as he left it
+        return status_ok;
+    }
     if (version != 0 && !be_same_play(&there, &play)) { // neither of the two may be lost
         error_set(err, "the play %.*s in ix is another than the one brought", (int)p->key.len, p->key.ptr);
         return status_failed;
     }
     if (version != 0 && (there.has_ended_at_ms || !play.has_ended_at_ms)) {
-        be_there(a, be_same(a, &spt_rec_play_desc, &there, &play), "play ", p->key, out);
+        be_there(be_same(a, &spt_rec_play_desc, &there, &play), place, out);
         return status_ok;
     }
     out->put++;
@@ -377,15 +489,15 @@ STATUS static enum status be_play_outside(struct house_node *node, struct lang_w
 }
 
 STATUS static enum status be_last_outside(struct house_node *node, struct lang_writing *w, struct allocator *a,
-                                          const struct spt_rec_last_session *last, struct spt_rec_brought_outside *out,
-                                          struct error *err) {
+                                          const struct spt_rec_last_session *last, size_t place,
+                                          struct spt_rec_brought_outside *out, struct error *err) {
     struct spt_rec_last_session there = {};
     uint64_t version = 0;
     if (spt_rec_last_session_get_on(node, a, STR(SPT_LAST_SESSION_KEY), &there, &version, err) != status_ok) {
         return status_failed;
     }
     if (version != 0) {
-        be_there(a, be_same(a, &spt_rec_last_session_desc, &there, last), "the last session", STR(""), out);
+        be_there(be_same(a, &spt_rec_last_session_desc, &there, last), place, out);
         return status_ok;
     }
     out->put++;
@@ -393,15 +505,15 @@ STATUS static enum status be_last_outside(struct house_node *node, struct lang_w
 }
 
 STATUS static enum status be_screen_outside(struct house_node *node, struct lang_writing *w, struct allocator *a,
-                                            const struct spt_rec_screen *screen, struct spt_rec_brought_outside *out,
-                                            struct error *err) {
+                                            const struct spt_rec_screen *screen, size_t place,
+                                            struct spt_rec_brought_outside *out, struct error *err) {
     struct spt_rec_screen there = {};
     uint64_t version = 0;
     if (spt_rec_screen_get_on(node, a, STR(BE_SCREEN_KEY), &there, &version, err) != status_ok) {
         return status_failed;
     }
     if (version != 0) {
-        be_there(a, be_same(a, &spt_rec_screen_desc, &there, screen), "the shared screen", STR(""), out);
+        be_there(be_same(a, &spt_rec_screen_desc, &there, screen), place, out);
         return status_ok;
     }
     out->put++;
@@ -409,8 +521,8 @@ STATUS static enum status be_screen_outside(struct house_node *node, struct lang
 }
 
 STATUS static enum status be_playlist_outside(struct house_node *node, struct lang_writing *w, struct allocator *a,
-                                              const struct spt_rec_kept_at *k, struct spt_rec_brought_outside *out,
-                                              struct error *err) {
+                                              const struct spt_rec_kept_at *k, size_t place,
+                                              struct spt_rec_brought_outside *out, struct error *err) {
     if (k->id.len == 0 || k->kept == nullptr) {
         error_set(err, "a kept playlist without its id can't be brought");
         return status_failed;
@@ -421,7 +533,7 @@ STATUS static enum status be_playlist_outside(struct house_node *node, struct la
         return status_failed;
     }
     if (version != 0) {
-        be_there(a, be_same(a, &spt_rec_kept_playlist_desc, &there, k->kept), "the kept playlist ", k->id, out);
+        be_there(be_same(a, &spt_rec_kept_playlist_desc, &there, k->kept), place, out);
         return status_ok;
     }
     out->put++;
@@ -432,22 +544,23 @@ enum status spt_rec_bring_outside_on(struct house_node *node, struct lang_writin
                                      const struct spt_rec_bring_outside_ask *in, struct spt_rec_brought_outside *out,
                                      struct error *err) {
     const size_t count = in->plays.len + in->last.len + in->screen.len + in->kept.len;
-    out->kept.items = count > 0 ? ALLOC(a, str, count) : nullptr; // each is named at most once
+    out->kept.items = count > 0 ? ALLOC(a, uint32_t, count) : nullptr; // each is named at most once
+    size_t place = 0;
     struct be_last_play last = {.a = a};
     const struct lang_keys keys = {.descending = true, .limit = 1};
     enum status s = in->plays.len > 0 ? spt_rec_play_list_keys_on(node, a, &keys, be_last_play_is, &last, err) : status_ok;
     const bool ix_played = be_number(last.key) >= BE_OWN_FROM;
     for (size_t i = 0; i < in->plays.len && s == status_ok; i++) {
-        s = be_play_outside(node, w, a, &in->plays.items[i], ix_played, out, err);
+        s = be_play_outside(node, w, a, &in->plays.items[i], place++, ix_played, out, err);
     }
     for (size_t i = 0; i < in->last.len && s == status_ok; i++) {
-        s = be_last_outside(node, w, a, &in->last.items[i], out, err);
+        s = be_last_outside(node, w, a, &in->last.items[i], place++, out, err);
     }
     for (size_t i = 0; i < in->screen.len && s == status_ok; i++) {
-        s = be_screen_outside(node, w, a, &in->screen.items[i], out, err);
+        s = be_screen_outside(node, w, a, &in->screen.items[i], place++, out, err);
     }
     for (size_t i = 0; i < in->kept.len && s == status_ok; i++) {
-        s = be_playlist_outside(node, w, a, &in->kept.items[i], out, err);
+        s = be_playlist_outside(node, w, a, &in->kept.items[i], place++, out, err);
     }
     return s;
 }

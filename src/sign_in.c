@@ -54,7 +54,10 @@ STATUS enum status spt_sign_in_token(struct spt_web_token *t, struct allocator *
     struct secrets_value value;
     enum status result = secrets_read(spt_sign_in_secret_token, &value, err);
     if (result == status_ok) {
-        result = decl_json_read(&spt_web_token_decl, buf_str(&value.text), t, a, err);
+        struct error why;
+        result = decl_json_read(&spt_web_token_decl, buf_str(&value.text), t, a, &why);
+        // why can quote the token, and what is said here is logged
+        if (result != status_ok) error_set(err, "the Web API's token kept in ix can't be read");
     }
     secrets_value_drop(&value);
     return result;

@@ -51,7 +51,10 @@ static void web_set_opt(bool *some, struct buf *b, str value, struct allocator *
 STATUS enum status spt_web_token_refreshed(struct spt_web_token *t, str answer, int64_t now_ms, struct allocator *a,
                                            struct error *err) {
     struct spt_web_answer got = {};
-    if (decl_json_read(&spt_web_answer_decl, answer, &got, a, err) != status_ok) {
+    struct error why;
+    if (decl_json_read(&spt_web_answer_decl, answer, &got, a, &why) != status_ok) {
+        // why can quote the token, and what is said here is logged
+        error_set(err, "Spotify's answer with the Web API's token can't be read");
         return status_failed;
     }
     enum status result = status_ok;

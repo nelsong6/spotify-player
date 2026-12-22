@@ -24,6 +24,8 @@ struct spt_events_hooks {
 
 // The command palette's fzt session, kept on this PC while its popup is open.
 struct spt_palette_session;
+// The play history as it is picked from (events_plays.c).
+struct spt_plays_session;
 
 struct spt_events {
     struct spt_state *state;
@@ -33,6 +35,7 @@ struct spt_events {
     struct spt_cast *cast;
     // The palette this PC opened, or nullptr (spt_events_drop gives it back).
     struct spt_palette_session *palette;
+    struct spt_plays_session *plays; // or nullptr
 };
 
 // Hooks that send to the client and use the desktop's clipboard (platform's).
@@ -42,6 +45,8 @@ struct spt_events_hooks spt_events_client_hooks(struct spt_client *c);
 // is logged ("Failed to handle terminal event: ..."), and the shared screen is sent after it. While
 // another PC is in control, space takes control and no other key or click does anything.
 void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint64_t now_ms);
+// Waits until the play history's popup has what it was reading or deleting: a test's, never under the state's lock.
+void spt_events_plays_settle(struct spt_events *e);
 // Gives back what the events keep between events (the palette's session).
 void spt_events_drop(struct spt_events *e);
 

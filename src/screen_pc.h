@@ -44,6 +44,8 @@ struct spt_screen_link {
     bool settled;
     bool calling; // the follower is in call, the screen's
     struct authclient_link_call call;
+    // Whether the session's screen has come since this window opened, and whether he went to another page before.
+    bool heard, went;
     struct spt_pc_list pcs;
     struct spt_problems problems; // what's wrong on the session, as it last said while connected
     bool stopping;
@@ -77,6 +79,8 @@ void spt_screen_pcs(struct spt_screen_link *l, struct spt_pc_list *out, struct a
 void spt_screen_follow_spotify(struct spt_screen_link *l);
 // Make this PC the one in control.
 void spt_screen_take_control(struct spt_screen_link *l);
+// He went to another page here.
+void spt_screen_went(struct spt_screen_link *l);
 // Send the screen now, after a key press may have changed it.
 void spt_screen_changed(struct spt_screen_link *l);
 // Mute or unmute a PC: this one directly, another through the session's relay.
