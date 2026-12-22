@@ -4,6 +4,7 @@
 #include "ui.h"
 
 #include "cast.h"
+#include "problem.h"
 #include "screen_pc.h"
 #include "utils.h"
 
@@ -19,6 +20,13 @@ static const struct spt_track *playback_find(const struct spt_track *tracks, siz
         if (playback_track_is(&tracks[i], uri)) return &tracks[i];
     }
     return nullptr;
+}
+
+str spt_ui_unknown(const struct spt_view *v) {
+    if (spt_problem_get(spt_problem_screen, nullptr)) {
+        return STR("The music session can't be reached, so what plays isn't known here. It comes back by itself.");
+    }
+    return v->state->player.playback_fetched ? STR("") : STR("Loading...");
 }
 
 void spt_ui_idle_text(const struct spt_view *v, struct buf *out) {
@@ -294,7 +302,9 @@ struct tui_rect spt_ui_playback(struct tui_frame *f, const struct spt_view *v, s
         return other;
     }
 
-    if (!player->playback_fetched) {
+    if (spt_problem_get(spt_problem_screen, nullptr)) {
+        playback_wrapped(f, spt_ui_unknown(v), inner);
+    } else if (!player->playback_fetched) {
         // still waiting for the first playback: a spinner
         static const char *const frames[] = {"\xE2\xA0\x8B", "\xE2\xA0\x99", "\xE2\xA0\xB9", "\xE2\xA0\xB8",
                                              "\xE2\xA0\xBC", "\xE2\xA0\xB4", "\xE2\xA0\xA6", "\xE2\xA0\xA7",

@@ -66,8 +66,11 @@ void spt_relay_answer_drop(struct spt_relay_answer *answer);
 STATUS enum status spt_relay_send(struct spt_relay *r, str method, str path, const str *json,
                                   struct spt_relay_answer *out, struct error *err);
 
+// How the error of a request begins that the session was sent and gave no answer to.
+#define SPT_RELAY_UNANSWERED "no answer from the session: "
+
 // The session's own endpoints. Each fails with the session's reason when it answers 502, or with
-// "the relay answered <status>: <body>" for any other failure.
+// "the music session answered <status>: <body>" for any other failure.
 
 // A track's synced lyrics, by its id: none set when the track has none.
 struct spt_lyrics;
