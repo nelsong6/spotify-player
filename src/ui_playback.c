@@ -24,7 +24,7 @@ static const struct spt_track *playback_find(const struct spt_track *tracks, siz
 
 str spt_ui_unknown(const struct spt_view *v) {
     if (spt_problem_get(spt_problem_screen, nullptr)) {
-        return STR("The music session can't be reached, so what plays isn't known here. It comes back by itself.");
+        return STR("What plays isn't known here just now: the line above says why.");
     }
     return v->state->player.playback_fetched ? STR("") : STR("Loading...");
 }
