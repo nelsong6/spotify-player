@@ -32,6 +32,7 @@ struct spt_saving {
     bool written;
     bool was_open, was_mouse_to_terminal;
     const struct spt_theme *was_theme;
+    struct buf was_undone;
     bool failed; // a write that failed, said once
 };
 
@@ -40,12 +41,9 @@ struct spt_saving {
 // state as it is, open.
 STATUS enum status spt_saving_open(struct spt_saving *s, str path, bool restore, struct spt_state *state,
                                    struct allocator *a, struct error *err);
-// Writes the state, when it changed since the last write (the stopping spot after an event). A
-// failure is logged once.
+// Writes the state, when it changed since the last write (the stopping spot after an event, and before each turn);
+// nothing once the save is lent to a new build. A failure is logged once.
 void spt_saving_write(struct spt_saving *s, struct spt_state *state);
-// Keeps what didn't go through any more as spt closed, for the next window to say; nothing when it is empty, or when
-// the save is lent to a new build, which has read it.
-void spt_saving_undone(struct spt_saving *s, str undone, struct spt_state *state);
 // A clean end: the pages reach the disk now, and the file is let go. Closing a closed one does
 // nothing.
 void spt_saving_close(struct spt_saving *s);

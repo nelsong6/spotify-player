@@ -217,7 +217,6 @@ void spt_client_init_at(struct spt_client *c, struct spt_state *state, str base,
     spt_relay_init(&c->relay, base, a);
     c->web = (struct spt_web){.relay = &c->relay, .a = a};
     c->changed = retry_ready_new();
-    buf_init(&c->undone, a);
 }
 
 void spt_client_init(struct spt_client *c, struct spt_state *state, struct allocator *a) {
@@ -232,7 +231,6 @@ void spt_client_drop(struct spt_client *c) {
     spt_client_stop(c);
     spt_relay_drop(&c->relay);
     retry_ready_free(c->changed);
-    buf_drop(&c->undone);
     *c = (struct spt_client){0};
 }
 
@@ -1419,6 +1417,16 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
 
 // --- The request loop ----------------------------------------------------------------------------------
 
+// One of the changes named action is over (their words outlive them: spt_client_request_action's are literals).
+static void client_change_done(struct spt_state *s, str action) {
+    spt_state_lock(s);
+    size_t at = 0;
+    while (at < s->changes.len && !str_eq(s->changes.items[at], action)) at++;
+    for (size_t i = at + 1; i < s->changes.len; i++) s->changes.items[i - 1] = s->changes.items[i];
+    if (at < s->changes.len) s->changes.len--;
+    spt_state_unlock(s);
+}
+
 static void client_work(void *arg) {
     struct spt_client *c = arg;
     struct spt_client_request *r = nullptr;
@@ -1452,12 +1460,7 @@ static void client_work(void *arg) {
         buf_drop(&reason);
         buf_drop(&key);
         if (client_changes(r->kind)) {
-            if (failed && atomic_load(&c->stopping)) { // no window is left to say it
-                spt_state_lock(s);
-                if (c->undone.len > 0) buf_put(&c->undone, STR(", "));
-                buf_put(&c->undone, action);
-                spt_state_unlock(s);
-            }
+            if (!failed || !atomic_load(&c->stopping)) client_change_done(s, action); // else no window is left to say it
             atomic_fetch_sub(&c->changing, 1);
             retry_ready_tell(c->changed);
         }
@@ -1491,10 +1494,19 @@ void spt_client_send(struct spt_client *c, struct spt_client_request *r) {
     struct buf key;
     buf_init(&key, c->a);
     const bool loads = client_load_key(owned, &key);
-    if (changes) atomic_fetch_add(&c->changing, 1);
+    const str action = spt_client_request_action(owned);
+    if (changes) {
+        atomic_fetch_add(&c->changing, 1);
+        spt_state_lock(c->state);
+        strs_push(&c->state->changes, action);
+        spt_state_unlock(c->state);
+    }
     if (loads) spt_loads_asked(&c->state->loads, buf_str(&key));
     if (c->queue == nullptr || !platform_queue_send(c->queue, (void *)&owned)) {
-        if (changes) atomic_fetch_sub(&c->changing, 1);
+        if (changes) {
+            atomic_fetch_sub(&c->changing, 1);
+            client_change_done(c->state, action);
+        }
         if (loads) spt_loads_answered(&c->state->loads, buf_str(&key), STR(""), client_now());
         decl_drop(&spt_client_request_decl, owned);
         alloc_c_free(c->a, owned, ALLOC_SITE);

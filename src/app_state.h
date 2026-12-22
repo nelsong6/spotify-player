@@ -33,6 +33,9 @@ struct spt_state {
     struct spt_session_state session;
     struct spt_request_tracker requests;
     struct spt_loads loads; // what the pages wait for, under a lock of its own
+    // What he asked for that changes something and isn't done ("add to the playlist"), and what of it failed as spt
+    // closed: the save has it, and the next window names what it finds there.
+    struct strs changes;
     struct spt_state_hooks hooks;
     bool screen_came; // the session's screen has been shown here
 };

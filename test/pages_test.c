@@ -135,7 +135,7 @@ static void a_song_that_is_there_stays(void) {
     CHECK(spt_client_start(&client, 1, &err) == status_ok);
     spt_client_send(&client, &r);
     spt_client_stop(&client);
-    CHECK(str_eq(buf_str(&client.undone), STR("add to the playlist")));
+    CHECK(state.changes.len == 1 && str_eq(state.changes.items[0], STR("add to the playlist")));
     state_down();
 }
 
