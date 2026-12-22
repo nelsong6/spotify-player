@@ -26,6 +26,23 @@ static void page_say(struct tui_frame *f, str s, struct tui_style style, struct 
     tui_paragraph_render(&p, rect, f->buffer);
 }
 
+// What a page with nothing to show says, wrapped in rect: why its load failed, or that it is under way.
+static void page_awaited(struct tui_frame *f, const struct spt_view *v, str key, str loading, struct tui_rect rect) {
+    struct allocator *a = &f->arena->base;
+    struct buf why;
+    buf_init(&why, a);
+    const bool failed = spt_loads_failed(&v->state->loads, key, &why);
+    struct tui_text text;
+    tui_text_raw(&text, a,
+                 failed ? tui_arena_format(f->arena, "Couldn't load this: %.*s. It is tried again every half minute.",
+                                           (int)why.len, why.ptr)
+                        : loading);
+    struct tui_paragraph p = tui_paragraph(&text);
+    p.has_wrap = true;
+    p.trim = true;
+    tui_paragraph_render(&p, rect, f->buffer);
+}
+
 // The search popup's query in lower case, as filtered_items_from_query takes it.
 static str page_query(struct tui_frame *f, const struct spt_view *v) {
     struct buf lower;
@@ -402,7 +419,11 @@ static void page_context(struct tui_frame *f, const struct spt_view *v, bool act
     spt_context_page_title(&cv->context_page_type, &title);
     rect = spt_ui_block(f, v, buf_str(&title), TUI_BORDER_ALL, rect);
     if (!cv->id.some) {
-        page_say(f, STR("Cannot determine the current page's context"), tui_style(), rect);
+        page_say(f,
+                 spt_player_currently_playing(&v->state->player) == nullptr
+                     ? STR("Nothing is playing")
+                     : STR("What plays comes from no playlist, album, artist or show"),
+                 tui_style(), rect);
         return;
     }
     struct buf uri;
@@ -410,7 +431,7 @@ static void page_context(struct tui_frame *f, const struct spt_view *v, bool act
     spt_context_id_uri(&uri, &cv->id.value);
     const struct spt_context *c = spt_cache_get(&data->caches.context, buf_str(&uri), v->mono_ms);
     if (c == nullptr) {
-        page_say(f, page_loading_text(f, &cv->id.value), tui_style(), rect);
+        page_awaited(f, v, buf_str(&uri), page_loading_text(f, &cv->id.value), rect);
         return;
     }
 
@@ -536,7 +557,15 @@ static void page_search(struct tui_frame *f, const struct spt_view *v, bool acti
     rect = spt_ui_block(f, v, STR("Search"), TUI_BORDER_ALL, rect);
     str status = {0};
     if (entry != nullptr && entry->state == spt_search_loading) status = STR("Loading...");
-    if (entry != nullptr && entry->state == spt_search_failed) status = STR("Search failed");
+    if (entry != nullptr && entry->state == spt_search_failed) {
+        struct buf key, why;
+        buf_init(&key, a);
+        buf_init(&why, a);
+        buf_format(&key, SPT_LOAD_SEARCH "%.*s", (int)query.len, query.ptr);
+        (void)spt_loads_failed(&v->state->loads, buf_str(&key), &why);
+        status = tui_arena_format(f->arena, "Search failed%s%.*s. It is tried again every half minute.",
+                                  why.len > 0 ? ": " : "", (int)why.len, why.ptr);
+    }
 
     // the query's line, with a rule under it while a status shows
     struct tui_rect parts[3];
@@ -545,11 +574,12 @@ static void page_search(struct tui_frame *f, const struct spt_view *v, bool acti
     rect = parts[1];
     spt_ui_line_input(f, &sv->line_input, active && focus == spt_search_focus_input, input);
     if (status.len > 0) {
-        TUI_SPLIT(a, rect, tui_vertical, parts, TUI_FILL(1), TUI_LENGTH(1), TUI_FILL(1));
+        TUI_SPLIT(a, rect, tui_vertical, parts, TUI_FILL(1), TUI_LENGTH(3), TUI_FILL(1));
         struct tui_text text;
         tui_text_raw(&text, a, status);
         struct tui_paragraph p = tui_paragraph(&text);
         p.alignment = tui_align_center;
+        p.has_wrap = true;
         tui_paragraph_render(&p, parts[1], f->buffer);
         return;
     }
@@ -590,6 +620,12 @@ static void page_search(struct tui_frame *f, const struct spt_view *v, bool acti
 }
 
 // --- The library and browse pages --------------------------------------------------------------------
+
+// An empty part of the library: still loading, why it isn't here, or that there is none of it.
+void spt_ui_empty(struct tui_frame *f, const struct spt_view *v, size_t count, str key, str none, struct tui_rect rect) {
+    if (count > 0) return;
+    page_awaited(f, v, key, spt_loads_awaited(&v->state->loads, key) ? STR("Loading...") : none, rect);
+}
 
 static void page_library(struct tui_frame *f, const struct spt_view *v, bool active, struct tui_rect rect,
                          struct spt_library_page *lp) {
@@ -671,6 +707,10 @@ static void page_library(struct tui_frame *f, const struct spt_view *v, bool act
                 &lp->saved_album_list);
     spt_ui_list(f, v, artists, n_artists, active && focus == spt_library_focus_followed_artists, artist_rect,
                 &lp->followed_artist_list);
+    spt_ui_empty(f, v, data->playlists.len, STR(SPT_LOAD_PLAYLISTS), STR("No playlists"), playlist_rect);
+    spt_ui_empty(f, v, data->saved_albums.len, STR(SPT_LOAD_ALBUMS), STR("No saved albums"), album_rect);
+    spt_ui_empty(f, v, data->followed_artists.len, STR(SPT_LOAD_ARTISTS), STR("No followed artists"),
+                       artist_rect);
 }
 
 static void page_browse(struct tui_frame *f, const struct spt_view *v, bool active, struct tui_rect rect,
@@ -681,7 +721,7 @@ static void page_browse(struct tui_frame *f, const struct spt_view *v, bool acti
     if (bp->category_list.some) {
         rect = spt_ui_block(f, v, STR("Categories"), TUI_BORDER_ALL, rect);
         if (!browse->categories.some) {
-            page_say(f, STR("Loading..."), tui_style(), rect);
+            page_awaited(f, v, STR(SPT_LOAD_CATEGORIES), STR("Loading..."), rect);
             return;
         }
         size_t len = browse->categories.value.len;
@@ -706,7 +746,9 @@ static void page_browse(struct tui_frame *f, const struct spt_view *v, bool acti
         }
     }
     if (playlists == nullptr) {
-        page_say(f, STR("Loading..."), tui_style(), rect);
+        str id = buf_str(&cp->category.id);
+        page_awaited(f, v, tui_arena_format(f->arena, SPT_LOAD_CATEGORY "%.*s", (int)id.len, id.ptr),
+                     STR("Loading..."), rect);
         return;
     }
     size_t len = playlists->items.len;
@@ -733,16 +775,16 @@ static void page_lyrics(struct tui_frame *f, const struct spt_view *v, struct tu
     TUI_SPLIT(a, rect, tui_vertical, parts, TUI_LENGTH(2), TUI_FILL(0));
     int64_t progress = 0;
     if (!spt_player_progress_ms(&v->state->player, v->mono_ms, &progress)) {
-        page_say(f, STR("No playback available"), tui_style(), rect);
+        page_say(f, STR("Nothing is playing"), tui_style(), rect);
         return;
     }
     const struct spt_lyrics *lyrics = spt_cache_get(&v->state->data.caches.lyrics, buf_str(&lv->track_uri), v->mono_ms);
     if (lyrics == nullptr) {
-        page_say(f, STR("Loading..."), tui_style(), rect);
+        page_awaited(f, v, buf_str(&lv->track_uri), STR("Loading..."), rect);
         return;
     }
     if (lyrics->none) {
-        page_say(f, STR("Lyrics not found"), tui_style(), rect);
+        page_say(f, STR("This song has no lyrics on Spotify"), tui_style(), rect);
         return;
     }
     str track = page_bidi(f, buf_str(&lv->track)), artists = page_bidi(f, buf_str(&lv->artists));
@@ -844,10 +886,13 @@ static void page_command_help(struct tui_frame *f, const struct spt_view *v, str
 static void page_queue(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect, size_t *scroll) {
     struct allocator *a = &f->arena->base;
     const struct spt_player_state *player = &v->state->player;
-    if (!player->has_queue) return;
-    const struct spt_queue *q = &player->queue;
-    size_t offset = page_scroll(scroll, q->len);
     rect = spt_ui_block(f, v, STR("Queue"), TUI_BORDER_ALL, rect);
+    const struct spt_queue *q = &player->queue;
+    if (!player->has_queue || q->len == 0) {
+        page_say(f, STR("Nothing is queued"), tui_style(), rect);
+        return;
+    }
+    size_t offset = page_scroll(scroll, q->len);
     size_t n = q->len > offset ? q->len - offset : 0;
     struct tui_row *rows = n > 0 ? ALLOC(a, struct tui_row, n) : nullptr;
     for (size_t i = 0; i < n; i++) {

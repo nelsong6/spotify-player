@@ -54,13 +54,19 @@ void spt_relay_init(struct spt_relay *r, str base, struct allocator *a) {
     // one try a send, bounded by the 3-minute wait for the session's answer: spt_relay_send says
     // what is tried again
     r->http = netclient_client_new(&(struct netclient_options){.headers_ms = RELAY_TIMEOUT_MS, .no_retry = true});
+    r->cancel = netclient_cancel_new();
     buf_init(&r->base, a);
     buf_put(&r->base, base);
     buf_init(&r->key, a);
     platform_mutex_init(&r->lock);
 }
 
+void spt_relay_stop(struct spt_relay *r) {
+    netclient_cancel_cancel(r->cancel);
+}
+
 void spt_relay_drop(struct spt_relay *r) {
+    netclient_cancel_unref(r->cancel);
     netclient_client_free(r->http);
     buf_drop(&r->base);
     buf_drop(&r->key);
@@ -173,7 +179,7 @@ STATUS static enum status relay_send_once(struct spt_relay *r, const struct netc
                                     .limit_ms = r->reconnect_ms,
                                     .first_pause_ms = r->reconnect_interval_ms,
                                     .steady = true};
-    return retry_run(&plan, nullptr, relay_try_once, &t, err);
+    return retry_run(&plan, netclient_cancel_stop(r->cancel), relay_try_once, &t, err);
 }
 
 STATUS enum status spt_relay_send(struct spt_relay *r, str method, str path, const str *json,
@@ -190,6 +196,7 @@ STATUS enum status spt_relay_send(struct spt_relay *r, str method, str path, con
         .has_body = json != nullptr || post_like,
         .body = json != nullptr ? *json : (str){0},
         .replay = netclient_replay_never,
+        .cancel = r->cancel,
     };
     struct buf key;
     buf_init(&key, r->a);

@@ -37,6 +37,7 @@ static const char *reason(int status) {
     case 200: return "OK";
     case 204: return "No Content";
     case 401: return "Unauthorized";
+    case 403: return "Forbidden";
     case 404: return "Not Found";
     case 429: return "Too Many Requests";
     case 500: return "Internal Server Error";

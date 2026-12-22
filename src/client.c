@@ -17,6 +17,8 @@ DECL_DESCRIBE(spt_client_request, SPT_CLIENT_REQUEST_FIELDS);
 
 // How long a failed command stays on screen.
 #define CLIENT_COMMAND_FAILURE_SHOWN_MS ((uint64_t)15 * 1000)
+// How long an end waits for what was asked for last to go through.
+#define CLIENT_LAST_CHANGES_MS ((uint64_t)2 * 1000)
 // How soon a context page asks again for data it still lacks.
 #define CLIENT_CONTEXT_REFRESH_THROTTLE_MS ((uint64_t)5 * 1000)
 
@@ -68,9 +70,83 @@ str spt_client_request_action(const struct spt_client_request *r) {
     return STR("play");
 }
 
+// Whether the request changes something, on Spotify or in the session, rather than reading it.
+static bool client_changes(enum spt_client_request_kind kind) {
+    switch (kind) {
+    case spt_request_player:
+    case spt_request_mute_pc:
+    case spt_request_start_random_track_radio:
+    case spt_request_add_playable_to_queue:
+    case spt_request_add_album_to_queue:
+    case spt_request_add_playable_to_playlist:
+    case spt_request_delete_track_from_playlist:
+    case spt_request_reorder_playlist_items:
+    case spt_request_add_to_library:
+    case spt_request_delete_from_library:
+    case spt_request_create_playlist: return true;
+    case spt_request_get_current_user:
+    case spt_request_get_browse_categories:
+    case spt_request_get_browse_category_playlists:
+    case spt_request_refresh_library:
+    case spt_request_get_user_playlists:
+    case spt_request_get_user_saved_albums:
+    case spt_request_get_user_saved_shows:
+    case spt_request_get_user_followed_artists:
+    case spt_request_get_context:
+    case spt_request_get_current_playback:
+    case spt_request_follow_session_playback:
+    case spt_request_search:
+    case spt_request_get_current_user_queue:
+    case spt_request_get_lyrics:
+    case spt_request_show_saved_radio: return false;
+    }
+    return false;
+}
+
+// What the request loads, as a page asks after it (loads.h), appended to out; false for one no page waits on.
+static bool client_load_key(const struct spt_client_request *r, struct buf *out) {
+    switch (r->kind) {
+    case spt_request_get_browse_categories: buf_put(out, STR(SPT_LOAD_CATEGORIES)); return true;
+    case spt_request_get_browse_category_playlists:
+        buf_put(out, STR(SPT_LOAD_CATEGORY));
+        if (r->category.some) buf_put(out, buf_str(&r->category.value.id));
+        return true;
+    case spt_request_get_user_playlists: buf_put(out, STR(SPT_LOAD_PLAYLISTS)); return true;
+    case spt_request_get_user_saved_albums: buf_put(out, STR(SPT_LOAD_ALBUMS)); return true;
+    case spt_request_get_user_followed_artists: buf_put(out, STR(SPT_LOAD_ARTISTS)); return true;
+    case spt_request_get_context:
+        if (r->context.some) spt_context_id_uri(out, &r->context.value);
+        return r->context.some;
+    case spt_request_search:
+        buf_put(out, STR(SPT_LOAD_SEARCH));
+        buf_put(out, buf_str(&r->text));
+        return true;
+    case spt_request_get_lyrics: spt_id_uri(out, spt_id_track, buf_str(&r->id)); return true;
+    case spt_request_show_saved_radio: buf_put(out, STR(SPT_LOAD_SAVED_RADIO)); return true;
+    case spt_request_player:
+    case spt_request_mute_pc:
+    case spt_request_start_random_track_radio:
+    case spt_request_add_playable_to_queue:
+    case spt_request_add_album_to_queue:
+    case spt_request_add_playable_to_playlist:
+    case spt_request_delete_track_from_playlist:
+    case spt_request_reorder_playlist_items:
+    case spt_request_add_to_library:
+    case spt_request_delete_from_library:
+    case spt_request_create_playlist:
+    case spt_request_get_current_user:
+    case spt_request_refresh_library:
+    case spt_request_get_user_saved_shows:
+    case spt_request_get_current_playback:
+    case spt_request_follow_session_playback:
+    case spt_request_get_current_user_queue: return false;
+    }
+    return false;
+}
+
 // The innermost cause of an error, as problem::reason shows it: the contexts the client and
 // rspotify put before it left out.
-static str client_reason(const struct error *err) {
+static str client_cause(const struct error *err) {
     static const char *const contexts[] = {
         "http error: request: ",
         "http error: ",
@@ -94,6 +170,45 @@ static str client_reason(const struct error *err) {
     return reason;
 }
 
+// An answer of Spotify's that isn't a success ("status code 403 Forbidden: Restriction violated"), in words.
+static void client_refusal(struct buf *out, str status) {
+    int code = 0;
+    size_t at = 0;
+    for (; at < status.len && status.ptr[at] >= '0' && status.ptr[at] <= '9'; at++) {
+        code = code * 10 + (status.ptr[at] - '0');
+    }
+    // Spotify's own words, when it gave any, tell a song it won't play from a skip it doesn't allow
+    size_t colon = str_find(status, STR(": "));
+    str said = colon < status.len ? str_slice(status, colon + 2, status.len - colon - 2) : (str){0};
+    if (code == 401) buf_put(out, STR("the music session's Spotify sign-in isn't taken"));
+    else if (code == 403) buf_put(out, STR("Spotify doesn't allow it"));
+    else if (code == 404) buf_put(out, STR("Spotify doesn't find it"));
+    else if (code == 429) buf_put(out, STR("Spotify has asked the house to wait before it asks for more"));
+    else if (code >= 500) buf_put(out, STR("Spotify, or the way to it, has trouble of its own"));
+    else buf_put(out, STR("Spotify refused it"));
+    if (said.len > 0) buf_format(out, ": %.*s", (int)said.len, said.ptr);
+    buf_format(out, " (%d)", code);
+}
+
+// Why a request failed, as the screen says it, appended to out: the log has the error itself.
+static void client_reason(const struct error *err, struct buf *out) {
+    str cause = client_cause(err);
+    const str status = STR("status code ");
+    if (str_starts_with(cause, status)) {
+        client_refusal(out, str_slice(cause, status.len, cause.len - status.len));
+    } else if (str_starts_with(cause, STR("gave up on the session"))) {
+        buf_put(out, STR("the music session can't be reached"));
+    } else if (str_starts_with(cause, STR("read the relay's key"))) {
+        buf_put(out, STR("ix has no key to the music session yet"));
+    } else if (str_eq(cause, STR("no playback found"))) {
+        buf_put(out, STR("nothing is playing"));
+    } else if (str_eq(cause, STR("no Spotify device to play on"))) {
+        buf_put(out, STR("Spotify doesn't see the music session just now"));
+    } else {
+        buf_put(out, cause);
+    }
+}
+
 // --- The client --------------------------------------------------------------------------------------
 
 void spt_client_init_at(struct spt_client *c, struct spt_state *state, str base, struct allocator *a) {
@@ -101,6 +216,7 @@ void spt_client_init_at(struct spt_client *c, struct spt_state *state, str base,
     *c = (struct spt_client){.a = a, .state = state, .last_get_context_ms = platform_timer_ms()};
     spt_relay_init(&c->relay, base, a);
     c->web = (struct spt_web){.relay = &c->relay, .a = a};
+    c->changed = retry_ready_new();
 }
 
 void spt_client_init(struct spt_client *c, struct spt_state *state, struct allocator *a) {
@@ -114,6 +230,7 @@ void spt_client_init(struct spt_client *c, struct spt_state *state, struct alloc
 void spt_client_drop(struct spt_client *c) {
     spt_client_stop(c);
     spt_relay_drop(&c->relay);
+    retry_ready_free(c->changed);
     *c = (struct spt_client){0};
 }
 
@@ -522,14 +639,12 @@ STATUS static enum status client_new_playback(struct spt_client *c, struct error
 
 // --- The library ---------------------------------------------------------------------------------------
 
-STATUS static enum status client_store(struct spt_client *c, enum spt_file_cache key, const char *what,
-                                       struct error *err) {
+// The part of the library just loaded, copied to disk for the next start. It is shown all the same when that fails.
+static void client_store(struct spt_client *c, enum spt_file_cache key, const char *what) {
     struct error why;
-    if (spt_user_data_store(&c->state->data.user_data, key, client_cache_folder(c), &why) == status_ok) {
-        return status_ok;
+    if (spt_user_data_store(&c->state->data.user_data, key, client_cache_folder(c), &why) != status_ok) {
+        spt_log(spt_log_warn, "The user's %s weren't stored into the cache folder: %s", what, why.text);
     }
-    error_set(err, "store user's %s into the cache folder: %s", what, why.text);
-    return status_failed;
 }
 
 // Swaps two lists of the same items (every list is a decl_list_layout).
@@ -568,10 +683,10 @@ STATUS static enum status client_playlists(struct spt_client *c, struct error *e
             playlists.items.items[i] = (struct spt_playlist){0};
         }
     }
-    enum status result = client_store(c, spt_file_cache_playlists, "playlists", err);
+    client_store(c, spt_file_cache_playlists, "playlists");
     spt_state_unlock(s);
     decl_drop(&spt_playlist_list_decl, &playlists);
-    return result;
+    return status_ok;
 }
 
 STATUS static enum status client_followed_artists(struct spt_client *c, struct error *err) {
@@ -579,9 +694,9 @@ STATUS static enum status client_followed_artists(struct spt_client *c, struct e
     if (spt_web_followed_artists(&c->web, &artists, err) != status_ok) return status_failed;
     spt_state_lock(c->state);
     CLIENT_REPLACE_LIST(spt_artist_list, c->state->data.user_data.followed_artists, artists);
-    enum status result = client_store(c, spt_file_cache_followed_artists, "followed artists", err);
+    client_store(c, spt_file_cache_followed_artists, "followed artists");
     spt_state_unlock(c->state);
-    return result;
+    return status_ok;
 }
 
 STATUS static enum status client_saved_albums(struct spt_client *c, struct error *err) {
@@ -589,9 +704,9 @@ STATUS static enum status client_saved_albums(struct spt_client *c, struct error
     if (spt_web_saved_albums(&c->web, &albums, err) != status_ok) return status_failed;
     spt_state_lock(c->state);
     CLIENT_REPLACE_LIST(spt_album_list, c->state->data.user_data.saved_albums, albums);
-    enum status result = client_store(c, spt_file_cache_saved_albums, "saved albums", err);
+    client_store(c, spt_file_cache_saved_albums, "saved albums");
     spt_state_unlock(c->state);
-    return result;
+    return status_ok;
 }
 
 STATUS static enum status client_saved_shows(struct spt_client *c, struct error *err) {
@@ -599,9 +714,9 @@ STATUS static enum status client_saved_shows(struct spt_client *c, struct error 
     if (spt_web_saved_shows(&c->web, &shows, err) != status_ok) return status_failed;
     spt_state_lock(c->state);
     CLIENT_REPLACE_LIST(spt_show_list, c->state->data.user_data.saved_shows, shows);
-    enum status result = client_store(c, spt_file_cache_saved_shows, "saved shows", err);
+    client_store(c, spt_file_cache_saved_shows, "saved shows");
     spt_state_unlock(c->state);
-    return result;
+    return status_ok;
 }
 
 // The liked tracks, kept in the user data and its file as well as returned.
@@ -612,10 +727,9 @@ STATUS static enum status client_liked_tracks(struct spt_client *c, struct spt_t
     decl_drop(&spt_saved_tracks_decl, &s->data.user_data.saved_tracks);
     s->data.user_data.saved_tracks = (struct spt_saved_tracks){0};
     for (size_t i = 0; i < tracks->items.len; i++) spt_user_data_save_track(&s->data.user_data, &tracks->items.items[i]);
-    enum status result = client_store(c, spt_file_cache_saved_tracks, "saved tracks", err);
+    client_store(c, spt_file_cache_saved_tracks, "saved tracks");
     spt_state_unlock(s);
-    if (result != status_ok) decl_drop(&spt_track_list_decl, tracks);
-    return result;
+    return status_ok;
 }
 
 // --- Contexts and radios ---------------------------------------------------------------------------
@@ -781,11 +895,18 @@ STATUS static enum status client_track_radio(struct spt_client *c, struct spt_tr
     buf_init(&seed_name, c->a);
     spt_id_uri(&seed_uri, spt_id_track, buf_str(&seed->id.id));
     buf_put(&seed_name, buf_str(&seed->name));
+    // its page waits for the tracks asked for here, and says so if they don't come
+    struct buf key, why;
+    buf_init(&key, c->a);
+    buf_init(&why, c->a);
+    buf_format(&key, "radio:%.*s", (int)seed_uri.len, seed_uri.ptr);
+    spt_loads_asked(&s->loads, buf_str(&key));
     spt_state_lock(s);
     client_open_radio_page(s, buf_str(&seed_uri), buf_str(&seed_name));
     spt_state_unlock(s);
     struct spt_track_list tracks;
     enum status result = spt_web_radio_tracks(&c->web, buf_str(&seed_uri), &tracks, err);
+    if (result != status_ok) client_reason(err, &why);
     if (result == status_ok) {
         struct spt_player_request start = {.kind = spt_player_start_playback, .start = {.some = true}};
         start.start.value.is_uris = true;
@@ -801,6 +922,7 @@ STATUS static enum status client_track_radio(struct spt_client *c, struct spt_tr
         struct spt_playback_metadata playback = {0};
         if (has) client_metadata_copy(&s->player.buffered, &playback, c->a);
         spt_state_unlock(s);
+        spt_loads_answered(&s->loads, buf_str(&key), STR(""), client_now());
         result = spt_client_handle_player(c, &start, &has, &playback, err);
         if (result == status_ok) {
             spt_state_lock(s);
@@ -814,7 +936,11 @@ STATUS static enum status client_track_radio(struct spt_client *c, struct spt_tr
         }
         decl_drop(&spt_player_request_decl, &start);
         decl_drop(&spt_track_list_decl, &tracks);
+    } else {
+        spt_loads_answered(&s->loads, buf_str(&key), buf_str(&why), client_now());
     }
+    buf_drop(&why);
+    buf_drop(&key);
     buf_drop(&seed_uri);
     buf_drop(&seed_name);
     return result;
@@ -1037,17 +1163,26 @@ STATUS static enum status client_delete_from_library(struct spt_client *c, const
         buf_drop(&uri);
         return result;
     }
-    // the others leave the library before Spotify is asked, as the Rust's do
+    // each leaves the list here once Spotify has let it go, so a failure loses nothing from sight
+    if (id->album.some) spt_id_uri(&uri, spt_id_album, buf_str(&id->album.value.id));
+    else if (id->artist.some) spt_id_uri(&uri, spt_id_artist, buf_str(&id->artist.value.id));
+    else if (id->playlist.some) spt_id_uri(&uri, spt_id_playlist, buf_str(&id->playlist.value.id));
+    else if (id->show.some) spt_id_uri(&uri, spt_id_show, buf_str(&id->show.value.id));
+    if (uri.len == 0) {
+        error_set(err, "no item to remove");
+        result = status_failed;
+    } else {
+        result = spt_web_library_remove(&c->web, buf_str(&uri), err);
+    }
+    buf_drop(&uri);
+    if (result != status_ok) return result;
     spt_state_lock(s);
     if (id->album.some) {
-        spt_id_uri(&uri, spt_id_album, buf_str(&id->album.value.id));
         CLIENT_REMOVE_ID(data->saved_albums, spt_album, buf_str(&id->album.value.id));
     } else if (id->artist.some) {
-        spt_id_uri(&uri, spt_id_artist, buf_str(&id->artist.value.id));
         CLIENT_REMOVE_ID(data->followed_artists, spt_artist, buf_str(&id->artist.value.id));
     } else if (id->playlist.some) {
         str playlist_id = buf_str(&id->playlist.value.id);
-        spt_id_uri(&uri, spt_id_playlist, playlist_id);
         size_t kept = 0;
         for (size_t i = 0; i < data->playlists.len; i++) {
             struct spt_playlist_folder_item *item = &data->playlists.items[i];
@@ -1059,18 +1194,10 @@ STATUS static enum status client_delete_from_library(struct spt_client *c, const
         }
         data->playlists.len = kept;
     } else if (id->show.some) {
-        spt_id_uri(&uri, spt_id_show, buf_str(&id->show.value.id));
         CLIENT_REMOVE_ID(data->saved_shows, spt_show, buf_str(&id->show.value.id));
     }
     spt_state_unlock(s);
-    if (uri.len == 0) {
-        error_set(err, "no item to remove");
-        result = status_failed;
-    } else {
-        result = spt_web_library_remove(&c->web, buf_str(&uri), err);
-    }
-    buf_drop(&uri);
-    return result;
+    return status_ok;
 }
 
 STATUS static enum status client_create_playlist(struct spt_client *c, const struct spt_client_request *r,
@@ -1230,6 +1357,11 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
         if (result == status_ok) result = client_followed_artists(c, err);
         if (result == status_ok) result = client_saved_albums(c, err);
         if (result == status_ok) result = client_saved_shows(c, err);
+        if (result == status_ok) {
+            spt_loads_answered(&s->loads, STR(SPT_LOAD_PLAYLISTS), STR(""), client_now());
+            spt_loads_answered(&s->loads, STR(SPT_LOAD_ARTISTS), STR(""), client_now());
+            spt_loads_answered(&s->loads, STR(SPT_LOAD_ALBUMS), STR(""), client_now());
+        }
         break;
     }
     case spt_request_get_user_playlists: result = client_playlists(c, err); break;
@@ -1295,16 +1427,26 @@ static void client_work(void *arg) {
         buf_drop(&debug);
         struct error err;
         bool failed = spt_client_handle(c, r, &err) != status_ok;
+        struct buf key, reason;
+        buf_init(&key, c->a);
+        buf_init(&reason, c->a);
+        if (failed) client_reason(&err, &reason);
+        if (client_load_key(r, &key)) spt_loads_answered(&s->loads, buf_str(&key), buf_str(&reason), client_now());
         if (failed) {
             spt_log(spt_log_error, "Failed to handle client request: %s", err.text);
             if (action.len > 0) {
-                str reason = client_reason(&err);
                 struct buf text;
                 buf_init(&text, c->a);
                 buf_format(&text, "Couldn't %.*s: %.*s", (int)action.len, action.ptr, (int)reason.len, reason.ptr);
                 spt_problem_show_for(spt_problem_command, buf_str(&text), CLIENT_COMMAND_FAILURE_SHOWN_MS);
                 buf_drop(&text);
             }
+        }
+        buf_drop(&reason);
+        buf_drop(&key);
+        if (client_changes(r->kind)) {
+            atomic_fetch_sub(&c->changing, 1);
+            retry_ready_tell(c->changed);
         }
         spt_state_lock(s);
         spt_request_finish(&s->requests, id, failed, failed ? str_from(err.text) : (str){0});
@@ -1331,15 +1473,37 @@ void spt_client_send(struct spt_client *c, struct spt_client_request *r) {
     struct spt_client_request *owned = alloc_c_malloc(c->a, sizeof *owned, ALLOC_SITE);
     *owned = *r;
     *r = (struct spt_client_request){0};
+    // counted before it goes, since a worker may be done with it at once
+    const bool changes = client_changes(owned->kind);
+    struct buf key;
+    buf_init(&key, c->a);
+    const bool loads = client_load_key(owned, &key);
+    if (changes) atomic_fetch_add(&c->changing, 1);
+    if (loads) spt_loads_asked(&c->state->loads, buf_str(&key));
     if (c->queue == nullptr || !platform_queue_send(c->queue, (void *)&owned)) {
+        if (changes) atomic_fetch_sub(&c->changing, 1);
+        if (loads) spt_loads_answered(&c->state->loads, buf_str(&key), STR(""), client_now());
         decl_drop(&spt_client_request_decl, owned);
         alloc_c_free(c->a, owned, ALLOC_SITE);
     }
+    buf_drop(&key);
+}
+
+// Whether everything he asked for last is done.
+static bool client_changes_done(void *context) {
+    struct spt_client *c = context;
+    return atomic_load(&c->changing) == 0;
 }
 
 void spt_client_stop(struct spt_client *c) {
     if (c->queue == nullptr) return;
     platform_queue_close(c->queue);
+    struct error late;
+    if (retry_ready_wait(c->changed, STR("what was asked for last"), CLIENT_LAST_CHANGES_MS, nullptr,
+                         client_changes_done, c, &late) != status_ok) {
+        spt_log(spt_log_warn, "spt ends with the session still to answer: %s", late.text);
+    }
+    spt_relay_stop(&c->relay);
     for (size_t i = 0; i < c->worker_count; i++) platform_thread_join(c->workers[i]);
     if (c->workers != nullptr) alloc_c_free(c->a, (void *)c->workers, ALLOC_SITE);
     platform_queue_unref(c->queue);
@@ -1369,6 +1533,70 @@ static void client_restore_radio_tracks(struct spt_state *s, str uri, uint64_t n
     buf_put(&context.desc, buf_str(&saved->radio.value.kind));
     spt_cache_insert(&s->data.caches.context, uri, &context, SPT_TTL_MS, now_ms);
     decl_drop(&spt_context_decl, &context);
+}
+
+// The library's part asked for, the first time or once its failure is old enough.
+static void client_library_part(struct spt_client *c, enum spt_client_request_kind kind, str key, bool first,
+                                uint64_t now_ms) {
+    struct spt_loads *l = &c->state->loads;
+    if (first || (spt_loads_failed(l, key, nullptr) && spt_loads_due(l, key, now_ms))) client_send_kind(c, kind);
+}
+
+// The search page's results, when they aren't here: another PC's page or an earlier run's, their hour over, or a
+// search that failed. Under the lock.
+static bool client_search_page(struct spt_state *s, const struct spt_search_variant *v, struct spt_client_request *out,
+                               uint64_t now_ms) {
+    str query = buf_str(&v->current_query);
+    if (query.len == 0) return false;
+    struct buf key;
+    buf_init(&key, s->a);
+    buf_put(&key, STR(SPT_LOAD_SEARCH));
+    buf_put(&key, query);
+    bool send = spt_loads_due(&s->loads, buf_str(&key), now_ms) && spt_search_begin(&s->data.caches, query, now_ms);
+    buf_drop(&key);
+    if (!send) return false;
+    out->kind = spt_request_search;
+    buf_init(&out->text, s->a);
+    buf_put(&out->text, query);
+    return true;
+}
+
+// The browse page's categories, or a category's playlists, when they aren't here. Under the lock.
+static bool client_browse_page(struct spt_state *s, const struct spt_browse_page *v, struct spt_client_request *out,
+                               uint64_t now_ms) {
+    if (v->category_list.some) {
+        out->kind = spt_request_get_browse_categories;
+        return !s->data.browse.categories.some && spt_loads_due(&s->loads, STR(SPT_LOAD_CATEGORIES), now_ms);
+    }
+    if (!v->category_playlist_list.some) return false;
+    const struct spt_category *category = &v->category_playlist_list.value.category;
+    for (size_t i = 0; i < s->data.browse.category_playlists.len; i++) {
+        if (str_eq(buf_str(&s->data.browse.category_playlists.items[i].key), buf_str(&category->id))) return false;
+    }
+    struct buf key;
+    buf_init(&key, s->a);
+    buf_put(&key, STR(SPT_LOAD_CATEGORY));
+    buf_put(&key, buf_str(&category->id));
+    bool send = spt_loads_due(&s->loads, buf_str(&key), now_ms);
+    buf_drop(&key);
+    if (!send) return false;
+    out->kind = spt_request_get_browse_category_playlists;
+    out->category.some = true;
+    client_copy(&spt_category_decl, category, &out->category.value, s->a);
+    return true;
+}
+
+// The lyrics of the page's song asked for, when they aren't here. Under the lock.
+static bool client_lyrics_page(struct spt_state *s, const struct spt_lyrics_variant *v, str track_id,
+                               struct spt_client_request *out, uint64_t now_ms) {
+    str uri = buf_str(&v->track_uri);
+    if (spt_cache_get(&s->data.caches.lyrics, uri, now_ms) != nullptr || !spt_loads_due(&s->loads, uri, now_ms)) {
+        return false;
+    }
+    out->kind = spt_request_get_lyrics;
+    buf_init(&out->id, s->a);
+    buf_put(&out->id, track_id);
+    return true;
 }
 
 void spt_client_page_events(struct spt_client *c, bool settled, bool visualization_shown, uint64_t now_ms) {
@@ -1408,8 +1636,14 @@ void spt_client_page_events(struct spt_client *c, bool settled, bool visualizati
             buf_init(&uri, s->a);
             spt_context_id_uri(&uri, &v->id.value);
             bool cached = spt_cache_get(&s->data.caches.context, buf_str(&uri), now_ms) != nullptr;
+            // a radio's page while a song is picked for it isn't asked for; one of an earlier run waits for the
+            // saved radio, which may be it, before its tracks are made anew
+            bool radio = str_starts_with(buf_str(&uri), STR("radio:"));
+            bool ask = !cached && spt_loads_due(&s->loads, buf_str(&uri), now_ms) &&
+                       !str_starts_with(buf_str(&uri), STR("radio:pending:")) &&
+                       !(radio && spt_loads_awaited(&s->loads, STR(SPT_LOAD_SAVED_RADIO)));
             buf_drop(&uri);
-            if (!tracks && !cached &&
+            if (ask &&
                 (new_id ||
                  (now_ms > c->last_get_context_ms &&
                   now_ms - c->last_get_context_ms > CLIENT_CONTEXT_REFRESH_THROTTLE_MS))) {
@@ -1422,20 +1656,29 @@ void spt_client_page_events(struct spt_client *c, bool settled, bool visualizati
         }
     } else if (page->library.some) {
         // a PC starts from the library's copy on disk and refreshes it the first time the page is
-        // seen (the visualization covers it until switched off)
-        if (!c->library_loaded && settled && !visualization_shown) {
+        // seen (the visualization covers it until switched off); a part that failed is asked for again
+        if (settled && !visualization_shown) {
+            const bool first = !c->library_loaded;
             c->library_loaded = true;
             spt_state_unlock(s);
-            client_send_kind(c, spt_request_get_user_playlists);
-            client_send_kind(c, spt_request_get_user_saved_albums);
-            client_send_kind(c, spt_request_get_user_followed_artists);
+            client_library_part(c, spt_request_get_user_playlists, STR(SPT_LOAD_PLAYLISTS), first, now_ms);
+            client_library_part(c, spt_request_get_user_saved_albums, STR(SPT_LOAD_ALBUMS), first, now_ms);
+            client_library_part(c, spt_request_get_user_followed_artists, STR(SPT_LOAD_ARTISTS), first, now_ms);
             return;
         }
+    } else if (page->search.some) {
+        send = client_search_page(s, &page->search.value, &request, now_ms);
+    } else if (page->browse.some) {
+        send = client_browse_page(s, &page->browse.value.state, &request, now_ms);
     } else if (page->lyrics.some) {
         struct spt_lyrics_variant *v = &page->lyrics.value;
         const struct spt_playable *item = spt_player_currently_playing(&s->player);
-        if (item != nullptr && item->kind == spt_playable_track &&
-            !str_eq(buf_str(&item->track.name), buf_str(&v->track)) && item->track.id.id.len > 0) {
+        bool song = item != nullptr && item->kind == spt_playable_track && item->track.id.id.len > 0;
+        struct buf playing;
+        buf_init(&playing, s->a);
+        if (song) spt_id_uri(&playing, spt_id_track, buf_str(&item->track.id.id));
+        // by its id: two songs of one name have each their own lyrics
+        if (song && !str_eq(buf_str(&playing), buf_str(&v->track_uri))) {
             const struct spt_track *t = &item->track;
             spt_log(spt_log_info,
                     "Currently playing track \"%.*s\" is different from the track \"%.*s\" shown up in the lyrics "
@@ -1449,12 +1692,10 @@ void spt_client_page_events(struct spt_client *c, bool settled, bool visualizati
                 buf_put(&v->artists, buf_str(&t->artists.items[i].name));
             }
             buf_clear(&v->track_uri);
-            spt_id_uri(&v->track_uri, spt_id_track, buf_str(&t->id.id));
-            request.kind = spt_request_get_lyrics;
-            buf_init(&request.id, s->a);
-            buf_put(&request.id, buf_str(&t->id.id));
-            send = true;
+            buf_put(&v->track_uri, buf_str(&playing));
         }
+        buf_drop(&playing);
+        if (song) send = client_lyrics_page(s, v, buf_str(&item->track.id.id), &request, now_ms);
     }
     spt_state_unlock(s);
     if (send) spt_client_send(c, &request);
