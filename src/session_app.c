@@ -1,15 +1,19 @@
-// The session app on a lease (SES-1020's P12): spotify-player 0.25.8's streaming.rs (new_connection and its player
-// events), with its start (lib.rs's start_app, session half) and listeners.rs's pause, as ix runs them: by the PC
-// holding the session's lease, in ix.exe, in place of spt-session's slots, handover.rs and release.rs.
+// The session app on a job of the backend's (SES-1020's P12): spotify-player 0.25.8's streaming.rs (new_connection and
+// its player events), with its start (lib.rs's start_app, session half) and listeners.rs's pause, as ix runs them: by the
+// one PC the backend gives the job to, in ix.exe, in place of spt-session's slots, handover.rs and release.rs.
 //
-// Threads: the member's (the lease told, never waited on there), the app's control thread (the lease's acts: the
-// session started and stopped, the lease released), Spirc's (librespot_spirc_run), and the player events' thread
-// (the plays reported and recorded, the quiet moments told to the control thread). Nothing polls.
+// Threads: the job's (spt_session_app_run: it says start and stop, and waits for neither longer than it may), the app's
+// control thread (the session started, stopped and let go), Spirc's (librespot_spirc_run), and the player events' thread
+// (the plays reported and recorded, where the session is recorded). Nothing polls.
 //
-// The last session (last_session.c) follows the lease as a record: the holder records where its player is as each
-// play, pause, seek and song's end is told, before the quiet moment that hands the lease over is; the PC that takes
-// the lease loads it into Spirc, at the same track and place, playing or paused as it was. Once a run stops, what
-// its shutdown's pause says is not recorded, so the place stays the one it was handed over at.
+// The last session (last_session.c) follows the job as a record: the PC the session runs on records where its player is
+// as each play, pause, seek and song's end is told, and as the session stops; the PC that is given the job next loads it
+// into Spirc, at the same track and place, playing or paused as it was. What the stop's own pause says is not recorded,
+// so the place and the state stay those it was stopped in.
+//
+// A job of the backend's ends within HOUSE_BACKEND_JOB_END_MS, a song's end or not. The music stops first; what is still
+// asked of the database or of Spotify by then is cut short, and what the app then has left to let go, it lets go of with
+// nothing playing and nothing more written.
 //
 // Following Spotify (follow.c): the cluster Spotify pushes to the dealer is read by a thread of its own, which
 // follows it as follow.rs does, moves the radio's place on when Spotify plays inside it while followed, and sets a
@@ -19,16 +23,18 @@
 // keeper.rs's kept playlists, and the volume kept (save_volume).
 #include "session_app.h"
 
+#include "asks.h"
 #include "base/codec.h"
+#include "brought.h"
 #include "follow.h"
 #include "history.h"
 #include "last_session.h"
-#include "house.h"
 #include "platform/core.h"
 #include "platform/thread.h"
 #include "play_report.h"
 #include "utils.h"
 
+#include <house_backend_pc.h>
 #include <secrets/declare.h>
 
 DECL_DESCRIBE(spt_stored_credentials, SPT_STORED_CREDENTIALS_FIELDS);
@@ -37,41 +43,7 @@ DECL_DESCRIBE(spt_stored_credentials, SPT_STORED_CREDENTIALS_FIELDS);
 #define SPT_SESSION_SECRETS(ONE, EACH) ONE(credentials, "spotify-player/credentials")
 SECRETS_DECLARE(spt_session, "spotify-player", SPT_SESSION_SECRETS);
 
-// --- The lease
-
-enum spt_session_act spt_session_lease_told(struct spt_session_lease *l, const struct house_pc_lease *now) {
-    l->holds = now->holds;
-    l->handing = now->handing;
-    if (!l->holds) {
-        if (l->running) {
-            l->running = false;
-            return spt_session_act_stop;
-        }
-        return spt_session_act_none;
-    }
-    if (!l->running) {
-        if (l->handing) {
-            return spt_session_act_release;
-        }
-        l->running = true;
-        l->quiet = true; // nothing plays yet
-        return spt_session_act_start;
-    }
-    if (l->handing && l->quiet) {
-        l->running = false;
-        return spt_session_act_hand;
-    }
-    return spt_session_act_none;
-}
-
-enum spt_session_act spt_session_lease_quiet(struct spt_session_lease *l, bool quiet) {
-    l->quiet = quiet;
-    if (quiet && l->running && l->holds && l->handing) {
-        l->running = false;
-        return spt_session_act_hand;
-    }
-    return spt_session_act_none;
-}
+// --- What a player event says
 
 bool spt_session_quiet_of(const struct librespot_player_event *e, bool *quiet) {
     switch (e->kind) {
@@ -151,20 +123,26 @@ void spt_credentials_write(const struct librespot_credentials *c, struct buf *ou
 
 // --- The app
 
+// How long the session has to stop of itself before what it waits for is cut short, and how long the job's run waits in
+// all: within HOUSE_BACKEND_JOB_END_MS.
+enum : uint64_t { APP_STOP_MS = 700, APP_END_MS = 900 };
+static_assert(APP_STOP_MS < APP_END_MS && APP_END_MS < HOUSE_BACKEND_JOB_END_MS);
+// A session that didn't start is tried again after a second, doubling to a minute.
+enum : uint64_t { APP_AGAIN_FIRST_MS = 1000, APP_AGAIN_MAX_MS = 60000 };
+
 enum app_msg_kind : uint8_t {
-    app_msg_lease,
-    app_msg_quiet,
+    app_msg_start,
+    app_msg_stop,
     app_msg_heard,
     app_msg_end,
 };
 
 struct app_msg {
     enum app_msg_kind kind;
-    struct house_pc_lease lease; // its holder not kept
-    bool quiet;
+    uint64_t turn; // start and stop: whose
 };
 
-// One session, from the lease's start to its stop.
+// One session, from its start to its stop.
 struct app_run {
     struct spt_session_app *app;
     struct buf device_id, session_id;
@@ -179,10 +157,14 @@ struct app_run {
     struct spt_play_report_post post;
     struct spt_play_report report;
     struct spt_history history;
-    // The last session's place, the events thread's: the state last recorded, and the item's URI.
-    enum spt_rec_session_state place_state;
+    struct retry_stop *asks; // stopped to cut short what it asks of the database
+    // Where the session is, as last recorded, under the app's lock: its item in place_uri, and when that was; the state
+    // before anything was recorded is the one it resumed in.
+    struct spt_last_place place;
     struct buf place_uri;
-    bool ending; // under the app's lock: the run is stopping, so nothing more is recorded
+    uint64_t place_ms;
+    bool placed;
+    bool ending; // under the app's lock: the run is stopping, so nothing more is recorded but where it stops
     // Following Spotify (follow.c), under the app's lock: what the cluster says plays, and the player playing along
     // with another device. The cluster's updates come in a queue of their own, read by a thread of their own.
     struct spt_follow follow;
@@ -196,30 +178,28 @@ struct spt_session_app {
     struct allocator *a;
     struct spt_session_app_config config;
     struct buf device_name, release, client_id;
-    struct house_host *host;
-    uint64_t watch;
     struct platform_queue *control;
     struct platform_thread *control_thread;
-    struct spt_session_lease lease; // the control thread's
-    struct app_run *run;            // the control thread's
+    struct app_run *run; // the control thread's
+    struct platform_mutex lock; // guards what follows
+    // The job's turns, each a start and a stop: the one that is to run (0: none), the last there was, the last whose start
+    // came to an end, and whether it runs, and the last whose stop did.
+    uint64_t want, turn, started, stopped;
+    bool runs;
+    bool over; // ix ends
+    struct retry_ready *told; // as those change
+    // What a stop cuts short of the session's, from its start until it is let go.
+    struct librespot_http *cut_http;
+    struct retry_stop *cut_asks;
+    struct app_run *cut_run; // once it plays, until its Spirc has ended
     // Who plays it aloud (the PCs' names, set from any thread), and whether the session plays.
-    struct platform_mutex lock;
     bool playing;
     bool heard_known;
     struct strs heard;
     struct alloc_arena heard_arena;
 };
 
-static void app_told(void *ctx, struct house_node *node, str service, const struct house_pc_lease *now) {
-    (void)node;
-    (void)service;
-    struct spt_session_app *app = ctx;
-    struct app_msg m = {.kind = app_msg_lease, .lease = *now};
-    m.lease.holder = STR("");
-    (void)platform_queue_send(app->control, &m);
-}
-
-// 16 random bytes in hex: a fresh device id each start, as today (a lease move is a device change in Spotify's eyes).
+// 16 random bytes in hex: a fresh device id each start, as today (a move is a device change in Spotify's eyes).
 static void app_random_hex(struct buf *out) {
     uint8_t bytes[16] = {};
     struct error err;
@@ -249,6 +229,16 @@ static void app_pause(struct app_run *r, const char *why) {
     }
 }
 
+// Where the session is, under the app's lock.
+static void app_placed(struct app_run *r, const struct spt_last_place *place) {
+    buf_clear(&r->place_uri);
+    buf_put(&r->place_uri, place->current_uri);
+    r->place = *place;
+    r->place.current_uri = buf_str(&r->place_uri);
+    r->place_ms = platform_timer_ms();
+    r->placed = true;
+}
+
 // The player's events, as streaming.rs's player_event_task takes them.
 static void app_events_run(void *arg) {
     struct app_run *r = arg;
@@ -263,11 +253,9 @@ static void app_events_run(void *arg) {
         // what the playback plays from, its continue mode and its radio: the last session's, when the song is its
         struct spt_history_describe describe = {.heard_by = heard.items, .heard_count = heard.len};
         struct spt_rec_last_session saved;
-        uint64_t version = 0;
+        bool found = false;
         struct error why;
-        if (spt_rec_last_session_get(app->host, &arena.allocator, STR(SPT_LAST_SESSION_KEY), &saved, &version, &why) ==
-                status_ok &&
-            version != 0) {
+        if (spt_last_session_read(&arena.allocator, &saved, &found, r->asks, &why) == status_ok && found) {
             struct buf track;
             buf_init(&track, &arena.allocator);
             librespot_spotify_uri_write(&e.track_id, &track);
@@ -277,6 +265,7 @@ static void app_events_run(void *arg) {
         }
         platform_mutex_lock(&app->lock);
         describe.following = r->follow.following;
+        const enum spt_rec_session_state was = r->place.state;
         // radio_started: the radio's own player started, so the one playing along stops at once
         const bool along = e.kind == librespot_player_playing && r->along.active;
         if (along) {
@@ -288,18 +277,19 @@ static void app_events_run(void *arg) {
         }
         spt_play_report_handle(&r->report, &e, describe.context_uri);
         spt_history_handle(&r->history, &e, &describe);
-        // where the session is, recorded (and waited for) before a quiet moment can hand the lease over
         struct spt_last_place place;
-        if (spt_last_place_of(&e, r->place_state, &r->place_uri, &place)) {
+        struct buf uri;
+        buf_init(&uri, &arena.allocator);
+        if (spt_last_place_of(&e, was, &uri, &place)) {
             platform_mutex_lock(&app->lock);
             const bool ending = r->ending;
+            if (!ending) {
+                app_placed(r, &place);
+            }
             platform_mutex_unlock(&app->lock);
             struct error err;
-            if (!ending) {
-                r->place_state = place.state;
-                if (spt_last_session_record_place(app->host, &arena.allocator, &place, &err) != status_ok) {
-                    spt_log(spt_log_warn, "The last session's place wasn't recorded: %s", error_text(&err).ptr);
-                }
+            if (!ending && spt_last_session_record_place(&place, r->asks, &err) != status_ok) {
+                spt_log(spt_log_warn, "The last session's place wasn't recorded: %s", error_text(&err).ptr);
             }
         }
         bool quiet = false;
@@ -307,8 +297,6 @@ static void app_events_run(void *arg) {
             platform_mutex_lock(&app->lock);
             app->playing = !quiet;
             platform_mutex_unlock(&app->lock);
-            struct app_msg m = {.kind = app_msg_quiet, .quiet = quiet};
-            (void)platform_queue_send(app->control, &m);
         }
         if (e.kind == librespot_player_playing && spt_session_unheard(true, known, heard.len)) {
             app_pause(r, "No PC plays the session aloud");
@@ -364,10 +352,10 @@ static void app_follow_run(void *arg) {
                 spt_log(spt_log_warn, "Failed to read Spotify's connect state: %s", error_text(&err).ptr);
             } else if (plays) {
                 struct spt_rec_last_session saved;
-                uint64_t version = 0;
-                const bool have = spt_rec_last_session_get(app->host, &arena.allocator, STR(SPT_LAST_SESSION_KEY),
-                                                           &saved, &version, &err) == status_ok &&
-                                  version != 0;
+                bool have = false;
+                if (spt_last_session_read(&arena.allocator, &saved, &have, r->asks, &err) != status_ok) {
+                    have = false;
+                }
                 const int64_t now = platform_unix_ms();
                 struct spt_last_place place;
                 struct spt_along_do d;
@@ -383,7 +371,7 @@ static void app_follow_run(void *arg) {
                     d.track_uri = alloc_str(&arena.allocator, d.track_uri);
                 }
                 platform_mutex_unlock(&app->lock);
-                if (record && spt_last_session_record_place(app->host, &arena.allocator, &place, &err) != status_ok) {
+                if (record && spt_last_session_record_place(&place, r->asks, &err) != status_ok) {
                     spt_log(spt_log_warn, "The radio's place wasn't moved on: %s", error_text(&err).ptr);
                 }
                 app_along_do(r, &d);
@@ -407,6 +395,10 @@ static void app_volume_kept(void *ctx, uint16_t volume) {
 }
 
 static void app_run_free(struct app_run *r) {
+    platform_mutex_lock(&r->app->lock);
+    r->app->cut_run = nullptr;
+    r->app->playing = false;
+    platform_mutex_unlock(&r->app->lock);
     if (r->cluster != nullptr) {
         platform_queue_close(r->cluster); // the dealer sends no more: the follow thread ends once it is empty
         if (r->follow_thread != nullptr) {
@@ -427,6 +419,10 @@ static void app_run_free(struct app_run *r) {
         platform_thread_join(r->events_thread);
     }
     spt_history_stop(&r->history);
+    platform_mutex_lock(&r->app->lock); // nothing is left to cut short
+    r->app->cut_http = nullptr;
+    r->app->cut_asks = nullptr;
+    platform_mutex_unlock(&r->app->lock);
     if (r->events != nullptr) {
         platform_queue_unref(r->events);
     }
@@ -453,26 +449,29 @@ static void app_run_free(struct app_run *r) {
     buf_drop(&r->place_uri);
     buf_drop(&r->session_id);
     buf_drop(&r->device_id);
+    retry_stop_free(r->asks);
     ALLOC_DROP(r->app->a, r, 1);
 }
 
-// The last session, loaded into Spirc where the PC before left it (restore_session, at each lease taken): the same
+// The last session, loaded into Spirc where the PC before left it (restore_session, at each start): the same
 // track and place, playing or paused as it was, and on to the next song when its own had played out.
 static void app_resume(struct spt_session_app *app, struct app_run *r) {
     struct spt_rec_last_session saved;
-    uint64_t version = 0;
+    bool found = false;
     struct error err;
-    if (spt_rec_last_session_get(app->host, app->a, STR(SPT_LAST_SESSION_KEY), &saved, &version, &err) != status_ok) {
+    if (spt_last_session_read(app->a, &saved, &found, r->asks, &err) != status_ok) {
         spt_log(spt_log_warn, "The last session couldn't be read, so nothing resumes: %s", error_text(&err).ptr);
         return;
     }
     struct librespot_load_request load;
     bool then_next = false;
-    if (version != 0 && spt_last_session_resume(&saved, &load, &then_next)) {
+    if (found && spt_last_session_resume(&saved, &load, &then_next)) {
         const str at = saved.has_current_uri ? saved.current_uri : STR("its start");
         spt_log(spt_log_info, "Resuming the last session at %.*s, %u ms, %s", (int)at.len, at.ptr, (unsigned)load.seek_to,
                 then_next ? "on to the next song" : load.start_playing ? "playing" : "paused");
-        r->place_state = saved.state;
+        platform_mutex_lock(&app->lock);
+        r->place.state = saved.state;
+        platform_mutex_unlock(&app->lock);
         enum status st = librespot_spirc_command(r->spirc, &(struct librespot_spirc_order){.kind = librespot_spirc_load,
                                                                                          .load = &load},
                                                  &err);
@@ -483,11 +482,28 @@ static void app_resume(struct spt_session_app *app, struct app_run *r) {
             spt_log(spt_log_warn, "The last session wasn't resumed: %s", error_text(&err).ptr);
         }
     }
-    spt_rec_last_session_clear(app->a, &saved);
+    lang_clear(app->a, &spt_rec_last_session_desc, &saved);
 }
 
-// lib.rs's start_app, session half, and new_connection: signed in, and playing as the Connect device.
-STATUS static enum status app_run_start(struct spt_session_app *app, struct app_run **out, struct error *err) {
+// Whether the session is still to run for turn; fails when it isn't.
+STATUS static enum status app_wanted(struct spt_session_app *app, uint64_t turn, struct error *err) {
+    platform_mutex_lock(&app->lock);
+    const bool wanted = app->want == turn;
+    platform_mutex_unlock(&app->lock);
+    if (!wanted) {
+        error_set(err, "it was stopped while it started");
+    }
+    return wanted ? status_ok : status_failed;
+}
+
+// lib.rs's start_app, session half, and new_connection: signed in, and playing as the Connect device. A stop meanwhile
+// cuts its calls to Spotify short, but the login to the access point, which takes as long as it takes.
+STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t turn, struct app_run **out,
+                                        struct error *err) {
+    if (!spt_brought_is()) {
+        error_set(err, "the plays from before aren't in spotify-player's database yet");
+        return status_failed;
+    }
     struct allocator *a = app->a;
     struct app_run *r = ALLOC_ZEROED(a, struct app_run, 1);
     r->app = app;
@@ -498,7 +514,8 @@ STATUS static enum status app_run_start(struct spt_session_app *app, struct app_
     spt_along_init(&r->along, a);
     app_random_hex(&r->device_id);
     app_random_hex(&r->session_id);
-    spt_history_init(&r->history, a, app->host, buf_str(&app->release));
+    r->asks = retry_stop_new();
+    spt_history_init(&r->history, a, r->asks, buf_str(&app->release));
     r->post = (struct spt_play_report_post){.limit_ms = 10000, .a = a};
     spt_play_report_init(&r->report, a, buf_str(&r->device_id),
                          (struct spt_play_report_send){.ctx = &r->post, .send = spt_play_report_post});
@@ -527,6 +544,11 @@ STATUS static enum status app_run_start(struct spt_session_app *app, struct app_
                                                    .client_id = buf_str(&app->client_id),
                                                    .stand_in = app->config.http_stand_in};
         r->http = librespot_http_new(&http);
+        platform_mutex_lock(&app->lock);
+        app->cut_http = r->http;
+        app->cut_asks = r->asks;
+        platform_mutex_unlock(&app->lock);
+        result = app_wanted(app, turn, err); // looked at once a stop would cut it
         // the access points apresolve gives, in its order, as connect_with_retry tries them
         struct buf hosts[3];
         struct librespot_access_point points[3] = {};
@@ -539,6 +561,9 @@ STATUS static enum status app_run_start(struct spt_session_app *app, struct app_
                                          err);
         }
         if (result == status_ok) {
+            result = app_wanted(app, turn, err);
+        }
+        if (result == status_ok) {
             for (size_t i = 0; i < count; i++) {
                 points[i].host = buf_str(&hosts[i]);
             }
@@ -549,6 +574,9 @@ STATUS static enum status app_run_start(struct spt_session_app *app, struct app_
         for (size_t i = 0; i < 3; i++) {
             buf_drop(&hosts[i]);
         }
+    }
+    if (result == status_ok) {
+        result = app_wanted(app, turn, err);
     }
     if (result == status_ok) {
         // the new credentials kept in place of the ones given, as Cache::save_credentials keeps them
@@ -607,6 +635,9 @@ STATUS static enum status app_run_start(struct spt_session_app *app, struct app_
         result = librespot_spirc_new(&spirc, &r->spirc, err);
     }
     if (result == status_ok) {
+        result = app_wanted(app, turn, err);
+    }
+    if (result == status_ok) {
         app_resume(app, r); // queued for Spirc's loop, before the threads that read the place start
         // the player playing along with a followed device, into the same sink (only one of them plays at a time)
         const struct librespot_player_config along = {.session = r->session,
@@ -634,15 +665,35 @@ STATUS static enum status app_run_start(struct spt_session_app *app, struct app_
     }
     spt_log(spt_log_info, "The session plays here as %.*s", (int)buf_str(&app->device_name).len,
             buf_str(&app->device_name).ptr);
+    platform_mutex_lock(&app->lock);
+    app->cut_run = r;
+    platform_mutex_unlock(&app->lock);
     *out = r;
     return status_ok;
 }
 
-// Stops at once: Spirc shut down (paused, disconnected, its state deleted), then everything let go.
+// Stops at once: the music, then where it was recorded while Spirc shuts down (disconnected, its state deleted), then
+// everything let go.
 static void app_run_stop(struct app_run *r) {
-    platform_mutex_lock(&r->app->lock);
+    struct spt_session_app *app = r->app;
+    struct buf uri;
+    buf_init(&uri, app->a);
+    platform_mutex_lock(&app->lock);
     r->ending = true;
-    platform_mutex_unlock(&r->app->lock);
+    // One that paused or played out was recorded as it did.
+    const bool place = r->placed && r->place.state == spt_rec_session_playing;
+    struct spt_last_place at = spt_last_place_later(&r->place, platform_timer_ms() - r->place_ms);
+    buf_put(&uri, at.current_uri);
+    at.current_uri = buf_str(&uri);
+    const bool along = r->along.active;
+    spt_along_stopped(&r->along);
+    platform_mutex_unlock(&app->lock);
+    if (place) {
+        librespot_player_pause(r->player);
+    }
+    if (along) {
+        librespot_player_stop(r->along_player);
+    }
     struct error err;
     if (librespot_spirc_command(r->spirc, &(struct librespot_spirc_order){.kind = librespot_spirc_shutdown}, &err) !=
         status_ok) {
@@ -650,47 +701,46 @@ static void app_run_stop(struct app_run *r) {
         librespot_session_shutdown(r->session); // its loop ends at its next event
         librespot_dealer_close(r->dealer);
     }
+    if (place && spt_last_session_record_place(&at, r->asks, &err) != status_ok) {
+        spt_log(spt_log_warn, "Where the session stopped wasn't recorded: %s", error_text(&err).ptr);
+    }
+    buf_drop(&uri);
     platform_thread_join(r->spirc_thread);
     app_run_free(r);
     spt_log(spt_log_info, "The session stopped here");
 }
 
-static void app_release_on(void *ctx, struct house_node *node) {
-    struct error *err = ctx;
-    if (house_node_release(node, STR(SPT_SESSION_SERVICE), err) != status_ok) {
-        spt_log(spt_log_warn, "The session's lease wasn't handed over: %s", error_text(err).ptr);
+// The control thread's: turn's session started, unless its stop came first.
+static void app_start(struct spt_session_app *app, uint64_t turn) {
+    struct error err;
+    enum status st = app_wanted(app, turn, &err);
+    const bool wanted = st == status_ok;
+    if (wanted) {
+        st = app_run_start(app, turn, &app->run, &err);
     }
+    if (st != status_ok) {
+        app->run = nullptr;
+    }
+    if (wanted && st != status_ok) {
+        spt_log(spt_log_error, "The session didn't start: %s", error_text(&err).ptr);
+    }
+    platform_mutex_lock(&app->lock);
+    app->started = turn;
+    app->runs = st == status_ok;
+    platform_mutex_unlock(&app->lock);
+    retry_ready_tell(app->told);
 }
 
-static void app_act(struct spt_session_app *app, enum spt_session_act act) {
-    struct error err;
-    switch (act) {
-    case spt_session_act_none:
-        return;
-    case spt_session_act_start:
-        if (app_run_start(app, &app->run, &err) != status_ok) {
-            app->run = nullptr;
-            app->lease.running = false;
-            spt_log(spt_log_error, "The session didn't start: %s", error_text(&err).ptr);
-        }
-        return;
-    case spt_session_act_stop:
-    case spt_session_act_hand:
-        if (app->run != nullptr) {
-            app_run_stop(app->run);
-            app->run = nullptr;
-        }
-        if (act == spt_session_act_stop) {
-            return;
-        }
-        break;
-    case spt_session_act_release:
-        break;
+static void app_stop(struct spt_session_app *app, uint64_t turn) {
+    if (app->run != nullptr) {
+        app_run_stop(app->run);
+        app->run = nullptr;
     }
-    struct error why = {};
-    if (house_host_call(app->host, app_release_on, &why, &err) != status_ok) {
-        spt_log(spt_log_warn, "The session's lease wasn't handed over: %s", error_text(&err).ptr);
-    }
+    platform_mutex_lock(&app->lock);
+    app->stopped = turn;
+    app->runs = false;
+    platform_mutex_unlock(&app->lock);
+    retry_ready_tell(app->told);
 }
 
 static void app_control_run(void *arg) {
@@ -698,13 +748,11 @@ static void app_control_run(void *arg) {
     struct app_msg m;
     while (platform_queue_recv(app->control, &m)) {
         switch (m.kind) {
-        case app_msg_lease:
-            app_act(app, spt_session_lease_told(&app->lease, &m.lease));
+        case app_msg_start:
+            app_start(app, m.turn);
             break;
-        case app_msg_quiet:
-            if (app->run != nullptr) {
-                app_act(app, spt_session_lease_quiet(&app->lease, m.quiet));
-            }
+        case app_msg_stop:
+            app_stop(app, m.turn);
             break;
         case app_msg_heard:
             if (app->run != nullptr) {
@@ -717,91 +765,145 @@ static void app_control_run(void *arg) {
             }
             break;
         case app_msg_end:
-            if (app->run != nullptr) {
-                app_run_stop(app->run);
-                app->run = nullptr;
-            }
             return;
         }
     }
 }
 
-struct app_place {
-    const struct spt_session_app_config *config;
-    enum status result;
-    struct error err;
+// --- The job
+
+// One turn of the job, as its waits look at it.
+struct app_turn {
+    struct spt_session_app *app;
+    uint64_t turn;
 };
 
-static void app_placed(void *ctx, const struct house_outcome *outcome) {
-    (void)ctx;
-    if (outcome->result != HOUSE_DONE) {
-        spt_log(spt_log_warn, "The house didn't place the session: %.*s", (int)outcome->why.len, outcome->why.ptr);
+static bool app_turn_started(void *ctx) {
+    const struct app_turn *t = ctx;
+    platform_mutex_lock(&t->app->lock);
+    const bool is = t->app->started == t->turn || t->app->over;
+    platform_mutex_unlock(&t->app->lock);
+    return is;
+}
+
+static bool app_turn_stopped(void *ctx) {
+    const struct app_turn *t = ctx;
+    platform_mutex_lock(&t->app->lock);
+    const bool is = t->app->stopped == t->turn;
+    platform_mutex_unlock(&t->app->lock);
+    return is;
+}
+
+static bool app_over(void *ctx) {
+    struct spt_session_app *app = ctx;
+    platform_mutex_lock(&app->lock);
+    const bool is = app->over;
+    platform_mutex_unlock(&app->lock);
+    return is;
+}
+
+static void app_cut(struct spt_session_app *app) {
+    platform_mutex_lock(&app->lock);
+    if (app->cut_asks != nullptr) {
+        retry_stop_now(app->cut_asks);
+        librespot_http_stop(app->cut_http);
+    }
+    if (app->cut_run != nullptr) {
+        // a Spirc that hasn't had its connection takes no shutdown: its session ended, any order ends its loop
+        struct error err;
+        librespot_session_shutdown(app->cut_run->session);
+        (void)librespot_spirc_command(app->cut_run->spirc,
+                                      &(struct librespot_spirc_order){.kind = librespot_spirc_pause}, &err);
+    }
+    platform_mutex_unlock(&app->lock);
+}
+
+// Ends the turn that runs, waiting APP_END_MS at most. A start under way is cut short at once.
+// Whether it had ended by then.
+static bool app_turn_end(struct app_turn *t) {
+    struct spt_session_app *app = t->app;
+    const uint64_t from = platform_timer_ms();
+    platform_mutex_lock(&app->lock);
+    app->want = 0;
+    const bool starting = app->started != t->turn;
+    platform_mutex_unlock(&app->lock);
+    if (starting) {
+        app_cut(app);
+    }
+    (void)platform_queue_send(app->control, &(struct app_msg){.kind = app_msg_stop, .turn = t->turn});
+    const str what = STR("the music session's stop");
+    struct error err;
+    if (retry_ready_wait_until(app->told, what, from + APP_STOP_MS, nullptr, app_turn_stopped, t, &err) == status_ok) {
+        return true;
+    }
+    app_cut(app);
+    if (retry_ready_wait_until(app->told, what, from + APP_END_MS, nullptr, app_turn_stopped, t, &err) != status_ok) {
+        spt_log(spt_log_warn, "The session plays here no more, but isn't let go of yet: %s", error_text(&err).ptr);
+        return false;
+    }
+    return true;
+}
+
+void spt_session_app_run(void *ctx, struct retry_stop *stop) {
+    struct spt_session_app *app = ctx;
+    struct retry_pace pace = {.first_ms = APP_AGAIN_FIRST_MS, .max_ms = APP_AGAIN_MAX_MS};
+    struct error ended; // a wait that a stop or its time ended: looked at again below
+    while (!retry_stopped(stop)) {
+        struct app_turn t = {.app = app};
+        platform_mutex_lock(&app->lock);
+        if (app->over) {
+            platform_mutex_unlock(&app->lock);
+            return;
+        }
+        t.turn = app->want = ++app->turn;
+        platform_mutex_unlock(&app->lock);
+        (void)platform_queue_send(app->control, &(struct app_msg){.kind = app_msg_start, .turn = t.turn});
+        (void)retry_ready_wait(app->told, STR("the music session's start"), retry_no_limit, stop, app_turn_started, &t,
+                               &ended);
+        platform_mutex_lock(&app->lock);
+        const bool failed = app->started == t.turn && !app->runs;
+        platform_mutex_unlock(&app->lock);
+        if (failed) {
+            retry_pace_failed(&pace);
+            (void)retry_ready_wait_until(app->told, STR("the music session's next try"), pace.at_ms, stop, app_over,
+                                         app, &ended);
+            continue;
+        }
+        (void)retry_ready_wait(app->told, STR("the end of the music session"), retry_no_limit, stop, app_over, app,
+                               &ended);
+        (void)app_turn_end(&t);
     }
 }
 
-static void app_place_on(void *ctx, struct house_node *node) {
-    struct app_place *p = ctx;
-    const struct house_service service = {.name = STR(SPT_SESSION_SERVICE),
-                                          .app = STR("spotify-player"),
-                                          .prefer = p->config->prefer,
-                                          .prefer_count = p->config->prefer_count,
-                                          .never = p->config->never,
-                                          .never_count = p->config->never_count,
-                                          .quiet = true};
-    p->result = house_node_place(node, &service, app_placed, nullptr, &p->err);
-}
-
-STATUS enum status spt_session_app_start(const struct spt_session_app_config *config, struct spt_session_app **out,
-                                         struct error *err) {
-    struct house_host *host = house_pc_host(30000, err);
-    if (host == nullptr) {
-        return status_failed;
-    }
-    if (spt_history_declare(host, err) != status_ok) {
-        return status_failed;
-    }
-    struct app_place place = {.config = config, .result = status_ok};
-    if (house_host_call(host, app_place_on, &place, err) != status_ok) {
-        return status_failed;
-    }
-    if (place.result != status_ok) {
-        *err = place.err;
-        return status_failed;
-    }
-    struct allocator *a = config->a;
-    struct spt_session_app *app = ALLOC_ZEROED(a, struct spt_session_app, 1);
-    app->a = a;
+enum status spt_session_app_new(const struct spt_session_app_config *config, struct spt_session_app **out,
+                                struct error *err) {
+    struct allocator *kept = alloc_process();
+    struct spt_session_app *app = ALLOC_ZEROED(kept, struct spt_session_app, 1);
+    app->a = config->a;
     app->config = *config;
-    app->host = host;
-    buf_init(&app->device_name, a);
+    buf_init(&app->device_name, kept);
     buf_put(&app->device_name, config->device_name);
-    buf_init(&app->release, a);
+    buf_init(&app->release, kept);
     buf_put(&app->release, config->release);
-    buf_init(&app->client_id, a);
+    buf_init(&app->client_id, kept);
     buf_put(&app->client_id, config->client_id);
     platform_mutex_init(&app->lock);
-    alloc_arena_init(&app->heard_arena, a);
-    strs_init(&app->heard, a);
-    app->control = platform_queue_new(a, sizeof(struct app_msg));
-    if (platform_thread_start(app_control_run, app, 0, "spt session", &app->control_thread, err) != status_ok ||
-        house_pc_lease_watch(STR(SPT_SESSION_SERVICE), app_told, app, &app->watch, err) != status_ok) {
-        if (app->control_thread != nullptr) {
-            struct app_msg m = {.kind = app_msg_end};
-            (void)platform_queue_send(app->control, &m);
-            platform_thread_join(app->control_thread);
-        }
-        platform_queue_unref(app->control);
-        strs_drop(&app->heard);
-        alloc_arena_finish(&app->heard_arena);
-        platform_mutex_finish(&app->lock);
-        buf_drop(&app->client_id);
-        buf_drop(&app->release);
-        buf_drop(&app->device_name);
-        ALLOC_DROP(a, app, 1);
+    alloc_arena_init(&app->heard_arena, kept);
+    strs_init(&app->heard, kept);
+    app->told = retry_ready_new_on(kept);
+    app->control = platform_queue_new(kept, sizeof(struct app_msg));
+    *out = app;
+    return platform_thread_start(app_control_run, app, 0, "spt session", &app->control_thread, err);
+}
+
+enum status spt_session_app_start(const struct spt_session_app_config *config, struct spt_session_app **out,
+                                  struct error *err) {
+    if (spt_session_app_new(config, out, err) != status_ok) {
         return status_failed;
     }
-    *out = app;
-    return status_ok;
+    const struct house_backend_job job = {
+        .name = HOUSE_BACKEND_JOB_SPOTIFY, .run = spt_session_app_run, .ctx = *out};
+    return house_backend_pc_job(&job, err);
 }
 
 void spt_session_app_heard(struct spt_session_app *app, const str *pcs, size_t count) {
@@ -819,16 +921,16 @@ void spt_session_app_heard(struct spt_session_app *app, const str *pcs, size_t c
 }
 
 void spt_session_app_end(struct spt_session_app *app) {
-    house_pc_lease_unwatch(app->watch);
-    struct app_msg m = {.kind = app_msg_end};
-    (void)platform_queue_send(app->control, &m);
-    platform_thread_join(app->control_thread);
-    platform_queue_unref(app->control);
-    strs_drop(&app->heard);
-    alloc_arena_finish(&app->heard_arena);
-    platform_mutex_finish(&app->lock);
-    buf_drop(&app->client_id);
-    buf_drop(&app->release);
-    buf_drop(&app->device_name);
-    ALLOC_DROP(app->a, app, 1);
+    platform_mutex_lock(&app->lock);
+    app->over = true;
+    struct app_turn t = {.app = app, .turn = app->turn};
+    platform_mutex_unlock(&app->lock);
+    retry_ready_tell(app->told); // the job's run, if there is one, ends its turn
+    const bool stopped = t.turn == 0 || app_turn_end(&t);
+    (void)platform_queue_send(app->control, &(struct app_msg){.kind = app_msg_end});
+    if (stopped) {
+        platform_thread_join(app->control_thread);
+    } else {
+        platform_thread_detach(app->control_thread); // it ends with ix: a login that nothing cuts short
+    }
 }

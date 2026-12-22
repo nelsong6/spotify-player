@@ -10,6 +10,7 @@
 
 #include <base.h>
 #include <language.h>
+#include <language/line.h>
 
 // spt's name in the world's app table.
 #define SPT_APP "spt"
@@ -30,5 +31,13 @@ int spt_world_app(const str *args, size_t count, struct lang_world *w);
 // in the world as its save left it when the save says it was open. As spt_world_app with no words; 2 for a run that
 // isn't spotify-player's.
 int spt_world_typed(const struct lang_app_run *run, struct lang_world *w);
+
+// The line to spotify-player's database (spt_database.h: the play history and the last session), as ix starts, before
+// anything of spotify-player's asks; an empty one: none.
+void spt_line_set(struct lang_line line);
+// The plays and the last session on the house's log from before that database, brought into it, each where there is none
+// of its key; once a run of ix. Fails, to be asked again, while this PC hasn't what the PCs share or the database can't
+// be asked.
+STATUS enum status spt_bring_before(struct error *err);
 
 #endif

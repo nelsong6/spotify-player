@@ -1,9 +1,9 @@
-// The session app (SES-1020's P12): the half of spt-session that isn't librespot, run by whichever PC holds the
-// session's lease on the house (kb c-world-house-leases), in place of spt-session's two slots, its handover and its
-// pod. The holder signs in with the stored credentials (ix/secrets), plays as the Connect device "Home" through
+// The session app (SES-1020's P12): the half of spt-session that isn't librespot, run by the one PC the backend gives
+// its job to (ix/house's house_backend_pc.h), in place of spt-session's two slots, its handover and its pod. That PC
+// signs in with the stored credentials (ix/secrets), plays as the Connect device "Home" through
 // ix/librespot's player and Spirc, reports its plays to Spotify (play_report.c), writes the play history as records
-// (history.c), and pauses when no PC plays it aloud. A lease that moves waits for the quiet moment: between tracks
-// or while paused, so no song is cut; one lost (the majority gone) stops at once.
+// (history.c), and pauses when no PC plays it aloud. A job that moves doesn't wait for a song's end: the session stops
+// within HOUSE_BACKEND_JOB_END_MS, where it was in the song is recorded, and the PC given it next plays on from there.
 #ifndef SPT_SESSION_APP_H
 #define SPT_SESSION_APP_H
 
@@ -11,32 +11,8 @@
 #include "decl.h"
 #include "librespot.h"
 
-#include <house_pc.h>
+#include <retry.h>
 
-// The service's name on the house, as a type is named.
-#define SPT_SESSION_SERVICE "spotify-player.session"
-
-// --- The lease, as the session app follows it: what to do as it changes and as the player goes quiet
-
-enum spt_session_act : uint8_t {
-    spt_session_act_none,
-    spt_session_act_start,   // this PC holds the lease: start the session
-    spt_session_act_stop,    // it holds it no more: stop at once (the lease has already gone)
-    spt_session_act_hand,    // asked to hand it over, and quiet: stop, then release it (house_node_release)
-    spt_session_act_release, // asked to hand it over with nothing running: release it
-};
-
-struct spt_session_lease {
-    bool holds;   // the house says this PC may act on the service
-    bool handing; // and asks it to hand the service over
-    bool running; // the session runs here
-    bool quiet;   // the player is between tracks or paused (or has nothing)
-};
-
-// A lease's news (house_pc_lease_watch's, or a test's house_pc_lease_look): what to do now.
-enum spt_session_act spt_session_lease_told(struct spt_session_lease *l, const struct house_pc_lease *now);
-// The player went quiet or stopped being so: what to do now.
-enum spt_session_act spt_session_lease_quiet(struct spt_session_lease *l, bool quiet);
 // Whether a player event says the player is quiet now (*quiet) or playing (!*quiet); false: it says neither.
 // Quiet: between tracks (end of track, unavailable), paused or stopped; not: loading or playing.
 bool spt_session_quiet_of(const struct librespot_player_event *e, bool *quiet);
@@ -73,23 +49,23 @@ struct spt_session_app_config {
     const struct librespot_stand_in *ap_stand_in;
     const struct librespot_http_stand_in *http_stand_in;
     const struct librespot_dealer_stand_in *dealer_stand_in;
-    // The service's placement: members to run it on, best first, and those never to.
-    const uint32_t *prefer;
-    uint32_t prefer_count;
-    const uint32_t *never;
-    uint32_t never_count;
 };
 
 struct spt_session_app;
 
-// Places the service on the house (quiet) and follows its lease from now on: this PC's member must be up
-// (house_pc_host). Nothing runs until the house gives this PC the lease.
+// The app, nothing running yet. It is the process's: never let go, as the backend's job names it for as long as ix runs.
+STATUS enum status spt_session_app_new(const struct spt_session_app_config *config, struct spt_session_app **out,
+                                       struct error *err);
+// The job's run (house_backend_pc.h's house_backend_job), app its ctx: the session started, tried again while it
+// doesn't start, and stopped, its place recorded, once stop is.
+void spt_session_app_run(void *app, struct retry_stop *stop);
+// The app made, and its job followed from now on: nothing runs until the backend gives this PC the job.
 STATUS enum status spt_session_app_start(const struct spt_session_app_config *config, struct spt_session_app **out,
                                          struct error *err);
 // The PCs playing the session aloud now (P13's cast says): none pauses it.
 void spt_session_app_heard(struct spt_session_app *app, const str *pcs, size_t count);
-// Stops following the lease, and the session with it, as ix ends; the lease stays this PC's member's
-// (house_pc_leave).
+// The session stopped, as ix ends, its place recorded: it isn't started here again. The job stays this PC's until its ix
+// is gone.
 void spt_session_app_end(struct spt_session_app *app);
 
 #endif

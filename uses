@@ -28,9 +28,11 @@ ix/secrets
 ix/retry
 # The session app (src/session_app.c, SES-1020's P12): Spotify's session, player and Connect device, ported.
 ix/librespot
-# The session's lease and the play history's records (src/history.c, gen/history.c); house_pc.h reads
-# auth-client's link header.
+# The backend's job the session runs on, spotify-player's database (gen/history.c) kept by ix's backend, and the records
+# on the house's log from before it (gen/history_old.c); house_pc.h reads auth-client's link header.
 ix/house
+# A test's backend holds the database in SQLite's memory (language/test_backend.h).
+ix/sqlite
 ix/auth-client
 # Outside code, by its name on the world's list (ix/ix release/outside.pin).
 yyjson

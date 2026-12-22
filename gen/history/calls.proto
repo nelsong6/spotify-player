@@ -1,0 +1,72 @@
+// spotify-player's named calls: the last session read, started and placed, and a play kept. Asked from any PC over its
+// line (spotify_player.h's spt_line_set); answered by its database where the backend keeps it (src/backend.c). None
+// reaches Spotify.
+syntax = "proto3";
+
+package spt_rec;
+
+import "records.proto";
+
+service Spotify {
+  // The last session there is.
+  rpc ReadLast(ReadLastAsk) returns (ReadLastAnswer);
+  // A new playback, from a context or from tracks: the last session is it (src/last_session.h's edit_start).
+  rpc StartLast(StartLastAsk) returns (LastKept) {
+    option (changes) = true;
+  }
+  // Where the session is in what it plays; nothing is changed when the item isn't the session's (edit_place).
+  rpc PlaceLast(PlaceLastAsk) returns (LastKept) {
+    option (changes) = true;
+  }
+  // A play as it is now. A new one is numbered on from the last there is, which is marked cut_off if it was left playing;
+  // asked again, it is the same one.
+  rpc KeepPlay(KeepPlayAsk) returns (KeepPlayAnswer) {
+    option (changes) = true;
+  }
+  // Rows from before (src/brought.c), each put only where there is none: asked again, it changes nothing.
+  rpc Bring(BringAsk) returns (Brought) {
+    option (changes) = true;
+  }
+}
+
+message ReadLastAsk {}
+
+message ReadLastAnswer {
+  LastSession session = 1; // none: there is none yet
+}
+
+message StartLastAsk {
+  optional string context_uri = 1; // none: from the tracks
+  repeated string uris = 2;
+}
+
+message PlaceLastAsk {
+  string current_uri = 1;
+  int64 progress_ms = 2;
+  SessionState state = 3;
+}
+
+message LastKept {}
+
+message KeepPlayAsk {
+  string key = 1; // as KeepPlay gave it; empty: a new play
+  Play play = 2;
+}
+
+message KeepPlayAnswer {
+  string key = 1;
+}
+
+message PlayAt {
+  string key = 1;
+  Play play = 2;
+}
+
+message BringAsk {
+  repeated PlayAt plays = 1;
+  repeated LastSession last = 2; // the one, or none
+}
+
+message Brought {
+  uint64 count = 1; // how many were put
+}

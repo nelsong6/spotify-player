@@ -1,7 +1,8 @@
-// The radio's play history as records on the house's log (the census's P12, SES-1020): history.rs's plays table,
-// once history.db beside the session's slots, a column a field and nothing more. The session app (src/history.c)
-// alone writes them, on the PC holding the session's lease: a play put as its song starts and ended as it ends, so a
-// song cut off by the session's end is kept too, marked cut_off by the next session. Fields are only ever added.
+// The radio's play history (the census's P12, SES-1020: history.rs's plays table, once history.db beside the session's
+// slots, a column a field and nothing more) and its last session, in spotify-player's own database, which ix's backend
+// keeps (src/backend.c) and every PC asks by the named calls (calls.proto). The session app alone writes the plays, on
+// the PC the backend gives the session to: a play put as its song starts and ended as it ends, so a song cut off by the
+// session's end is kept too, marked cut_off as the next one starts. Fields are only ever added.
 syntax = "proto3";
 
 package spt_rec;
@@ -13,7 +14,7 @@ message Artist {
 }
 
 // spotify-player.play, keyed by its id: history.db's row id, twelve digits, so the plays read in the order they
-// started (the plays_started_at index); a session app numbers its plays on from the last there is.
+// started (the plays_started_at index); the database numbers each on from the last there is.
 message Play {
   option (record) = true;
   option (given_key) = true;
@@ -47,9 +48,9 @@ message Play {
 }
 
 // --- The last session (state/session.rs's SavedSession, once last_session.json beside the session's slots): what
-// the session plays and where it is in it, shared by the house so the PC that takes the session's lease resumes it.
+// the session plays and where it is in it, so the PC the backend gives the session to resumes it.
 // Fields are last_session.json's, and state: whether it was playing, paused or had just played out its song as the
-// lease moved (the hub's ruling, SES-1020's P12b), which the file never needed while one pod played.
+// session moved (the hub's ruling, SES-1020's P12b), which the file never needed while one pod played.
 
 // One of a saved track's or album's artists (state/model.rs's Artist): its id and name.
 message SavedArtist {

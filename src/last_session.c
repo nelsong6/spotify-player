@@ -1,11 +1,12 @@
-// The last session as a record on the house's log (spotify-player 0.25.8's state/session.rs, SES-1020's P12b).
+// The last session as a record in spotify-player's database (spotify-player 0.25.8's state/session.rs, SES-1020's P12b).
 //
 // Where it departs from state/session.rs:
-// - The record is read and written through the house (spt_rec_last_session_update), which settles two writers
-//   by the record's version: no file's modified time is watched (sync), as every PC reads the same record.
+// - The record is changed where the database is, one change after another: no file's modified time is watched (sync), as
+//   every PC reads the same record.
 // - The place is written as the player says it changed (playing, paused, played out, seeked), not on a 10 s timer
-//   (kb timer-where-event-exists); a session lost at once resumes from where it last started, paused or seeked.
-// - state is kept, so the PC that takes the lease plays on as the one before played (the hub's ruling); a playback
+//   (kb timer-where-event-exists), and as the session stops; one whose PC is lost at once resumes from where it last
+//   started, paused or seeked.
+// - state is kept, so the PC that takes the session plays on as the one before played (the hub's ruling); a playback
 //   left by a file the wad brings has none, and resumes paused, as the Rust's restore did.
 // - A playback of a context is the session's whatever item plays in it: the player tells its item, not the
 //   context, which Spirc holds alone (P12's finding 3).
@@ -127,6 +128,14 @@ bool spt_last_place_of(const struct librespot_player_event *e, enum spt_rec_sess
     return true;
 }
 
+struct spt_last_place spt_last_place_later(const struct spt_last_place *last, uint64_t since_ms) {
+    struct spt_last_place now = *last;
+    if (last->state == spt_rec_session_playing) {
+        now.progress_ms += (int64_t)since_ms;
+    }
+    return now;
+}
+
 // --- What the history and the play report say of a play
 
 str spt_last_continue_label(str continue_mode) {
@@ -181,25 +190,4 @@ bool spt_last_session_resume(const struct spt_rec_last_session *s, struct libres
     }
     *then_next = ended;
     return true;
-}
-
-// --- Over the host
-
-static bool last_start_edit(void *ctx, struct spt_rec_last_session *record, bool found) {
-    (void)found;
-    return spt_last_session_edit_start(record, ctx);
-}
-
-static bool last_place_edit(void *ctx, struct spt_rec_last_session *record, bool found) {
-    return spt_last_session_edit_place(record, found, ctx);
-}
-
-STATUS enum status spt_last_session_record_start(struct house_host *h, struct allocator *a,
-                                                 const struct spt_last_start *start, struct error *err) {
-    return spt_rec_last_session_update(h, a, STR(SPT_LAST_SESSION_KEY), last_start_edit, (void *)start, err);
-}
-
-STATUS enum status spt_last_session_record_place(struct house_host *h, struct allocator *a,
-                                                 const struct spt_last_place *place, struct error *err) {
-    return spt_rec_last_session_update(h, a, STR(SPT_LAST_SESSION_KEY), last_place_edit, (void *)place, err);
 }
