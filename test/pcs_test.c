@@ -43,70 +43,53 @@ static void must(enum status s, const struct error *err) {
     }
 }
 
-// --- A house of one PC, in a folder of the test's
-
-struct house {
-    struct buf dir;
-    struct house_host *host; // nullptr once it is off
-};
-
-static void house_up(struct house *h, const char *name) {
-    struct buf temp, leaf;
-    buf_init(&temp, heap);
-    buf_init(&leaf, heap);
-    buf_init(&h->dir, heap);
-    platform_temp_dir(&temp);
-    buf_format(&leaf, "spt-pcs-%s-%u", name, (unsigned)platform_process_id());
-    platform_path_join(&h->dir, buf_str(&temp), buf_str(&leaf));
-    buf_drop(&leaf);
-    buf_drop(&temp);
-    struct error err;
-    (void)platform_dir_remove_all(buf_str(&h->dir), &err);
-    must(platform_dir_create_all(buf_str(&h->dir), &err), &err);
-    struct house_host_options o = {.dir = buf_str(&h->dir)};
-    static const uint32_t ids[] = {0};
-    house_raft_options_default(&o.raft, 0, ids, 1);
-    o.raft.heartbeat = 10;
-    o.raft.election_min = 20;
-    o.raft.election_max = 40;
-    must(house_host_start(heap, &o, &h->host, &err), &err);
-}
-
-static void house_down(struct house *h) {
-    if (h->host != nullptr) {
-        house_host_stop(h->host);
-        h->host = nullptr;
-    }
-    struct error err;
-    (void)platform_dir_remove_all(buf_str(&h->dir), &err);
-    buf_drop(&h->dir);
-}
-
-// --- A PC: its house's member, spotify-player's database open on its copy, and its line
+// --- A PC: its folder, spotify-player's database open on its copy, and its line
 
 struct pc {
-    struct house house;
+    struct buf dir;
+    struct house_host *host; // nullptr once it is off
     struct lang_db *db;
     struct lang_trio *t;
 };
+
+static void folder_up(struct pc *p, const char *name) {
+    struct buf temp, leaf;
+    buf_init(&temp, heap);
+    buf_init(&leaf, heap);
+    buf_init(&p->dir, heap);
+    platform_temp_dir(&temp);
+    buf_format(&leaf, "spt-pcs-%s-%u", name, (unsigned)platform_process_id());
+    platform_path_join(&p->dir, buf_str(&temp), buf_str(&leaf));
+    buf_drop(&leaf);
+    buf_drop(&temp);
+    struct error err;
+    (void)platform_dir_remove_all(buf_str(&p->dir), &err);
+    must(platform_dir_create_all(buf_str(&p->dir), &err), &err);
+}
+
+static void folder_down(struct pc *p) {
+    struct error err;
+    (void)platform_dir_remove_all(buf_str(&p->dir), &err);
+    buf_drop(&p->dir);
+}
 
 static struct pc pcs[LANG_TRIO_COPIES];
 static struct pc *on; // the PC the test is at
 
 static void pc_up(struct pc *p, struct lang_trio *t, uint32_t at) {
     *p = (struct pc){.t = t};
-    house_up(&p->house, at == 0 ? "first" : "second");
+    p->host = lang_trio_host(t, at);
+    folder_up(p, at == 0 ? "first" : "second");
     struct error err;
     const struct lang_db_options options = {.tables = &spt_rec_records_tables, .backend = &t->of[at].kept};
-    must(lang_db_open(p->house.host, &options, &p->db, &err), &err);
-    must(spt_rec_records_declare(p->house.host, &err), &err);
+    must(lang_db_open(p->host, &options, &p->db, &err), &err);
+    must(spt_rec_records_declare(p->host, &err), &err);
 }
 
 static void pc_off(struct pc *p) {
     struct error err;
     must(lang_db_close(p->db, &err), &err);
-    house_host_stop(p->house.host);
-    p->house.host = nullptr;
+    p->host = nullptr;
 }
 
 // As ix/roles' carrier does: the bytes to this PC, then to whichever PC leads, until an answer is given.
@@ -117,7 +100,7 @@ STATUS static enum status pc_carry(void *ctx, str ask, struct retry_stop *stop, 
     for (uint32_t tries = 0; tries < 200; tries++) {
         struct buf why;
         buf_init(&why, heap);
-        const enum lang_answer_end end = lang_answer(to->house.host, ask, answer, &why);
+        const enum lang_answer_end end = lang_answer(to->host, ask, answer, &why);
         buf_drop(&why);
         if (end == lang_answer_given) {
             return status_ok;
@@ -140,7 +123,7 @@ static void get_play(uint32_t n, struct spt_rec_play *out) {
     uint64_t version = 0;
     struct error err;
     *out = (struct spt_rec_play){};
-    CHECK(spt_rec_play_get(on->house.host, heap, str_from(key), out, &version, &err) == status_ok);
+    CHECK(spt_rec_play_get(on->host, heap, str_from(key), out, &version, &err) == status_ok);
 }
 
 static bool count_one(void *ctx, str key, uint64_t version, const struct spt_rec_play *play) {
@@ -152,7 +135,7 @@ static bool count_one(void *ctx, str key, uint64_t version, const struct spt_rec
 static size_t plays_there(void) {
     size_t n = 0;
     struct error err;
-    CHECK(spt_rec_play_list(on->house.host, heap, STR(""), count_one, &n, &err) == status_ok);
+    CHECK(spt_rec_play_list(on->host, heap, STR(""), count_one, &n, &err) == status_ok);
     return n;
 }
 
@@ -410,7 +393,7 @@ static void test_outside(void) {
     struct error err = {};
     struct buf born;
     buf_init(&born, heap);
-    platform_path_join(&born, buf_str(&pcs[0].house.dir), STR("born"));
+    platform_path_join(&born, buf_str(&pcs[0].dir), STR("born"));
     CHECK(platform_dir_create_all(buf_str(&born), &err) == status_ok);
     outside_comes(buf_str(&born), 6, 0);
     CHECK(plays_there() == 8);
@@ -508,7 +491,7 @@ static void test_deleted(void) {
     CHECK(spt_play_forget(STR("000000000004"), false, &gone, nullptr, &err) == status_ok && gone == 1);
     struct buf born;
     buf_init(&born, heap);
-    platform_path_join(&born, buf_str(&pcs[0].house.dir), STR("born"));
+    platform_path_join(&born, buf_str(&pcs[0].dir), STR("born"));
     outside_comes(buf_str(&born), 0, 6);
     CHECK(plays_there() == before - 1);
     buf_drop(&born);
@@ -664,7 +647,7 @@ int main(void) {
     pc_off(&pcs[1]);
     spt_line_set((struct lang_line){});
     for (uint32_t i = 0; i < LANG_TRIO_COPIES; i++) {
-        house_down(&pcs[i].house);
+        folder_down(&pcs[i]);
     }
     lang_test_end(b);
 
