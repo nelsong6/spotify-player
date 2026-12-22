@@ -84,4 +84,25 @@ void spt_cast_client_info(struct buf *out, bool muted, int64_t now);
 // A message of kind with body, as the client frames it (exposed for the tests' fake server).
 void spt_cast_frame(struct buf *out, uint16_t kind, uint16_t id, int64_t sent, str body);
 
+// --- The server's side (SES-1020's P13): the session sends what snapserver sent, over the PCs' link --------------
+
+// The server settings it sends a client at its hello, and again when another PC mutes or unmutes it.
+void spt_cast_say_settings(struct buf *out, const struct spt_cast_settings *s, int64_t now);
+// The codec header: pcm, with its RIFF WAVE header's rate, channels and bits.
+void spt_cast_say_codec_header(struct buf *out, struct spt_cast_format f, int64_t now);
+// A wire chunk of PCM recorded at server time timestamp.
+void spt_cast_say_chunk(struct buf *out, int64_t timestamp, str pcm, int64_t now);
+// The answer to a time request that arrived at received: the latency the server measured (received less the
+// request's sent), and its own clock now in the header, as snapserver answers it.
+void spt_cast_time_answer(struct buf *out, const struct spt_cast_header *request, int64_t received, int64_t now);
+
+// What a client said in one message: a hello's ID (the PC), a client info's muting, or a time request.
+struct spt_cast_said {
+    struct spt_cast_header header;
+    struct buf id; // a hello's
+    bool muted;    // a client info's
+};
+// One whole message a client sent, into out (whose id is init'd by the caller). Fails on anything else.
+STATUS enum status spt_cast_client_said(str bytes, struct spt_cast_said *out, struct error *err);
+
 #endif

@@ -649,12 +649,8 @@ static void cli_features(struct buf *out) {
 // session's relay.
 STATUS static enum status cli_answer_itself(const struct spt_cli_request *r, const struct spt_configs *configs,
                                             struct buf *data, struct allocator *a, struct error *err) {
-    struct buf base;
-    buf_init(&base, a);
-    spt_relay_base_url(&base, configs->app.cast_server);
     struct spt_client client;
-    spt_client_init_at(&client, nullptr, buf_str(&base), a);
-    buf_drop(&base);
+    spt_client_init_at(&client, nullptr, spt_cast_session_ix(), a);
     struct spt_cli_server own = {.a = a, .configs = configs, .client = &client};
     enum status result = spt_cli_handle_request(&own, r, data, err);
     spt_client_drop(&client);

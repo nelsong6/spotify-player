@@ -9,6 +9,7 @@
 #define SPT_WEB_SESSION_H
 
 #include "base.h"
+#include "budget.h"
 #include "decl.h"
 #include "librespot.h"
 
@@ -30,10 +31,26 @@ bool spt_web_token_expired(const struct spt_web_token *t, int64_t now_ms);
 STATUS enum status spt_web_token_refreshed(struct spt_web_token *t, str answer, int64_t now_ms, struct allocator *a,
                                            struct error *err);
 
-// A Web API request as the session sends it: the token read from ix/secrets, refreshed first when it has expired (and
-// kept again), and once more when Spotify answers 401; its answer's body appended to out. endpoint is after /v1/.
-STATUS enum status spt_web_session_call(struct librespot_http *h, str client_id, str method, str endpoint, bool has_body,
-                                        str body, struct buf *out, struct error *err);
+// What the session's requests go through: its HTTP side, the account's client id, the budget they all share and what
+// ends their waits.
+struct spt_web_session {
+    struct librespot_http *http;
+    str client_id;
+    struct spt_budget *budget;
+    struct retry_stop *stop;
+    bool at_once; // its requests are refused, rather than held here, when their turn isn't now
+};
+// A Web API request as the session sends it, under the budget (budget.h): the token read from ix/secrets, refreshed
+// first when it has expired (and kept again), and once more when Spotify answers 401; its answer's body appended to
+// out. endpoint is after /v1/. *refusal says what a refused one was answered (a 429's Retry-After: the caller's to
+// wait out).
+STATUS enum status spt_web_session_call(const struct spt_web_session *w, str method, str endpoint, bool has_body,
+                                        str body, struct buf *out, struct librespot_web_refusal *refusal,
+                                        struct error *err);
+// until_accepted: the same, sent again once each refusal for the rate limit has passed, for as long as it takes; it
+// ends by its answer, any other failure, or w->stop.
+STATUS enum status spt_web_session_accepted(const struct spt_web_session *w, str method, str endpoint, bool has_body,
+                                            str body, struct buf *out, struct error *err);
 // lib.rs's refresh_token at the session's start: the token refreshed when it has expired, and kept.
 STATUS enum status spt_web_session_ready(struct librespot_http *h, str client_id, struct error *err);
 

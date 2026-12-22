@@ -1,8 +1,11 @@
-// spotify-player's database (spt_database.h): the play history and the last session, and the named calls that read and
-// change them (gen/history/calls.proto), answered on the database's thread. Nothing here plays or reaches Spotify.
+// spotify-player's database (spt_database.h): the play history, the last session, the shared screen and the kept
+// playlists' marks, and the named calls that read and change them (gen/history/calls.proto), answered on the database's
+// thread. Nothing here plays or reaches Spotify.
 #include "spt_database.h"
 
 #include "last_session.h"
+
+#include <house_backend_pc.h>
 
 #include "history/records.h"
 #include "history/records.inc"
@@ -52,7 +55,8 @@ enum status spt_rec_start_last_on(struct house_node *node, struct lang_writing *
     const struct spt_last_start start = {.is_tracks = !in->has_context_uri,
                                          .context_uri = in->context_uri,
                                          .uris = in->uris.items,
-                                         .uri_count = in->uris.len};
+                                         .uri_count = in->uris.len,
+                                         .radio = in->radio};
     return !spt_last_session_edit_start(&s, &start)
                ? status_ok
                : spt_rec_last_session_put_in(w, STR(SPT_LAST_SESSION_KEY), &s, &version, err);
@@ -72,6 +76,121 @@ enum status spt_rec_place_last_on(struct house_node *node, struct lang_writing *
     return !spt_last_session_edit_place(&s, version != 0, &place)
                ? status_ok
                : spt_rec_last_session_put_in(w, STR(SPT_LAST_SESSION_KEY), &s, &version, err);
+}
+
+// The last session changed as edit says, and put when it was.
+STATUS static enum status be_last_edited(struct house_node *node, struct lang_writing *w, struct allocator *a,
+                                         struct spt_rec_saved_radio *radio, str continue_mode, struct error *err) {
+    struct spt_rec_last_session s = {};
+    uint64_t version = 0;
+    if (spt_rec_last_session_get_on(node, a, STR(SPT_LAST_SESSION_KEY), &s, &version, err) != status_ok) {
+        return status_failed;
+    }
+    const bool changed = radio != nullptr ? spt_last_session_edit_radio(&s, version != 0, radio)
+                                          : spt_last_session_edit_mode(&s, spt_last_continue_mode(continue_mode));
+    return !changed ? status_ok : spt_rec_last_session_put_in(w, STR(SPT_LAST_SESSION_KEY), &s, &version, err);
+}
+
+enum status spt_rec_radio_last_on(struct house_node *node, struct lang_writing *w, struct allocator *a,
+                                  const struct spt_rec_radio_last_ask *in, struct spt_rec_last_kept *out,
+                                  struct error *err) {
+    (void)out;
+    if (in->radio == nullptr) {
+        error_set(err, "no radio to keep");
+        return status_failed;
+    }
+    return be_last_edited(node, w, a, in->radio, STR(""), err);
+}
+
+enum status spt_rec_mode_last_on(struct house_node *node, struct lang_writing *w, struct allocator *a,
+                                 const struct spt_rec_mode_last_ask *in, struct spt_rec_last_kept *out,
+                                 struct error *err) {
+    (void)out;
+    return be_last_edited(node, w, a, nullptr, in->continue_mode, err);
+}
+
+// --- The shared screen: one
+
+#define BE_SCREEN_KEY "shared"
+
+enum status spt_rec_read_screen_on(struct house_node *node, struct allocator *a, const struct spt_rec_read_screen_ask *in,
+                                   struct spt_rec_read_screen_answer *out, struct error *err) {
+    (void)in;
+    struct spt_rec_screen *s = lang_new(a, &spt_rec_screen_desc);
+    uint64_t version = 0;
+    if (spt_rec_screen_get_on(node, a, STR(BE_SCREEN_KEY), s, &version, err) != status_ok) {
+        return status_failed;
+    }
+    out->screen = version != 0 ? s : nullptr;
+    return status_ok;
+}
+
+enum status spt_rec_keep_screen_on(struct house_node *node, struct lang_writing *w, struct allocator *a,
+                                   const struct spt_rec_keep_screen_ask *in, struct spt_rec_screen_kept *out,
+                                   struct error *err) {
+    (void)out;
+    struct spt_rec_screen s = {};
+    uint64_t version = 0;
+    if (spt_rec_screen_get_on(node, a, STR(BE_SCREEN_KEY), &s, &version, err) != status_ok) {
+        return status_failed;
+    }
+    if (version != 0 && str_eq(s.screen_json, in->screen_json)) {
+        return status_ok;
+    }
+    s.screen_json = in->screen_json;
+    return spt_rec_screen_put_in(w, STR(BE_SCREEN_KEY), &s, &version, err);
+}
+
+// --- The kept playlists
+
+enum status spt_rec_read_playlist_on(struct house_node *node, struct allocator *a,
+                                     const struct spt_rec_read_playlist_ask *in, struct spt_rec_read_playlist_answer *out,
+                                     struct error *err) {
+    struct spt_rec_kept_playlist *p = lang_new(a, &spt_rec_kept_playlist_desc);
+    uint64_t version = 0;
+    if (spt_rec_kept_playlist_get_on(node, a, in->id, p, &version, err) != status_ok) {
+        return status_failed;
+    }
+    out->kept = version != 0 ? p : nullptr;
+    return status_ok;
+}
+
+enum status spt_rec_keep_playlist_on(struct house_node *node, struct lang_writing *w, struct allocator *a,
+                                     const struct spt_rec_keep_playlist_ask *in, struct spt_rec_playlist_kept *out,
+                                     struct error *err) {
+    (void)out;
+    if (in->id.len == 0 || in->kept == nullptr) {
+        error_set(err, "no playlist to keep");
+        return status_failed;
+    }
+    struct spt_rec_kept_playlist p = {};
+    uint64_t version = 0;
+    if (spt_rec_kept_playlist_get_on(node, a, in->id, &p, &version, err) != status_ok) {
+        return status_failed;
+    }
+    const struct spt_rec_kept_playlist *now = in->kept;
+    if (now->has_history_after_ms && (!p.has_history_after_ms || p.history_after_ms < now->history_after_ms)) {
+        p.has_history_after_ms = true;
+        p.history_after_ms = now->history_after_ms;
+    }
+    if (now->has_last_kept_ms) {
+        p.has_last_kept_ms = true;
+        p.last_kept_ms = now->last_kept_ms;
+    }
+    if (now->has_kept_at) {
+        p.has_kept_at = true;
+        p.kept_at = now->kept_at;
+    }
+    return spt_rec_kept_playlist_put_in(w, in->id, &p, &version, err);
+}
+
+// --- Where it plays
+
+enum status spt_rec_where_plays_on(struct house_node *node, struct allocator *a, const struct spt_rec_where_plays_ask *in,
+                                   struct spt_rec_where_plays_answer *out, struct error *err) {
+    (void)node, (void)in, (void)err;
+    out->pc = lang_str_copy(a, house_backend_pc_holder(STR(HOUSE_BACKEND_JOB_SPOTIFY)));
+    return status_ok;
 }
 
 // --- The plays

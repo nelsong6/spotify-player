@@ -1,6 +1,6 @@
-// The last playback, saved so a restart picks up where it left off (state/session.rs):
-// last_session.json in the cache folder, or the session_file the settings name. Several instances may
-// share the file; each takes in what another wrote.
+// The last playback as a PC keeps it to show (state/session.rs): what the session plays, its radio's page and what
+// plays when it runs out. The house's record is the one there is (last_session.h): the client sends what is changed
+// here to it, and takes in what it says as it changes (client.h's keep), so every PC has the same.
 #ifndef SPT_SESSION_H
 #define SPT_SESSION_H
 
@@ -44,28 +44,13 @@ bool spt_saved_session_is_empty(const struct spt_saved_session *s);
 // its tracks.
 bool spt_saved_session_holds(const struct spt_saved_session *s, bool has_context, str context_uri, str track_uri);
 
-// The session being recorded, and the file it goes to.
 struct spt_session_state {
     struct allocator *a;
-    struct buf path;
     struct spt_saved_session session;
-    // When it was last written, on the monotonic clock, and whether it has been.
-    bool saved;
-    uint64_t last_saved_ms;
-    // The file's modified time when this instance last wrote or read it.
-    bool seen;
-    int64_t seen_secs;
-    uint32_t seen_ns;
 };
 
-// The session file's path: session_file when it is set, else last_session.json in the cache folder.
-void spt_session_path(struct buf *out, str session_file, str cache_folder);
-void spt_session_state_init(struct spt_session_state *s, str path, struct allocator *a);
+void spt_session_state_init(struct spt_session_state *s, struct allocator *a);
 void spt_session_state_drop(struct spt_session_state *s);
-
-// The session saved by the previous run, or false when there is none, it is empty, or it can't be
-// read (a problem then says so).
-bool spt_session_load(str path, struct spt_saved_session *out, struct allocator *a);
 
 // A new playback started. A radio page recorded just before stays when the playback is its tracks.
 void spt_session_record_start(struct spt_session_state *s, const struct spt_playback_start *playback);
@@ -73,7 +58,9 @@ void spt_session_record_start(struct spt_session_state *s, const struct spt_play
 void spt_session_record_radio(struct spt_session_state *s, str uri, str kind, struct spt_track *tracks, size_t count,
                               bool has_source, str source_playlist);
 void spt_session_cycle_continue_mode(struct spt_session_state *s);
-// Takes in the file when another instance wrote it since this one last did.
-void spt_session_sync(struct spt_session_state *s);
+// Whether the radio's tracks are the URIs of a playback of tracks, in order.
+bool spt_saved_radio_is(const struct spt_saved_radio *radio, const struct buf *uris, size_t count);
+// A radio page's name, from its seed: "radio:<uri>" and "<name> Radio" (radio_id).
+void spt_radio_id(struct buf *uri, struct buf *kind, str seed_uri, str seed_name, struct allocator *a);
 
 #endif

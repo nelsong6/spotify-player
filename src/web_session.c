@@ -3,11 +3,13 @@
 //
 // Where it departs from rspotify: the token is read from ix/secrets at each call and written back when refreshed (no
 // {client_id}_token.json beside the session); a 401 refreshes it once, as rspotify's refetch does, and any other
-// failure is the HTTP side's (ix/librespot's, a 429's short wait taken there).
+// failure is the HTTP side's (ix/librespot's) or the budget's.
 #include "web_session.h"
 
 #include "base/dates.h"
 #include "platform/core.h"
+#include "platform/thread.h"
+#include "problem.h"
 #include "utils.h"
 
 #include <secrets/declare.h>
@@ -123,36 +125,93 @@ STATUS static enum status web_token_refresh(struct librespot_http *h, str client
     return result;
 }
 
+// One call at a time reads and refreshes the token: the PCs' requests come several at once, and a refresh ends the
+// refresh token before it, so two at once would lose the sign-in.
+static struct platform_mutex web_token_lock = PLATFORM_MUTEX_INIT;
+
+// The token to send with, into t: the one kept, refreshed first when it has expired, or when it is still stale, the
+// one Spotify refused (empty: none was).
+STATUS static enum status web_token_now(struct librespot_http *h, str client_id, str stale, struct spt_web_token *t,
+                                        struct allocator *a, struct error *err) {
+    platform_mutex_lock(&web_token_lock);
+    enum status result = web_token_read(t, a, err);
+    if (result == status_ok && (spt_web_token_expired(t, platform_unix_ms()) ||
+                                (stale.len > 0 && str_eq(buf_str(&t->access_token), stale)))) {
+        result = web_token_refresh(h, client_id, t, a, err);
+    }
+    platform_mutex_unlock(&web_token_lock);
+    // refetch_token's word for it, for every PC's window
+    if (result == status_ok) {
+        spt_session_problem_clear(spt_problem_sign_in);
+    } else {
+        struct buf text;
+        buf_init(&text, a);
+        buf_format(&text, "Can't renew the Spotify sign-in: %s", error_text(err).ptr);
+        spt_session_problem_set(spt_problem_sign_in, buf_str(&text));
+        buf_drop(&text);
+    }
+    return result;
+}
+
 STATUS enum status spt_web_session_ready(struct librespot_http *h, str client_id, struct error *err) {
     struct allocator *a = alloc_heap();
     struct spt_web_token t = {};
-    enum status result = web_token_read(&t, a, err);
-    if (result == status_ok && spt_web_token_expired(&t, platform_unix_ms())) {
-        result = web_token_refresh(h, client_id, &t, a, err);
+    enum status result = web_token_now(h, client_id, STR(""), &t, a, err);
+    decl_drop(&spt_web_token_decl, &t);
+    return result;
+}
+
+struct web_sending {
+    struct librespot_http *http;
+    str access_token;
+};
+
+// One request, its turn come.
+STATUS static enum status web_send(void *ctx, const struct spt_budget_ask *q, struct buf *out,
+                                   struct librespot_web_refusal *refusal, struct error *err) {
+    const struct web_sending *s = ctx;
+    return librespot_web_api_request(s->http, s->access_token, q->method, q->endpoint, q->has_body, q->body, out,
+                                     refusal, err);
+}
+
+STATUS enum status spt_web_session_call(const struct spt_web_session *w, str method, str endpoint, bool has_body,
+                                        str body, struct buf *out, struct librespot_web_refusal *refusal,
+                                        struct error *err) {
+    struct allocator *a = alloc_heap();
+    *refusal = (struct librespot_web_refusal){};
+    struct spt_web_token t = {};
+    enum status result = web_token_now(w->http, w->client_id, STR(""), &t, a, err);
+    // again once, with a new token, when Spotify refuses this one
+    for (int tries = 0; result == status_ok; tries++) {
+        struct web_sending s = {.http = w->http, .access_token = buf_str(&t.access_token)};
+        const struct spt_budget_ask q = {
+            .method = method, .endpoint = endpoint, .has_body = has_body, .body = body, .at_once = w->at_once, .ctx = &s,
+            .send = web_send};
+        result = spt_budget_call(w->budget, &q, w->stop, out, refusal, err);
+        if (result == status_ok || refusal->status != 401 || tries > 0) break;
+        struct spt_web_token fresh = {};
+        result = web_token_now(w->http, w->client_id, buf_str(&t.access_token), &fresh, a, err);
+        decl_drop(&spt_web_token_decl, &t);
+        t = fresh;
     }
     decl_drop(&spt_web_token_decl, &t);
     return result;
 }
 
-STATUS enum status spt_web_session_call(struct librespot_http *h, str client_id, str method, str endpoint, bool has_body,
-                                        str body, struct buf *out, struct error *err) {
-    struct allocator *a = alloc_heap();
-    struct spt_web_token t = {};
-    enum status result = web_token_read(&t, a, err);
-    if (result == status_ok && spt_web_token_expired(&t, platform_unix_ms())) {
-        result = web_token_refresh(h, client_id, &t, a, err);
-    }
-    if (result == status_ok) {
-        const size_t had = out->len;
-        bool unauthorized = false;
-        result = librespot_web_api_request(h, buf_str(&t.access_token), method, endpoint, has_body, body, out,
-                                           &unauthorized, err);
-        if (result != status_ok && unauthorized && web_token_refresh(h, client_id, &t, a, err) == status_ok) {
-            out->len = had;
-            result = librespot_web_api_request(h, buf_str(&t.access_token), method, endpoint, has_body, body, out,
-                                               &unauthorized, err);
+STATUS enum status spt_web_session_accepted(const struct spt_web_session *w, str method, str endpoint, bool has_body,
+                                            str body, struct buf *out, struct error *err) {
+    for (;;) {
+        struct librespot_web_refusal refusal;
+        if (spt_web_session_call(w, method, endpoint, has_body, body, out, &refusal, err) == status_ok) return status_ok;
+        if (refusal.status != 429) return status_failed;
+        const uint64_t seconds = spt_web_held_s(refusal.has_retry_after, refusal.retry_after_s);
+        spt_log(spt_log_warn, "Spotify's rate limit holds %.*s %.*s; it is sent again in %llu s", (int)method.len,
+                method.ptr, (int)endpoint.len, endpoint.ptr, (unsigned long long)seconds);
+        spt_session_problem_wait(spt_problem_waiting, STR("Spotify's rate limit holds the session's requests"),
+                                 seconds * 1000);
+        if (!retry_pause(w->stop, seconds * 1000)) {
+            error_set(err, "the session stopped here");
+            return status_failed;
         }
     }
-    decl_drop(&spt_web_token_decl, &t);
-    return result;
 }
