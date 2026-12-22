@@ -21,6 +21,8 @@ Spotify or reaches another PC:
   test's own, Spotify's answers made up.
 - `test/cast_serve_test.c`: the cast from the holder to three PCs, over links on loopback.
 - `test/session_app_test.c`: what the session app says and records, its player's events made up.
+- `test/sign_in_test.c`: the sign-in's renewal, against a made-up Spotify and home: it is kept and home before the job goes, whatever
+  stops meanwhile.
 - `test/pcs_test.c`: spotify-player's database on a backend of three in ix/house's simulation: the history, the last
   session, the next radio and the kept playlists, with Spotify's answers made up, and the backend's job run.
 - `test/session_part_test.c`: the part that starts the session, with made-up credentials and nothing listening in

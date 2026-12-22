@@ -55,6 +55,7 @@
 #include "screen_wire.h"
 #include "session_shown.h"
 #include "utils.h"
+#include "sign_in.h"
 #include "web_session.h"
 
 #include <house_backend_pc.h>
@@ -74,8 +75,10 @@ SECRETS_DECLARE(spt_session, "spotify-player", SPT_SESSION_SECRETS);
 
 bool spt_session_quiet_of(const struct librespot_player_event *e, bool *quiet) {
     switch (e->kind) {
-    case librespot_player_end_of_track:
     case librespot_player_unavailable:
+        *quiet = true;
+        return e->track; // the one after the song playing: that plays on
+    case librespot_player_end_of_track:
     case librespot_player_paused:
     case librespot_player_stopped:
         *quiet = true;
@@ -224,12 +227,14 @@ struct app_run {
     struct platform_thread *next_thread;
     struct platform_thread *keeper_thread;
     bool resumed_ended;
+    uint32_t unplayed; // the songs that couldn't be played since one last played; the events' thread alone
 };
 
 struct spt_session_app {
     struct allocator *a;
     struct spt_session_app_config config;
-    struct buf device_name, release, client_id;
+    struct buf device_name, release;
+    struct spt_sign_in *sign_in; // the Web API's, whose renewals outlast a run
     struct platform_queue *control;
     struct platform_thread *control_thread;
     struct app_run *run; // the control thread's
@@ -323,6 +328,36 @@ static void app_shown_changed(struct app_run *r) {
     retry_ready_tell(r->shown_ready);
 }
 
+void spt_unplayed_text(const struct librespot_player_event *e, struct buf *out) {
+    const str name = e->audio_item != nullptr ? e->audio_item->name : (str){0};
+    if (name.len > 0) {
+        buf_format(out, "\"%.*s\" can't be played now, so it is skipped", (int)name.len, name.ptr);
+    } else {
+        buf_put(out, STR("A song can't be played now, so it is skipped"));
+    }
+}
+
+// How long it is said, and how many in a row may start the next radio: with the way to Spotify down every song fails,
+// and radio after radio would be asked for.
+#define APP_UNPLAYED_SHOWN_MS ((uint64_t)15 * 1000)
+#define APP_UNPLAYED_MOST 3U
+
+// A song that can't be played: Spirc goes on to the one after it. Said to him, and when nothing follows one that was to
+// play, the next radio's thread takes it as one that ended.
+static void app_unplayed(struct app_run *r, const struct librespot_player_event *e) {
+    if (e->kind == librespot_player_playing) r->unplayed = 0;
+    if (e->kind != librespot_player_unavailable) return;
+    struct buf text;
+    buf_init(&text, r->app->a);
+    spt_unplayed_text(e, &text);
+    spt_session_problem_wait(spt_problem_command, buf_str(&text), APP_UNPLAYED_SHOWN_MS);
+    buf_drop(&text);
+    if (e->track && e->value && r->unplayed < APP_UNPLAYED_MOST) {
+        r->unplayed++;
+        (void)platform_queue_send(r->ended, &e->track_id);
+    }
+}
+
 // A song played out, or the one resumed already had and nothing came after it: the next radio's thread looks whether
 // something plays after it (continue_after_end).
 static void app_ended(struct app_run *r, const struct librespot_player_event *e) {
@@ -410,6 +445,7 @@ static void app_events_run(void *arg) {
         }
         if (e.kind == librespot_player_playing) spt_session_problem_clear(spt_problem_radio_stopped);
         app_ended(r, &e);
+        app_unplayed(r, &e);
         if (shown) app_shown_changed(r); // once the last session's place is recorded: where it left off is read there
         if (e.kind == librespot_player_playing && spt_session_unheard(true, known, heard.len)) {
             app_pause(r, "No PC plays the session aloud");
@@ -612,7 +648,7 @@ static void app_run_free(struct app_run *r) {
 // What the run's Web API requests go through.
 static struct spt_web_session app_web(const struct app_run *r) {
     return (struct spt_web_session){
-        .http = r->http, .client_id = buf_str(&r->app->client_id), .budget = r->app->budget, .stop = r->stop};
+        .http = r->http, .sign_in = r->app->sign_in, .budget = r->app->budget, .stop = r->stop};
 }
 
 // A song's details as the Web API gives them, asked for once while it is the song shown (*uri and *json keep it): a
@@ -1353,6 +1389,7 @@ static bool app_turn_end(struct app_turn *t) {
     const uint64_t from = platform_timer_ms();
     platform_mutex_lock(&app->lock);
     app->want = 0;
+    spt_sign_in_closes(app->sign_in);
     const bool starting = app->started != t->turn;
     platform_mutex_unlock(&app->lock);
     if (starting) {
@@ -1407,7 +1444,8 @@ static bool app_plays(struct spt_session_app *app, uint64_t turn, struct retry_s
 
 bool spt_session_app_may_end(void *ctx, uint64_t asked_ms) {
     struct spt_session_app *app = ctx;
-    return spt_not_yet_may_end(&app->not_yet, asked_ms);
+    // the sign-in last: once it says so, no renewal begins
+    return spt_not_yet_may_end(&app->not_yet, asked_ms) && spt_sign_in_may_end(app->sign_in);
 }
 
 void spt_session_app_run(void *ctx, struct retry_stop *stop) {
@@ -1422,6 +1460,7 @@ void spt_session_app_run(void *ctx, struct retry_stop *stop) {
             return;
         }
         t.turn = app->want = ++app->turn;
+        spt_sign_in_opens(app->sign_in);
         platform_mutex_unlock(&app->lock);
         (void)platform_queue_send(app->control, &(struct app_msg){.kind = app_msg_start, .turn = t.turn});
         (void)retry_ready_wait(app->told, STR("the music session's start"), retry_no_limit, stop, app_turn_started, &t,
@@ -1657,8 +1696,8 @@ enum status spt_session_app_new(const struct spt_session_app_config *config, str
     buf_put(&app->device_name, config->device_name);
     buf_init(&app->release, kept);
     buf_put(&app->release, config->release);
-    buf_init(&app->client_id, kept);
-    buf_put(&app->client_id, config->client_id);
+    app->sign_in = spt_sign_in_new(&(struct spt_sign_in_config){
+        .a = kept, .client_id = config->client_id, .stand_in = config->http_stand_in, .world = config->world});
     platform_mutex_init(&app->lock);
     platform_mutex_init(&app->problems_lock);
     spt_not_yet_init(&app->not_yet, config->world);
@@ -1729,6 +1768,7 @@ void spt_session_app_end(struct spt_session_app *app) {
     retry_stop_now(app->life);
     retry_ready_tell(app->told); // the job's run, if there is one, ends its turn
     const bool stopped = t.turn == 0 || app_turn_end(&t);
+    (void)spt_sign_in_end(app->sign_in, SPT_SIGN_IN_END_MS);
     if (!stopped) {
         platform_thread_detach(app->control_thread); // it ends with ix, and what it still holds with it
         return;

@@ -1,7 +1,7 @@
 // The session's own Web API client (SES-1020's P12b): spotify-player 0.25.8's rspotify AuthCodePkceSpotify under the
 // account's client_id (the hub's D2), its token rspotify's {client_id}_token.json, kept in ix/secrets
-// (spotify-player/web-api-token, which the wad brings from spt-session's cache and the session writes again at each
-// refresh). The requests go through ix/librespot's web_api and accounts doors (librespot_web_api_*).
+// (spotify-player/web-api-token, which the release that starts the session brings from spt-session's cache and sign_in.h
+// renews). The requests go through ix/librespot's web_api and accounts doors (librespot_web_api_*).
 //
 // When Spotify ends the refresh token (after about six months), the sign-in in a browser is D2's loopback_given door,
 // which isn't here: until then each call fails, saying so.
@@ -31,11 +31,13 @@ bool spt_web_token_expired(const struct spt_web_token *t, int64_t now_ms);
 STATUS enum status spt_web_token_refreshed(struct spt_web_token *t, str answer, int64_t now_ms, struct allocator *a,
                                            struct error *err);
 
-// What the session's requests go through: its HTTP side, the account's client id, the budget they all share and what
+struct spt_sign_in; // sign_in.h
+
+// What the session's requests go through: its HTTP side, the account's sign-in, the budget they all share and what
 // ends their waits.
 struct spt_web_session {
     struct librespot_http *http;
-    str client_id;
+    struct spt_sign_in *sign_in;
     struct spt_budget *budget;
     struct retry_stop *stop;
     bool at_once; // its requests are refused, rather than held here, when their turn isn't now
@@ -51,7 +53,5 @@ STATUS enum status spt_web_session_call(const struct spt_web_session *w, str met
 // ends by its answer, any other failure, or w->stop.
 STATUS enum status spt_web_session_accepted(const struct spt_web_session *w, str method, str endpoint, bool has_body,
                                             str body, struct buf *out, struct error *err);
-// lib.rs's refresh_token at the session's start: the token refreshed when it has expired, and kept.
-STATUS enum status spt_web_session_ready(struct librespot_http *h, str client_id, struct error *err);
 
 #endif

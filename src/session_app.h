@@ -22,8 +22,11 @@
 #define SPT_SESSION_FOLLOW_KIND "spotify-player.follow"
 
 // Whether a player event says the player is quiet now (*quiet) or playing (!*quiet); false: it says neither.
-// Quiet: between tracks (end of track, unavailable), paused or stopped; not: loading or playing.
+// Quiet: between tracks (end of track, one unavailable), paused or stopped; not: loading or playing. That the song after
+// the one playing is unavailable says neither.
 bool spt_session_quiet_of(const struct librespot_player_event *e, bool *quiet);
+// What the PCs are told of a song that can't be played (an unavailable event), appended to out.
+void spt_unplayed_text(const struct librespot_player_event *e, struct buf *out);
 
 // --- The stored credentials (ix/secrets' spotify-player/credentials): librespot's credentials.json, as the wad
 // brings it from spt-session's cache, and as each login's new ones are kept.

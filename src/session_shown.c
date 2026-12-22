@@ -23,8 +23,10 @@ bool spt_shown_told(struct spt_shown *s, const struct librespot_player_event *e,
         break;
     case librespot_player_position_correction:
     case librespot_player_seeked: break;
-    case librespot_player_stopped:
     case librespot_player_unavailable:
+        if (!e->track) return false; // the song after the one playing
+        [[fallthrough]];
+    case librespot_player_stopped:
         buf_clear(&s->track_uri);
         s->is_playing = false;
         break;

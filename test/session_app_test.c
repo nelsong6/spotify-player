@@ -18,6 +18,7 @@
 #include "platform.h"
 #include "play_report.h"
 #include "session_app.h"
+#include "session_shown.h"
 
 #include <house_backend.h>
 
@@ -467,6 +468,23 @@ static void test_credentials_and_unheard(void) {
     CHECK(spt_session_quiet_of(&e, &quiet) && quiet);
     e.kind = librespot_player_seeked;
     CHECK(!spt_session_quiet_of(&e, &quiet));
+
+    // The song after the one playing can't be played: the one playing plays on, and he is told which.
+    struct spt_shown shown = {.is_playing = true};
+    buf_init(&shown.track_uri, heap);
+    struct librespot_audio_item item = {.name = STR("Made Up")};
+    e = (struct librespot_player_event){.kind = librespot_player_unavailable, .audio_item = &item};
+    CHECK(!spt_session_quiet_of(&e, &quiet));
+    CHECK(!spt_shown_told(&shown, &e, 1) && shown.is_playing);
+    struct buf said;
+    buf_init(&said, heap);
+    spt_unplayed_text(&e, &said);
+    CHECK(str_eq(buf_str(&said), STR("\"Made Up\" can't be played now, so it is skipped")));
+    buf_drop(&said);
+    e.track = true;
+    CHECK(spt_session_quiet_of(&e, &quiet) && quiet);
+    CHECK(spt_shown_told(&shown, &e, 1) && !shown.is_playing);
+    buf_drop(&shown.track_uri);
 }
 
 int main(void) {

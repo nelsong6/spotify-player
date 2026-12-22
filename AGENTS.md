@@ -49,6 +49,7 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `backend.c`, `asks.c`, `brought.c` | Its database: the plays and the last session, the calls that ask it, and what lay on the house's log before |
 | `follow.c`                    | The session following Spotify's cluster, and the player playing along (P12b)          |
 | `web_session.c`               | The session's own Web API client: the PKCE token from ix/secrets, refreshed (P12b)     |
+| `sign_in.c`                   | That token's renewal, which no stop cuts and the job waits for until home has it       |
 | `session_part.c`              | What starts the session app on each PC, once its sign-in is in ix/secrets (P14)        |
 | `budget.c`                    | The Web API's request budget: one pace, identical reads merged, 429s waited out (P14)  |
 | `radio_next.c`, `keeper.c`    | The next radio when the playback runs out; the kept playlists (P14)                    |
