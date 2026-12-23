@@ -67,8 +67,7 @@ isolated instance on a throwaway world), how to preview it for him, and how his
 open window gets a new release. Read it before running spt or touching its window.
 
 The build and tests are ix/builder's (README, Build and verify); CI is the C suite (topic `ci-c`).
-Tests run against a recorded Web API and fake sessions on loopback (`test/fake_relay.h`); nothing
-in a test calls Spotify, and fixtures are synthetic, never Nelson's data.
+Tests run against fake sessions on loopback; nothing in a test calls Spotify, and fixtures are synthetic, never Nelson's data.
 
 ## Conventions
 

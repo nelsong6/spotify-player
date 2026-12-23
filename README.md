@@ -62,8 +62,8 @@ an ix/ix checkout (its ix.md, §8.1), naming this one's folder:
     bootstrap test ix/spotify-player=<this checkout>
 
 That builds the program (`out/debug/bin/ix.spotify-player`) and the tests under ASan and UBSan,
-and runs them. Keep local builds to four cores (`-j 4`). The tests run against a recorded Web API
-and fake sessions on loopback (`test/fake_relay.h`); nothing calls Spotify.
+and runs them. Keep local builds to four cores (`-j 4`). The tests run against fake sessions
+on loopback; nothing calls Spotify.
 
 ## How it ships
 

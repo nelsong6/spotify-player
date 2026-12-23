@@ -3,7 +3,7 @@
 #include "check.h"
 #include "client.h"
 #include "events.h"
-#include "fake_relay.h"
+#include "platform/ipc.h"
 #include "platform/system.h"
 #include "platform/test_waited.h"
 #include "problem.h"
