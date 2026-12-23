@@ -1127,7 +1127,6 @@ STATUS static enum status client_random_track_radio(struct spt_client *c, str pl
 
 // --- Playlists and the library ---------------------------------------------------------------------
 
-// The cached playlist's context, under the lock, or nullptr.
 // The playlist is fetched again the next time it's shown.
 static void client_forget_playlist(struct spt_client *c, str playlist_id) {
     struct buf key;
