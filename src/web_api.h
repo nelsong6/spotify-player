@@ -48,9 +48,8 @@ STATUS enum status spt_web_call(struct spt_web *w, str method, str endpoint, con
 STATUS enum status spt_web_get(struct spt_web *w, str endpoint, struct buf *out, struct error *err);
 
 // Calls each item of every page of a paged endpoint (rspotify's Page): 50 at a time with
-// market=from_token, in batches that grow to 4 pages, until a page comes back short or count items
-// are asked for (0: until a short page). Pages are asked for one after another, in the order the
-// Rust's parallel batch asked for them.
+// market=from_token, one after another, until a page comes back short or count items are asked for (0: until a short
+// page).
 typedef void spt_web_item_fn(void *ctx, struct yyjson_val *item);
 STATUS enum status spt_web_all_pages(struct spt_web *w, str endpoint, size_t count, spt_web_item_fn *each, void *ctx,
                                      struct error *err);

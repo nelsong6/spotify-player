@@ -14,6 +14,8 @@
 #include "screen_serve.h"
 #include "ui.h"
 
+#include <string.h>
+
 static struct spt_configs configs;
 static struct spt_state state;
 static struct spt_client client;
@@ -27,7 +29,7 @@ struct route {
 };
 static struct authclient_link *link;
 static _Atomic bool held;
-static struct route routes[2];
+static struct route routes[4];
 
 static str where(void *ctx, struct retry_stop *stop) {
     (void)ctx, (void)stop;
@@ -298,6 +300,40 @@ static void home_is_away(void) {
     state_down();
 }
 
+// An artist's page from what Spotify gives an app of one's own: no top tracks, and the albums 10 at a time.
+static void an_artist_opens(void) {
+    state_up();
+#define ALBUM "{\"id\":\"aaaaaaaaaaaaaaaaaaaaaa\",\"name\":\"made up\",\"release_date\":\"2001\",\"artists\":[]}"
+#define SONG(id, artist)                                                                                               \
+    "{\"id\":\"" id "\",\"name\":\"made up\",\"artists\":[{\"id\":\"" artist "\",\"name\":\"Made Up\"}]}"
+    routes[0] = (struct route){"GET artists/1111111111111111111111", 200,
+                               "{\"id\":\"1111111111111111111111\",\"name\":\"Made Up\"}"};
+    routes[1] = (struct route){"GET search?q=artist%3AMade+Up&type=track&limit=10", 200,
+                               "{\"tracks\":{\"items\":[" SONG("bbbbbbbbbbbbbbbbbbbbbb", "1111111111111111111111") ","
+                               SONG("cccccccccccccccccccccc", "2222222222222222222222") "]}}"};
+    routes[2] = (struct route){
+        "GET artists/1111111111111111111111/albums?include_groups=album,single&market=from_token&limit=10&offset=0", 200,
+        "{\"items\":[" ALBUM "," ALBUM "," ALBUM "," ALBUM "," ALBUM "," ALBUM "," ALBUM "," ALBUM "," ALBUM "," ALBUM "]}"};
+    routes[3] = (struct route){
+        "GET artists/1111111111111111111111/albums?include_groups=album,single&market=from_token&limit=10&offset=10", 200,
+        "{\"items\":[" ALBUM "]}"};
+#undef SONG
+#undef ALBUM
+    atomic_store(&held, true);
+    struct spt_context context;
+    struct error err;
+    const enum status opens =
+        spt_web_artist_context(&client.web, STR("1111111111111111111111"), false, &context, &err);
+    CHECK(opens == status_ok);
+    if (opens == status_ok) {
+        CHECK(context.tracks.len == 1 && context.albums.len == 11);
+        decl_drop(&spt_context_decl, &context);
+    }
+    atomic_store(&held, false);
+    memset(routes, 0, sizeof routes);
+    state_down();
+}
+
 int main(void) {
     platform_saves_dir_for_test();
     link = authclient_link_new(&(struct authclient_link_config){.self = STR("den")});
@@ -310,6 +346,7 @@ int main(void) {
     keys_reach_the_client();
     a_song_that_is_there_stays();
     the_library_comes_back();
+    an_artist_opens();
 
     authclient_link_free(link);
     spt_problems_finish();
