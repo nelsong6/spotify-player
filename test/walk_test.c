@@ -171,7 +171,7 @@ static void press_with(uint32_t c, uint8_t modifiers) {
 }
 
 static void press(const char *keys) {
-    for (; *keys != '\0'; keys++) press_with((uint32_t)*keys, 0);
+    for (size_t i = 0; keys[i] != '\0'; i++) press_with((uint32_t)keys[i], 0);
 }
 
 static void press_enter(void) {
@@ -320,9 +320,9 @@ static void the_queue_keeps_its_order(void) {
     slow = true;
     press("gg");
     press("ZjZjZ");
-    WAIT_FOR(heard_is("POST me/player/queue?uri=spotify%3Atrack%3Amade119\n"
-                      "POST me/player/queue?uri=spotify%3Atrack%3Amade118\n"
-                      "POST me/player/queue?uri=spotify%3Atrack%3Amade117\n"));
+    WAIT_FOR(heard_is("POST me/player/queue?uri=spotify:track:made119\n"
+                      "POST me/player/queue?uri=spotify:track:made118\n"
+                      "POST me/player/queue?uri=spotify:track:made117\n"));
     slow = false;
 }
 
