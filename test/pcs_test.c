@@ -33,6 +33,7 @@
 #include <house_backend_pc.h>
 #include <language/backend.h>
 #include <language/test_backend.h>
+#include <platform/test_waited.h>
 #include <retry.h>
 #include <secrets/declare.h>
 #include <string.h>
@@ -1057,10 +1058,11 @@ static void test_job_ends_in_time(void) {
         CHECK(platform_thread_start(job_run, &j, 0, "the job", &t, &err) == status_ok);
         struct platform_stream login;
         CHECK(platform_tcp_accept(&silent, &login, &err) == status_ok); // the login is under way
-        const uint64_t from = platform_timer_ms();
+        struct platform_waited waited;
+        platform_waited_begin(&waited);
         retry_stop_now(j.stop);
         platform_thread_join(t);
-        const uint64_t took = platform_timer_ms() - from;
+        const uint64_t took = platform_waited_end(&waited);
         quickest = took < quickest ? took : quickest;
         cut += let_go(login, 2500) ? 1 : 0;
         platform_stream_close(&login);

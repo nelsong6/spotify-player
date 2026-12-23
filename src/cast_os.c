@@ -162,9 +162,8 @@ static void os_finished(void *context, const struct platform_audio_finish *f) {
     struct os_output *o = context;
     if (!f->started || f->failed == nullptr) return;
     spt_log(spt_log_warn, "Audio stream error on %.*s: %s", (int)o->name.len, o->name.ptr, f->failed->err.text);
-    if (f->failed->kind == platform_audio_went_away && atomic_load_explicit(&o->started, memory_order_acquire)) {
-        o->render.lost(o->render.ctx);
-    }
+    // Whatever stopped it (unplugged, Windows' audio service restarted), nothing plays on it any more.
+    if (atomic_load_explicit(&o->started, memory_order_acquire)) o->render.lost(o->render.ctx);
 }
 
 static void os_output_free(struct os_output *o) {

@@ -10,6 +10,7 @@
 #include "check.h"
 #include "library.h"
 #include "platform/core.h"
+#include "platform/test_waited.h"
 #include "problem.h"
 #include "relay.h"
 #include "relay_serve.h"
@@ -231,11 +232,14 @@ static void out_of_reach(struct spt_relay *r) {
     atomic_store(&session.unheld, 1'000'000);
     struct spt_relay_answer answer;
     struct error err;
+    struct platform_waited waited;
     const uint64_t start = platform_timer_ms();
+    platform_waited_begin(&waited);
     CHECK(spt_relay_send(r, STR("GET"), STR("/v1/me/"), nullptr, &answer, &err) != status_ok);
-    const uint64_t took = platform_timer_ms() - start;
+    const uint64_t waited_ms = platform_waited_end(&waited);
     CHECK(has(error_text(&err), "gave up on the session") && has(error_text(&err), "no PC holds the session"));
-    CHECK(took >= 200 && took < 5000);
+    // At least by the clock, which a busy PC only lengthens; at most by what it waited.
+    CHECK(platform_timer_ms() - start >= 200 && waited_ms < 5000);
     atomic_store(&session.unheld, 0);
 
     // nothing answers there: a GET is asked again, what may have been done isn't
