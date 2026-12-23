@@ -188,6 +188,11 @@ struct spt_app_data {
 void spt_app_data_init(struct spt_app_data *d, str cache_folder, struct allocator *a);
 void spt_app_data_drop(struct spt_app_data *d);
 // The tracks of a cached context (a show's has none), or nullptr; *len is how many.
+// The cached playlist of that id, or nullptr.
+struct spt_context *spt_app_data_playlist(struct spt_app_data *d, str playlist_id);
+// Takes a track out of a playlist's page, each time it is there: those after it move up in the playlist, however they are
+// sorted here.
+void spt_app_data_playlist_remove(struct spt_app_data *d, str playlist_id, str track_id);
 struct spt_track *spt_app_data_context_tracks(struct spt_app_data *d, const struct spt_context_id *id, size_t *len);
 
 #endif

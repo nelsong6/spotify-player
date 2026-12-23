@@ -158,6 +158,9 @@ struct spt_client {
     struct platform_queue *lanes[spt_lane_count]; // struct spt_client_request *
     struct spt_client_worker *workers;
     size_t worker_count;
+    // The changes of a playlist's songs he asked for, and those that are over: a playlist read while one was on its way is
+    // read again behind it, or his next move would go by the places of before.
+    atomic_uint edits_asked, edits_over;
     struct platform_mutex storing; // one part of the library is copied to disk at a time
     // The requests sent that change something (a play, an add, a delete) and aren't done: an end waits for them.
     atomic_uint changing;
