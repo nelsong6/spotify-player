@@ -16,7 +16,10 @@ DECL_DESCRIBE(spt_web_device, SPT_WEB_DEVICE_FIELDS);
 DECL_DESCRIBE(spt_web_device_list, SPT_WEB_DEVICE_LIST_FIELDS);
 
 #define WEB_PAGE_LIMIT ((size_t)50)
-#define WEB_MAX_PARALLEL ((size_t)4)
+// The most Spotify takes for an artist's albums (more is refused with a 400), and the most ix asks for: each ten is a
+// request, and it sends 10 in 30 s.
+#define WEB_ALBUM_PAGE_LIMIT ((size_t)10)
+#define WEB_ALBUMS_MOST ((size_t)50)
 // The longest a page's request, or a key's, waits out a rate limit of ix's own session.
 #define WEB_HELD_MS ((uint64_t)2 * 60 * 1000)
 
@@ -143,45 +146,42 @@ static void web_query(struct buf *out, str endpoint, const char *name) {
     buf_put_byte(out, '=');
 }
 
-STATUS enum status spt_web_all_pages(struct spt_web *w, str endpoint, size_t count, spt_web_item_fn *each, void *ctx,
-                                     struct error *err) {
+STATUS static enum status web_all_pages_of(struct spt_web *w, str endpoint, size_t limit, size_t count,
+                                           spt_web_item_fn *each, void *ctx, struct error *err) {
     if (count == 0) count = SIZE_MAX;
-    size_t offset = 0, n_jobs = 1;
     struct buf url;
     buf_init(&url, w->a);
     enum status result = status_ok;
-    while (offset < count && result == status_ok) {
-        size_t rest = count - offset;
-        size_t left = rest / WEB_PAGE_LIMIT + (rest % WEB_PAGE_LIMIT != 0 ? 1 : 0);
-        if (left < n_jobs) n_jobs = left;
-        bool partial = false;
-        for (size_t i = 0; i < n_jobs && result == status_ok; i++) {
-            buf_clear(&url);
-            web_query(&url, endpoint, "market");
-            buf_format(&url, "from_token&limit=%zu&offset=%zu", WEB_PAGE_LIMIT, offset + i * WEB_PAGE_LIMIT);
-            yyjson_doc *doc = nullptr;
-            result = web_get_json(w, buf_str(&url), &doc, err);
-            if (result != status_ok) break;
-            yyjson_val *items = yyjson_obj_get(yyjson_doc_get_root(doc), "items");
-            if (!yyjson_is_arr(items)) {
-                error_set(err, "json parse error: a page without its items");
-                result = status_failed;
-            } else {
-                if (yyjson_arr_size(items) < WEB_PAGE_LIMIT) partial = true;
-                size_t at = 0, max = 0;
-                yyjson_val *item = nullptr;
-                yyjson_arr_foreach(items, at, max, item) {
-                    each(ctx, item);
-                }
+    bool more = true;
+    for (size_t offset = 0; more && offset < count; offset += limit) {
+        buf_clear(&url);
+        web_query(&url, endpoint, "market");
+        buf_format(&url, "from_token&limit=%zu&offset=%zu", limit, offset);
+        yyjson_doc *doc = nullptr;
+        result = web_get_json(w, buf_str(&url), &doc, err);
+        if (result != status_ok) break;
+        yyjson_val *items = yyjson_obj_get(yyjson_doc_get_root(doc), "items");
+        if (!yyjson_is_arr(items)) {
+            error_set(err, "json parse error: a page without its items");
+            result = status_failed;
+            more = false;
+        } else {
+            more = yyjson_arr_size(items) >= limit;
+            size_t at = 0, max = 0;
+            yyjson_val *item = nullptr;
+            yyjson_arr_foreach(items, at, max, item) {
+                each(ctx, item);
             }
-            yyjson_doc_free(doc);
         }
-        if (partial) break;
-        offset += n_jobs * WEB_PAGE_LIMIT;
-        n_jobs = n_jobs + 1 < WEB_MAX_PARALLEL ? n_jobs + 1 : WEB_MAX_PARALLEL;
+        yyjson_doc_free(doc);
     }
     buf_drop(&url);
     return result;
+}
+
+STATUS enum status spt_web_all_pages(struct spt_web *w, str endpoint, size_t count, spt_web_item_fn *each, void *ctx,
+                                     struct error *err) {
+    return web_all_pages_of(w, endpoint, WEB_PAGE_LIMIT, count, each, ctx, err);
 }
 
 // --- Filling lists -----------------------------------------------------------------------------------
@@ -493,8 +493,8 @@ STATUS enum status spt_web_artist_albums(struct spt_web *w, str artist_id, bool 
     struct buf endpoint;
     buf_init(&endpoint, w->a);
     buf_format(&endpoint, "artists/%.*s/albums?include_groups=album,single", (int)artist_id.len, artist_id.ptr);
-    enum status result = spt_web_all_pages(w, buf_str(&endpoint), 0, web_each_album,
-                                           &(struct web_fill){&out->items, w->a}, err);
+    enum status result = web_all_pages_of(w, buf_str(&endpoint), WEB_ALBUM_PAGE_LIMIT, WEB_ALBUMS_MOST, web_each_album,
+                                          &(struct web_fill){&out->items, w->a}, err);
     buf_drop(&endpoint);
     if (result != status_ok) {
         decl_drop(&spt_album_list_decl, out);
@@ -610,6 +610,46 @@ STATUS enum status spt_web_album_context(struct spt_web *w, str album_id, struct
     return status_ok;
 }
 
+struct web_artist_songs {
+    struct web_fill fill;
+    str artist_id;
+};
+
+// A track found by the artist's name, if it is this artist's: another may have the same name.
+static void web_each_artist_song(void *ctx, yyjson_val *item) {
+    struct web_artist_songs *s = ctx;
+    size_t at = 0, max = 0;
+    yyjson_val *artist = nullptr;
+    yyjson_arr_foreach(yyjson_obj_get(item, "artists"), at, max, artist) {
+        if (str_eq(web_str(yyjson_obj_get(artist, "id")), s->artist_id)) {
+            web_each_track(&s->fill, item);
+            return;
+        }
+    }
+}
+
+// The artist's songs, in the order Spotify finds them. It took the artists' top tracks from an app of one's own (its Web API
+// changes of February 2026), so they are what the search has under the artist's name.
+STATUS static enum status web_artist_songs(struct spt_web *w, struct spt_context *out, struct error *err) {
+    struct buf query, endpoint;
+    buf_init(&query, w->a);
+    buf_init(&endpoint, w->a);
+    buf_format(&query, "artist:%.*s", (int)out->artist.name.len, out->artist.name.ptr);
+    buf_put(&endpoint, STR("search?q="));
+    spt_form_encode(&endpoint, buf_str(&query));
+    buf_put(&endpoint, STR("&type=track&limit=10"));
+    yyjson_doc *doc = nullptr;
+    enum status result = web_get_json(w, buf_str(&endpoint), &doc, err);
+    if (result == status_ok) {
+        web_each_of(yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(doc), "tracks"), "items"), web_each_artist_song,
+                    &(struct web_artist_songs){{&out->tracks, w->a}, buf_str(&out->artist.id.id)});
+        yyjson_doc_free(doc);
+    }
+    buf_drop(&endpoint);
+    buf_drop(&query);
+    return result;
+}
+
 STATUS enum status spt_web_artist_context(struct spt_web *w, str artist_id, bool by_type, struct spt_context *out,
                                           struct error *err) {
     web_context_init(out, spt_context_artist);
@@ -625,16 +665,7 @@ STATUS enum status spt_web_artist_context(struct spt_web *w, str artist_id, bool
         }
         yyjson_doc_free(doc);
     }
-    if (result == status_ok) {
-        buf_clear(&endpoint);
-        web_endpoint(&endpoint, "artists/", artist_id, "/top-tracks?market=from_token");
-        result = web_get_json(w, buf_str(&endpoint), &doc, err);
-        if (result == status_ok) {
-            web_each_of(yyjson_obj_get(yyjson_doc_get_root(doc), "tracks"), web_each_track,
-                        &(struct web_fill){&out->tracks, w->a});
-            yyjson_doc_free(doc);
-        }
-    }
+    if (result == status_ok) result = web_artist_songs(w, out, err);
     if (result == status_ok) {
         // Spotify no longer answers this for most apps: an artist without related artists then
         buf_clear(&endpoint);
