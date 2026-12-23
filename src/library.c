@@ -227,6 +227,21 @@ void spt_user_data_save_track(struct spt_user_data *data, const struct spt_track
     entry->value.added_at = added_at;
 }
 
+static int saved_track_compare(const void *x, const void *y, void *ctx) {
+    (void)ctx;
+    return str_compare(buf_str(&(*(const struct spt_track *const *)x)->id.id),
+                       buf_str(&(*(const struct spt_track *const *)y)->id.id));
+}
+
+void spt_user_data_save_tracks(struct spt_user_data *data, const struct spt_track *tracks, size_t count) {
+    if (count == 0) return;
+    const struct spt_track **sorted = ALLOC(alloc_heap(), const struct spt_track *, count);
+    for (size_t i = 0; i < count; i++) sorted[i] = &tracks[i];
+    spt_stable_sort((void *)sorted, count, sizeof sorted[0], saved_track_compare, nullptr, alloc_heap());
+    for (size_t i = 0; i < count; i++) spt_user_data_save_track(data, sorted[i]);
+    ALLOC_DROP(alloc_heap(), sorted, count);
+}
+
 void spt_user_data_unsave_track(struct spt_user_data *data, str uri) {
     bool found = false;
     size_t at = saved_track_at(data, uri, &found);
@@ -279,6 +294,105 @@ size_t spt_user_data_liked_by_artist(const struct spt_user_data *data, str artis
         }
     }
     return n;
+}
+
+// --- The library's order -------------------------------------------------------------------------------
+
+// Two lower-cased texts, reused by each comparison.
+struct library_sort_keys {
+    struct buf x, y;
+};
+
+static int library_compare_lowercase(struct library_sort_keys *keys) {
+    str x = buf_str(&keys->x), y = buf_str(&keys->y);
+    int byte = memcmp(x.ptr, y.ptr, x.len < y.len ? x.len : y.len);
+    if (byte != 0) return byte;
+    return x.len < y.len ? -1 : x.len > y.len ? 1 : 0;
+}
+
+static int library_lowercase_pair(struct library_sort_keys *keys, str x, str y) {
+    buf_clear(&keys->x);
+    buf_clear(&keys->y);
+    spt_lowercase(&keys->x, x);
+    spt_lowercase(&keys->y, y);
+    return library_compare_lowercase(keys);
+}
+
+// Folders first, then by the Display in lower case.
+static int library_compare_alphabetically(const void *x, const void *y, void *ctx) {
+    const struct spt_playlist_folder_item *a = x, *b = y;
+    if (a->folder.some != b->folder.some) return a->folder.some ? -1 : 1;
+    struct library_sort_keys *keys = ctx;
+    struct buf ta, tb;
+    buf_init(&ta, keys->x.a);
+    buf_init(&tb, keys->x.a);
+    spt_playlist_folder_item_display(&ta, a);
+    spt_playlist_folder_item_display(&tb, b);
+    int result = library_lowercase_pair(keys, buf_str(&ta), buf_str(&tb));
+    buf_drop(&ta);
+    buf_drop(&tb);
+    return result;
+}
+
+static int library_compare_album_names(const void *x, const void *y, void *ctx) {
+    return library_lowercase_pair(ctx, buf_str(&((const struct spt_album *)x)->name),
+                               buf_str(&((const struct spt_album *)y)->name));
+}
+
+static int library_compare_artist_names(const void *x, const void *y, void *ctx) {
+    return library_lowercase_pair(ctx, buf_str(&((const struct spt_artist *)x)->name),
+                               buf_str(&((const struct spt_artist *)y)->name));
+}
+
+static int library_compare_usize(size_t x, size_t y) {
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+
+// Folders first (in their place), then the playlists by their folder and snapshot id.
+static int library_compare_recent(const void *x, const void *y, void *ctx) {
+    (void)ctx;
+    const struct spt_playlist_folder_item *a = x, *b = y;
+    if (a->folder.some || b->folder.some) {
+        if (a->folder.some && b->folder.some) return 0;
+        return a->folder.some ? -1 : 1;
+    }
+    const struct spt_playlist *p = &a->playlist.value, *q = &b->playlist.value;
+    if (p->current_folder_id != q->current_folder_id) {
+        return library_compare_usize(p->current_folder_id, q->current_folder_id);
+    }
+    str s = buf_str(&p->snapshot_id), t = buf_str(&q->snapshot_id);
+    int byte = memcmp(s.ptr, t.ptr, s.len < t.len ? s.len : t.len);
+    if (byte != 0) return byte;
+    return library_compare_usize(s.len, t.len);
+}
+
+// The newest added first.
+static int library_compare_added(const void *x, const void *y, void *ctx) {
+    (void)ctx;
+    uint64_t a = ((const struct spt_album *)x)->added_at, b = ((const struct spt_album *)y)->added_at;
+    return a > b ? -1 : a < b ? 1 : 0;
+}
+
+void spt_library_sort(struct spt_user_data *data, enum spt_library_order order, struct allocator *a) {
+    if (order == spt_library_as_given) return;
+    if (order == spt_library_by_recent) {
+        spt_stable_sort(data->playlists.items, data->playlists.len, sizeof *data->playlists.items,
+                        library_compare_recent, nullptr, a);
+        spt_stable_sort(data->saved_albums.items, data->saved_albums.len, sizeof *data->saved_albums.items,
+                        library_compare_added, nullptr, a);
+        return;
+    }
+    struct library_sort_keys keys;
+    buf_init(&keys.x, a);
+    buf_init(&keys.y, a);
+    spt_stable_sort(data->playlists.items, data->playlists.len, sizeof *data->playlists.items,
+                    library_compare_alphabetically, &keys, a);
+    spt_stable_sort(data->saved_albums.items, data->saved_albums.len, sizeof *data->saved_albums.items,
+                    library_compare_album_names, &keys, a);
+    spt_stable_sort(data->followed_artists.items, data->followed_artists.len, sizeof *data->followed_artists.items,
+                    library_compare_artist_names, &keys, a);
+    buf_drop(&keys.x);
+    buf_drop(&keys.y);
 }
 
 // --- Folders -----------------------------------------------------------------------------------------
@@ -390,8 +504,13 @@ void *spt_cache_get(struct spt_cache *c, str key, uint64_t now_ms) {
     return c->entries[at].value;
 }
 
+void *spt_cache_shown(struct spt_cache *c, str key) {
+    size_t at = find(c, key);
+    return at < c->len ? c->entries[at].value : nullptr;
+}
+
 void spt_cache_insert(struct spt_cache *c, str key, void *value, uint64_t ttl_ms, uint64_t now_ms) {
-    for (size_t i = c->len; i > 0; i--) {
+    for (size_t i = c->len; i > 0 && !c->keeps; i--) {
         if (c->entries[i - 1].expires_ms <= now_ms) remove_at(c, i - 1);
     }
     size_t at = find(c, key);
@@ -417,6 +536,8 @@ void spt_memory_caches_init(struct spt_memory_caches *c, struct allocator *a) {
     spt_cache_init(&c->lyrics, &spt_lyrics_decl, 64, a);
     spt_cache_init(&c->genres, &spt_genres_decl, 64, a);
     spt_cache_init(&c->images, &spt_cover_image_decl, 64, a);
+    c->context.keeps = true;
+    c->search.keeps = true;
 }
 
 void spt_memory_caches_drop(struct spt_memory_caches *c) {
@@ -437,11 +558,14 @@ static void search_put(struct spt_memory_caches *c, str query, enum spt_search_s
     spt_cache_insert(&c->search, query, &entry, SPT_TTL_MS, now_ms);
 }
 
+const struct spt_search_results *spt_search_results(struct spt_memory_caches *c, str query);
+
 bool spt_search_begin(struct spt_memory_caches *c, str query, uint64_t now_ms) {
     const struct spt_search_entry *e = spt_cache_get(&c->search, query, now_ms);
-    bool begin = e == nullptr || e->state == spt_search_failed;
-    if (begin) search_put(c, query, spt_search_loading, nullptr, now_ms);
-    return begin;
+    if (e != nullptr && e->state != spt_search_failed) return false;
+    // results past their hour stay on the page until the new ones come
+    if (e != nullptr || spt_search_results(c, query) == nullptr) search_put(c, query, spt_search_loading, nullptr, now_ms);
+    return true;
 }
 
 void spt_search_complete(struct spt_memory_caches *c, str query, struct spt_search_results *results, uint64_t now_ms) {
@@ -449,12 +573,12 @@ void spt_search_complete(struct spt_memory_caches *c, str query, struct spt_sear
 }
 
 void spt_search_fail(struct spt_memory_caches *c, str query, uint64_t now_ms) {
-    const struct spt_search_entry *e = spt_cache_get(&c->search, query, now_ms);
+    const struct spt_search_entry *e = spt_cache_shown(&c->search, query);
     if (e != nullptr && e->state == spt_search_loading) search_put(c, query, spt_search_failed, nullptr, now_ms);
 }
 
-const struct spt_search_results *spt_search_results(struct spt_memory_caches *c, str query, uint64_t now_ms) {
-    const struct spt_search_entry *e = spt_cache_get(&c->search, query, now_ms);
+const struct spt_search_results *spt_search_results(struct spt_memory_caches *c, str query) {
+    const struct spt_search_entry *e = spt_cache_shown(&c->search, query);
     return e != nullptr && e->state == spt_search_ready ? &e->results : nullptr;
 }
 
@@ -472,12 +596,11 @@ void spt_app_data_drop(struct spt_app_data *d) {
     decl_drop(&spt_browse_data_decl, &d->browse);
 }
 
-struct spt_track *spt_app_data_context_tracks(struct spt_app_data *d, const struct spt_context_id *id, size_t *len,
-                                              uint64_t now_ms) {
+struct spt_track *spt_app_data_context_tracks(struct spt_app_data *d, const struct spt_context_id *id, size_t *len) {
     struct buf uri;
     buf_init(&uri, alloc_heap());
     spt_context_id_uri(&uri, id);
-    struct spt_context *c = spt_cache_get(&d->caches.context, buf_str(&uri), now_ms);
+    struct spt_context *c = spt_cache_shown(&d->caches.context, buf_str(&uri));
     buf_drop(&uri);
     *len = 0;
     if (c == nullptr || c->kind == spt_context_show) return nullptr;

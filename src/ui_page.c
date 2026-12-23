@@ -78,19 +78,19 @@ static struct tui_table_cell page_cell(struct tui_frame *f, str s, bool right) {
     return tui_table_cell(text);
 }
 
-// render_table_window: the selection moved onto one of len rows, then the table.
+// render_table_window: the selection moved onto one of len rows, then the table, whose rows are those from start on.
 static void page_table_render(struct tui_frame *f, const struct tui_table *table, struct tui_rect rect, size_t len,
-                              struct spt_table_state *s) {
+                              size_t start, struct spt_table_state *s) {
     spt_ui_adjust_table(s, len);
-    struct tui_table_state shown = {.offset = s->offset,
+    struct tui_table_state shown = {.offset = s->offset > start ? s->offset - start : 0,
                                     .has_selected = s->selected.some,
-                                    .selected = s->selected.value,
+                                    .selected = s->selected.value - start,
                                     .has_selected_column = s->selected_column.some,
                                     .selected_column = s->selected_column.value};
     tui_table_render(table, rect, f->buffer, &shown);
-    s->offset = shown.offset;
+    s->offset = start + shown.offset;
     s->selected.some = shown.has_selected;
-    s->selected.value = shown.selected;
+    s->selected.value = start + shown.selected;
     s->selected_column.some = shown.has_selected_column;
     s->selected_column.value = shown.selected_column;
 }
@@ -209,6 +209,7 @@ static void page_track_table(struct tui_frame *f, const struct spt_view *v, stru
         page_wrapped(f, none, rect);
         return;
     }
+    if (s == nullptr) return;
     struct allocator *a = &f->arena->base;
     const struct spt_settings *app = &v->state->configs->app;
     const struct spt_theme *theme = spt_ui_theme(v);
@@ -217,11 +218,15 @@ static void page_track_table(struct tui_frame *f, const struct spt_view *v, stru
     str playing_uri = page_playing(f, v, spt_playable_track, &icon);
     bool added = false;
     for (size_t i = 0; i < n; i++) added = added || tracks[i]->added_at > 0;
-    bool relative = s != nullptr && active && app->enable_relative_line_number && s->selected.some;
-    size_t selected = s != nullptr ? s->selected.value : 0;
+    bool relative = active && app->enable_relative_line_number && s->selected.some;
+    size_t selected = s->selected.value;
 
-    struct tui_row *rows = n > 0 ? ALLOC(a, struct tui_row, n) : nullptr;
-    for (size_t i = 0; i < n; i++) {
+    spt_ui_adjust_table(s, n);
+    const size_t fit = rect.height > 1 ? (size_t)rect.height - 1 : 1; // the header takes a row
+    const size_t start = spt_ui_window(n, fit, s->selected.value, s->offset);
+    const size_t shown = n - start < fit ? n - start : fit;
+    struct tui_row *rows = shown > 0 ? ALLOC(a, struct tui_row, shown) : nullptr;
+    for (size_t i = start; i < start + shown; i++) {
         const struct spt_track *t = tracks[i];
         struct buf uri, name, artists, album;
         buf_init(&uri, a);
@@ -243,8 +248,8 @@ static void page_track_table(struct tui_frame *f, const struct spt_view *v, stru
         cells[5] = page_cell(f, page_bidi(f, buf_str(&album)), false);
         cells[6] = page_cell(f, added ? page_added(f, t->added_at, v->now_ms) : STR(""), false);
         cells[7] = page_duration_cell(f, t->duration.secs);
-        rows[i] = tui_row(cells, 8);
-        if (playing) rows[i].style = spt_theme_component(theme, spt_component_current_playing);
+        rows[i - start] = tui_row(cells, 8);
+        if (playing) rows[i - start].style = spt_theme_component(theme, spt_component_current_playing);
     }
 
     size_t play = page_chars(app->play_icon), pause = page_chars(app->pause_icon);
@@ -268,24 +273,29 @@ static void page_track_table(struct tui_frame *f, const struct spt_view *v, stru
     head[5] = page_cell(f, STR("Album"), false);
     head[6] = page_cell(f, added ? STR("Added") : STR(""), false);
     head[7] = page_cell(f, STR("Duration"), true);
-    struct tui_table table = tui_table(rows, n, widths, 8);
+    struct tui_table table = tui_table(rows, shown, widths, 8);
     table.header = page_header(f, v, head, 8);
     table.column_spacing = 2;
     table.row_highlight_style = spt_theme_selection(theme, active);
-    if (s != nullptr) page_table_render(f, &table, rect, n, s);
+    page_table_render(f, &table, rect, n, start, s);
 }
 
 // render_episode_table: the show's episodes, the one playing marked.
 static void page_episode_table(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect, bool active,
                                const struct spt_episode *const *episodes, size_t n, struct spt_table_state *s) {
+    if (s == nullptr) return;
     struct allocator *a = &f->arena->base;
     const struct spt_theme *theme = spt_ui_theme(v);
     str icon = {0};
     str playing_uri = page_playing(f, v, spt_playable_episode, &icon);
-    bool relative = s != nullptr && active && v->state->configs->app.enable_relative_line_number && s->selected.some;
-    size_t selected = s != nullptr ? s->selected.value : 0;
-    struct tui_row *rows = n > 0 ? ALLOC(a, struct tui_row, n) : nullptr;
-    for (size_t i = 0; i < n; i++) {
+    bool relative = active && v->state->configs->app.enable_relative_line_number && s->selected.some;
+    size_t selected = s->selected.value;
+    spt_ui_adjust_table(s, n);
+    const size_t fit = rect.height > 1 ? (size_t)rect.height - 1 : 1; // the header takes a row
+    const size_t start = spt_ui_window(n, fit, s->selected.value, s->offset);
+    const size_t shown = n - start < fit ? n - start : fit;
+    struct tui_row *rows = shown > 0 ? ALLOC(a, struct tui_row, shown) : nullptr;
+    for (size_t i = start; i < start + shown; i++) {
         const struct spt_episode *e = episodes[i];
         struct buf uri;
         buf_init(&uri, a);
@@ -296,8 +306,8 @@ static void page_episode_table(struct tui_frame *f, const struct spt_view *v, st
         cells[1] = page_cell(f, page_bidi(f, buf_str(&e->name)), false);
         cells[2] = page_cell(f, buf_str(&e->release_date), false);
         cells[3] = page_duration_cell(f, e->duration.secs);
-        rows[i] = tui_row(cells, 4);
-        if (playing) rows[i].style = spt_theme_component(theme, spt_component_current_playing);
+        rows[i - start] = tui_row(cells, 4);
+        if (playing) rows[i - start].style = spt_theme_component(theme, spt_component_current_playing);
     }
     struct tui_constraint *widths = ALLOC(a, struct tui_constraint, 4);
     widths[0] = TUI_LENGTH(4);
@@ -309,11 +319,11 @@ static void page_episode_table(struct tui_frame *f, const struct spt_view *v, st
     head[1] = page_cell(f, STR("Title"), false);
     head[2] = page_cell(f, STR("Date"), false);
     head[3] = page_cell(f, STR("Duration"), true);
-    struct tui_table table = tui_table(rows, n, widths, 4);
+    struct tui_table table = tui_table(rows, shown, widths, 4);
     table.header = page_header(f, v, head, 4);
     table.column_spacing = 2;
     table.row_highlight_style = spt_theme_selection(theme, active);
-    if (s != nullptr) page_table_render(f, &table, rect, n, s);
+    page_table_render(f, &table, rect, n, start, s);
 }
 
 // The tracks the search popup's query keeps, as pointers.
@@ -323,6 +333,10 @@ static size_t page_filter_tracks(struct tui_frame *f, const struct spt_view *v, 
     *out = n > 0 ? ALLOC(a, const struct spt_track *, n) : nullptr;
     size_t count = 0;
     for (size_t i = 0; i < n; i++) {
+        if (query.len == 0) { // thousands maybe, on every frame
+            (*out)[count++] = &tracks[i];
+            continue;
+        }
         struct buf text;
         buf_init(&text, a);
         spt_track_display(&text, &tracks[i], v->state->configs->app.explicit_icon);
@@ -359,6 +373,10 @@ static void page_artist(struct tui_frame *f, const struct spt_view *v, bool acti
     const struct spt_track **liked = n_liked_all > 0 ? ALLOC(a, const struct spt_track *, n_liked_all) : nullptr;
     size_t n_liked = 0;
     for (size_t i = 0; i < n_liked_all; i++) {
+        if (query.len == 0) {
+            liked[n_liked++] = liked_all[i];
+            continue;
+        }
         struct buf text;
         buf_init(&text, a);
         spt_track_display(&text, liked_all[i], v->state->configs->app.explicit_icon);
@@ -416,7 +434,7 @@ static void page_artist(struct tui_frame *f, const struct spt_view *v, bool acti
                      page_none(query, STR("No songs"), STR("No song here has that in it")), &ap->top_track_table);
     page_track_table(f, v, liked_rect, active && focus == spt_artist_focus_liked_songs, liked, n_liked, STR(""),
                      &ap->liked_track_table); // the liked songs may not be loaded: nothing is claimed
-    page_table_render(f, &albums, albums_rect, n_albums, &ap->album_table);
+    page_table_render(f, &albums, albums_rect, n_albums, 0, &ap->album_table);
     spt_ui_list(f, v, artists, n_artists, active && focus == spt_artist_focus_related_artists, related_rect,
                 &ap->related_artist_list);
 }
@@ -450,7 +468,7 @@ static void page_context(struct tui_frame *f, const struct spt_view *v, bool act
     struct buf uri;
     buf_init(&uri, a);
     spt_context_id_uri(&uri, &cv->id.value);
-    const struct spt_context *c = spt_cache_get(&data->caches.context, buf_str(&uri), v->mono_ms);
+    const struct spt_context *c = spt_cache_shown(&data->caches.context, buf_str(&uri));
     if (c == nullptr) {
         page_awaited(f, v, buf_str(&uri), page_loading_text(f, &cv->id.value), rect);
         return;
@@ -494,6 +512,10 @@ static void page_context(struct tui_frame *f, const struct spt_view *v, bool act
             c->episodes.len > 0 ? ALLOC(a, const struct spt_episode *, c->episodes.len) : nullptr;
         size_t n = 0;
         for (size_t i = 0; i < c->episodes.len; i++) {
+            if (query.len == 0) {
+                episodes[n++] = &c->episodes.items[i];
+                continue;
+            }
             struct buf text;
             buf_init(&text, a);
             spt_episode_display(&text, &c->episodes.items[i]);
@@ -578,8 +600,8 @@ static void page_search(struct tui_frame *f, const struct spt_view *v, bool acti
     struct spt_memory_caches *caches = &v->state->data.caches;
     enum spt_search_focus focus = sv->state.focus;
     str query = buf_str(&sv->current_query);
-    const struct spt_search_entry *entry = spt_cache_get(&caches->search, query, v->mono_ms);
-    const struct spt_search_results *results = spt_search_results(caches, query, v->mono_ms);
+    const struct spt_search_entry *entry = spt_cache_shown(&caches->search, query);
+    const struct spt_search_results *results = spt_search_results(caches, query);
 
     rect = spt_ui_block(f, v, STR("Search"), TUI_BORDER_ALL, rect);
     str status = {0};
