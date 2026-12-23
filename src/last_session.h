@@ -44,6 +44,11 @@ struct spt_last_place {
 };
 bool spt_last_session_edit_place(struct spt_rec_last_session *s, bool found, const struct spt_last_place *place);
 
+// Whether a place pc tells isn't the session's any more: the job is holder's. A PC that slept as it played wakes with its
+// session still there, and tells where it stopped before it hears that another plays on. holder is "" while no PC has it,
+// and its own while the one that hands it over stops.
+bool spt_last_place_gone(str pc, str holder);
+
 // Whether a player event says where the session is (*place, current_uri borrowed from the event): playing, paused,
 // played out (ended) or seeked (state: the one given, as a seek doesn't change it).
 bool spt_last_place_of(const struct librespot_player_event *e, enum spt_rec_session_state now, struct buf *uri,

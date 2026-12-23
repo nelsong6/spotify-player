@@ -1,9 +1,11 @@
 // spotify-player's named calls, asked (asks.h).
 #include "asks.h"
 
+#include "platform/system.h"
 #include "platform/thread.h"
 #include "spotify_player.h"
 
+#include <house_pcs.h>
 #include <language/follow.h>
 
 #include "history/calls.h"
@@ -156,8 +158,15 @@ enum status spt_last_session_record_start(const struct spt_last_start *start, st
 
 enum status spt_last_session_record_place(const struct spt_last_place *place, struct retry_stop *stop,
                                           struct error *err) {
-    const struct spt_rec_place_last_ask ask = {
-        .current_uri = place->current_uri, .progress_ms = place->progress_ms, .state = place->state};
+    struct buf computer;
+    buf_init(&computer, alloc_heap());
+    platform_hostname(&computer);
+    const struct house_pc *self = house_pc_of_computer(buf_str(&computer));
+    buf_drop(&computer);
+    const struct spt_rec_place_last_ask ask = {.current_uri = place->current_uri,
+                                               .progress_ms = place->progress_ms,
+                                               .state = place->state,
+                                               .pc = self != nullptr ? str_from(self->name) : STR("")};
     return asks_ask(&spt_rec_place_last_call, alloc_heap(), &ask, &(struct spt_rec_last_kept){}, stop, err);
 }
 

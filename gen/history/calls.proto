@@ -82,6 +82,7 @@ message PlaceLastAsk {
   string current_uri = 1;
   int64 progress_ms = 2;
   SessionState state = 3;
+  string pc = 4; // whose session says so, by the house's name: once the job is another PC's, nothing is changed
 }
 
 message RadioLastAsk {

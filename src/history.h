@@ -33,7 +33,7 @@ struct spt_history {
     bool has_release;
     struct buf release;       // the build that played it
     int64_t (*unix_ms)(void); // the wall clock: platform_unix_ms, or a test's
-    uint64_t (*now_ms)(void); // the monotonic clock: platform_timer_ms, or a test's
+    uint64_t (*now_ms)(void); // what played is counted on: platform_awake_ms, or a test's
     // The item loaded (TrackChanged), copied: its track, and its fields in item_arena.
     bool loaded;
     struct librespot_spotify_uri loaded_track;

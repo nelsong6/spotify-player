@@ -82,6 +82,10 @@ bool spt_last_session_edit_place(struct spt_rec_last_session *s, bool found, con
     return true;
 }
 
+bool spt_last_place_gone(str pc, str holder) {
+    return pc.len > 0 && holder.len > 0 && !str_eq(pc, holder);
+}
+
 bool spt_last_place_of(const struct librespot_player_event *e, enum spt_rec_session_state now, struct buf *uri,
                        struct spt_last_place *place) {
     switch (e->kind) {

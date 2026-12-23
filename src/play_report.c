@@ -11,7 +11,7 @@ static const str report_events_uri = STR("hm://event-service/v1/events");
 
 void spt_play_report_init(struct spt_play_report *r, struct allocator *a, str device_id,
                           struct spt_play_report_send send) {
-    *r = (struct spt_play_report){.a = a, .send = send, .now_ms = platform_timer_ms, .unix_ms = platform_unix_ms};
+    *r = (struct spt_play_report){.a = a, .send = send, .now_ms = platform_awake_ms, .unix_ms = platform_unix_ms};
     buf_init(&r->device_id, a);
     buf_put(&r->device_id, device_id);
 }

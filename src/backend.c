@@ -66,6 +66,10 @@ enum status spt_rec_place_last_on(struct house_node *node, struct lang_writing *
                                   const struct spt_rec_place_last_ask *in, struct spt_rec_last_kept *out,
                                   struct error *err) {
     (void)out;
+    // asked at the PC that leads the backend, whose own word who has the job is the newest
+    if (spt_last_place_gone(in->pc, house_backend_pc_holder(STR(HOUSE_BACKEND_JOB_SPOTIFY)))) {
+        return status_ok;
+    }
     struct spt_rec_last_session s = {};
     uint64_t version = 0;
     if (spt_rec_last_session_get_on(node, a, STR(SPT_LAST_SESSION_KEY), &s, &version, err) != status_ok) {

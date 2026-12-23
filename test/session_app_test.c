@@ -82,6 +82,9 @@ static void test_last_session(void) {
     CHECK(spt_last_place_later(&place, 1000).progress_ms == 1042); // it plays on
     place.state = spt_rec_session_paused;
     CHECK(spt_last_place_later(&place, 1000).progress_ms == 42);
+    // A PC that wakes after another was given the session has no say; one handing it over, or with none yet, does.
+    CHECK(spt_last_place_gone(STR("upstairspc"), STR("nelsonpc")));
+    CHECK(!spt_last_place_gone(STR("nelsonpc"), STR("nelsonpc")) && !spt_last_place_gone(STR("nelsonpc"), STR("")));
     e.kind = librespot_player_loading;
     CHECK(!spt_last_place_of(&e, spt_rec_session_playing, &a, &place));
     buf_drop(&a);
