@@ -103,6 +103,15 @@ static enum spt_client_lane client_lane(enum spt_client_request_kind kind) {
     return spt_lane_loads;
 }
 
+// Whether the request changes which songs a playlist has, or their order.
+static bool client_edits(enum spt_client_request_kind kind) {
+    return kind == spt_request_add_playable_to_playlist || kind == spt_request_delete_track_from_playlist ||
+           kind == spt_request_reorder_playlist_items;
+}
+
+// Sends a request to a lane's worker, taking what *r owns.
+static void client_send_in(struct spt_client *c, struct spt_client_request *r, enum spt_client_lane in);
+
 // Whether the request changes something, on Spotify or in the session, rather than reading it.
 static bool client_changes(enum spt_client_request_kind kind) {
     switch (kind) {
@@ -886,6 +895,7 @@ STATUS static enum status client_get_context(struct spt_client *c, const struct 
         buf_drop(&uri);
         return status_ok;
     }
+    const unsigned edits = atomic_load(&c->edits_over);
     struct spt_context context = {0};
     enum status result = status_ok;
     str the_id = spt_context_id_id(id);
@@ -923,8 +933,14 @@ STATUS static enum status client_get_context(struct spt_client *c, const struct 
     }
     if (result == status_ok) {
         spt_state_lock(s);
-        spt_cache_insert(&s->data.caches.context, buf_str(&uri), &context, SPT_TTL_MS, client_now());
+        const bool stands = context.kind != spt_context_playlist || atomic_load(&c->edits_asked) == edits;
+        if (stands) spt_cache_insert(&s->data.caches.context, buf_str(&uri), &context, SPT_TTL_MS, client_now());
         spt_state_unlock(s);
+        if (!stands) {
+            struct spt_client_request again = {.kind = spt_request_get_context, .context.some = true};
+            spt_context_id_copy(&again.context.value, id, c->a);
+            client_send_in(c, &again, spt_lane_library);
+        }
     }
     decl_drop(&spt_context_decl, &context);
     buf_drop(&uri);
@@ -1112,15 +1128,6 @@ STATUS static enum status client_random_track_radio(struct spt_client *c, str pl
 // --- Playlists and the library ---------------------------------------------------------------------
 
 // The cached playlist's context, under the lock, or nullptr.
-static struct spt_context *client_cached_playlist(struct spt_state *s, str playlist_id) {
-    struct buf uri;
-    buf_init(&uri, s->a);
-    spt_id_uri(&uri, spt_id_playlist, playlist_id);
-    struct spt_context *context = spt_cache_shown(&s->data.caches.context, buf_str(&uri));
-    buf_drop(&uri);
-    return context != nullptr && context->kind == spt_context_playlist ? context : nullptr;
-}
-
 // The playlist is fetched again the next time it's shown.
 static void client_forget_playlist(struct spt_client *c, str playlist_id) {
     struct buf key;
@@ -1150,30 +1157,9 @@ STATUS static enum status client_delete_from_playlist(struct spt_client *c, str 
     spt_id_uri(&uri, spt_id_track, track_id);
     enum status result = spt_web_playlist_remove(&c->web, playlist_id, buf_str(&uri), err);
     buf_drop(&uri);
-    if (result != status_ok) return result;
-    spt_state_lock(c->state);
-    struct spt_context *context = client_cached_playlist(c->state, playlist_id);
-    if (context != nullptr) {
-        // those after it move up in the playlist, however they are sorted here
-        for (size_t gone = 0; gone < context->tracks.len; gone++) {
-            if (!str_eq(buf_str(&context->tracks.items[gone].id.id), track_id)) continue;
-            const size_t place = context->tracks.items[gone].place;
-            for (size_t i = 0; i < context->tracks.len; i++) {
-                if (context->tracks.items[i].place > place) context->tracks.items[i].place--;
-            }
-        }
-        size_t kept = 0;
-        for (size_t i = 0; i < context->tracks.len; i++) {
-            if (str_eq(buf_str(&context->tracks.items[i].id.id), track_id)) {
-                decl_drop(&spt_track_decl, &context->tracks.items[i]);
-            } else {
-                context->tracks.items[kept++] = context->tracks.items[i];
-            }
-        }
-        context->tracks.len = kept;
-    }
-    spt_state_unlock(c->state);
-    return status_ok;
+    // the page has left it out already: read anew
+    if (result != status_ok) client_forget_playlist(c, playlist_id);
+    return result;
 }
 
 STATUS static enum status client_reorder(struct spt_client *c, const struct spt_client_request *r, struct error *err) {
@@ -1549,6 +1535,7 @@ static void client_work(void *arg) {
         buf_drop(&debug);
         struct error err;
         bool failed = spt_client_handle(c, r, &err) != status_ok;
+        if (client_edits(r->kind)) atomic_fetch_add(&c->edits_over, 1);
         struct buf key, reason;
         buf_init(&key, c->a);
         buf_init(&reason, c->a);
@@ -1602,6 +1589,10 @@ STATUS enum status spt_client_start(struct spt_client *c, size_t workers, struct
 }
 
 void spt_client_send(struct spt_client *c, struct spt_client_request *r) {
+    client_send_in(c, r, client_lane(r->kind));
+}
+
+static void client_send_in(struct spt_client *c, struct spt_client_request *r, enum spt_client_lane in) {
     struct spt_client_request *owned = alloc_c_malloc(c->a, sizeof *owned, ALLOC_SITE);
     *owned = *r;
     *r = (struct spt_client_request){0};
@@ -1616,13 +1607,16 @@ void spt_client_send(struct spt_client *c, struct spt_client_request *r) {
         spt_changes_asked(&c->state->changes, action);
     }
     if (loads) spt_loads_asked(&c->state->loads, buf_str(&key));
-    struct platform_queue *lane = c->lanes[client_lane(owned->kind)];
+    const bool edits = client_edits(owned->kind);
+    if (edits) atomic_fetch_add(&c->edits_asked, 1);
+    struct platform_queue *lane = c->lanes[in];
     if (lane == nullptr || !platform_queue_send(lane, (void *)&owned)) {
         if (changes) {
             atomic_fetch_sub(&c->changing, 1);
             spt_changes_over(&c->state->changes, action);
         }
         if (loads) spt_loads_answered(&c->state->loads, buf_str(&key), STR(""), client_now());
+        if (edits) atomic_fetch_add(&c->edits_over, 1);
         decl_drop(&spt_client_request_decl, owned);
         alloc_c_free(c->a, owned, ALLOC_SITE);
     }

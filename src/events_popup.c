@@ -203,6 +203,8 @@ static void evpop_confirm(struct spt_event *c, const struct spt_key_sequence *se
             buf_init(&r.uri, c->a);
             buf_put(&r.id, buf_str(&d->playlist_id.id));
             buf_put(&r.uri, buf_str(&d->track_id.id));
+            // off the page at once, as a song moved: the next key counts from there
+            spt_app_data_playlist_remove(&c->s->data, buf_str(&d->playlist_id.id), buf_str(&d->track_id.id));
             spt_event_send(c, &r);
         } else if (action->delete_from_library.some) {
             struct spt_client_request r = {.kind = spt_request_delete_from_library, .item_id.some = true};

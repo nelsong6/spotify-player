@@ -263,6 +263,21 @@ static void a_song_is_moved(void) {
     press_with('j', TUI_KEY_CONTROL);
     WAIT_FOR(heard_is("PUT /v1/playlists/list1/items {\"range_start\":1,\"insert_before\":3}\n"
                       "PUT /v1/playlists/list1/items {\"range_start\":2,\"insert_before\":4}\n"));
+    // taken out, it is off the page at once, and the next move goes by the places left
+    heard_clear();
+    slow = true;
+    spt_state_lock(&state);
+    spt_app_data_playlist_remove(&state.data, STR("list1"), STR("made2"));
+    spt_state_unlock(&state);
+    struct spt_client_request gone = {.kind = spt_request_delete_track_from_playlist};
+    buf_init(&gone.id, alloc_heap());
+    buf_init(&gone.uri, alloc_heap());
+    buf_put(&gone.id, STR("list1"));
+    buf_put(&gone.uri, STR("made2"));
+    spt_client_send(&client, &gone);
+    press_with('j', TUI_KEY_CONTROL);
+    WAIT_FOR(heard_has("{\"range_start\":3,\"insert_before\":5}"));
+    slow = false;
     // sorted here, a move would go somewhere else than it looks
     press("sr");
     heard_clear();
