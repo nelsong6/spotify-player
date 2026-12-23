@@ -199,6 +199,22 @@ bool spt_player_progress_ms(const struct spt_player_state *p, uint64_t now_ms, i
     return true;
 }
 
+int64_t spt_player_wish_take(struct spt_player_wish *w, int64_t asked) {
+    if (!w->waiting) return asked;
+    w->waiting = false;
+    return w->value;
+}
+
+void spt_player_wish_over(struct spt_player_wish *w) {
+    if (!w->waiting) w->some = false;
+}
+
+void spt_player_sought(struct spt_player_state *p, int64_t position_ms, uint64_t now_ms) {
+    if (!p->has_playback || !p->playback.has_progress) return;
+    p->playback.progress_ms = position_ms;
+    p->playback_updated_ms = now_ms;
+}
+
 const struct spt_playable *spt_player_currently_playing(const struct spt_player_state *p) {
     return p->has_playback && p->playback.has_item ? &p->playback.item : nullptr;
 }

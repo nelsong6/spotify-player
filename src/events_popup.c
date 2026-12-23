@@ -231,37 +231,10 @@ static void evpop_artist_list(struct spt_event *c, struct spt_command command, b
     decl_drop(&spt_artist_decl, &artist);
 }
 
-// The user's playlist list: its items in the folder (only the ones the user may change, when adding
-// to one) that the query matches, as pointers into the user data, from the event's scratch.
-static size_t evpop_playlist_items(struct spt_event *c, const struct spt_playlist_popup_action *action,
-                                   const struct spt_playlist_folder_item ***out) {
-    const struct spt_user_data *data = &c->s->data.user_data;
-    size_t folder = spt_playlist_popup_folder(action);
-    struct buf lower;
-    buf_init(&lower, &c->scratch.base);
-    spt_lowercase(&lower, spt_playlist_popup_query(action));
-    const struct spt_playlist_folder_item **items =
-        data->playlists.len > 0 ? ALLOC(&c->scratch.base, const struct spt_playlist_folder_item *, data->playlists.len)
-                                : nullptr;
-    size_t count = 0;
-    struct buf text;
-    buf_init(&text, &c->scratch.base);
-    for (size_t i = 0; i < data->playlists.len; i++) {
-        const struct spt_playlist_folder_item *item = &data->playlists.items[i];
-        if (!spt_playlist_item_in_folder(item, folder)) continue;
-        if (!action->browse.some && !spt_playlist_item_modifiable(data, item)) continue;
-        buf_clear(&text);
-        spt_playlist_folder_item_display(&text, item);
-        if (spt_query_matches(buf_str(&lower), buf_str(&text))) items[count++] = item;
-    }
-    *out = items;
-    return count;
-}
-
 static void evpop_playlist_list(struct spt_event *c, struct spt_command command, bool *handled) {
     struct spt_playlist_popup *p = &c->ui->screen.popup.value.user_playlist_list.value.t;
     const struct spt_playlist_folder_item **items = nullptr;
-    size_t n = evpop_playlist_items(c, &p->action, &items);
+    size_t n = spt_playlist_popup_items(&c->s->data.user_data, &p->action, &items, &c->scratch.base);
     size_t id = 0;
     bool chosen = false;
     *handled = evpop_simple_list(c, command, &p->list, n, &id, &chosen);

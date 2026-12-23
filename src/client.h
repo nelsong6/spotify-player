@@ -82,7 +82,8 @@ DECL_CHOICE(spt_client_request_kind, SPT_CLIENT_REQUEST_KINDS);
 //   (DeleteTrackFromPlaylist, its id) or the PC (MutePc).
 // - text: the query (Search) or the playlist's name (CreatePlaylist); desc its description.
 // - flag: muted (MutePc) or public (CreatePlaylist); collab (CreatePlaylist).
-// - insert_index, range_start, range_length, snapshot_id: ReorderPlaylistItems.
+// - insert_index, range_start, range_length, snapshot_id: ReorderPlaylistItems, by the tracks' places in the playlist
+//   (spt_track's). The page has moved them already.
 // - item: AddToLibrary's item, as a context of its kind (a track in tracks, a playlist, album,
 //   artist or show in its field); item_id: DeleteFromLibrary's.
 // - player: Player's request; playback: FollowSessionPlayback's, and progress_ahead_ms how far a
@@ -114,15 +115,32 @@ str spt_client_request_action(const struct spt_client_request *r);
 
 // --- The client --------------------------------------------------------------------------------------
 
+// What he does goes through in the order he did it: a lane of one worker for each kind of change, so that three songs
+// queued stay in their order, and a pause waits for no album on its way to the queue. What pages load has no order.
+enum spt_client_lane : uint8_t {
+    spt_lane_loads,
+    spt_lane_player,
+    spt_lane_queue,
+    spt_lane_library, // the library and its playlists
+    spt_lane_count,
+};
+
+struct spt_client_worker {
+    struct spt_client *client;
+    enum spt_client_lane lane;
+    struct platform_thread *thread;
+};
+
 struct spt_client {
     struct allocator *a;
     struct spt_state *state;
     struct spt_relay relay;
     struct spt_web web;
-    // The workers taking requests from the queue (Rust spawns a task a request).
-    struct platform_queue *queue; // struct spt_client_request *
-    struct platform_thread **workers;
+    // The workers taking requests (Rust spawns a task a request), each from its lane's queue.
+    struct platform_queue *lanes[spt_lane_count]; // struct spt_client_request *
+    struct spt_client_worker *workers;
     size_t worker_count;
+    struct platform_mutex storing; // one part of the library is copied to disk at a time
     // The requests sent that change something (a play, an add, a delete) and aren't done: an end waits for them.
     atomic_uint changing;
     struct retry_ready *changed; // told as one is done
@@ -148,8 +166,9 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
 STATUS enum status spt_client_handle_player(struct spt_client *c, const struct spt_player_request *r, bool *has,
                                             struct spt_playback_metadata *playback, struct error *err);
 
-// The request loop (start_client_handler): workers handle each request sent, tracking it in the
-// state's requests, and a failed one a person asked for shows "Couldn't <action>: <why>" for 15 s.
+// The request loop (start_client_handler): workers for what the pages load, and one for each lane of changes, handle
+// each request sent, tracking it in the state's requests, and a failed one a person asked for shows
+// "Couldn't <action>: <why>" for 15 s.
 STATUS enum status spt_client_start(struct spt_client *c, size_t workers, struct error *err);
 // Sends a request to the workers, taking what *r owns.
 void spt_client_send(struct spt_client *c, struct spt_client_request *r);
@@ -160,8 +179,8 @@ void spt_client_stop(struct spt_client *c);
 // The page-change watcher's step (handle_page_change_event), run every 100 ms: a context page's id
 // follows what it shows, a radio page's tracks are put back from the saved session, the library loads
 // the first time it's seen once settled (and the visualization is off), and the lyrics page follows
-// the song playing. Whatever the page shows and isn't here (never asked for, as after a restart; let
-// go after its hour; or failed, half a minute ago) is asked for.
+// the song playing. Whatever the page shows and isn't here (never asked for, as after a restart; past
+// its hour, and shown until the new one comes; or failed, half a minute ago) is asked for.
 void spt_client_page_events(struct spt_client *c, bool settled, bool visualization_shown, uint64_t now_ms);
 
 // --- Radios --------------------------------------------------------------------------------------------

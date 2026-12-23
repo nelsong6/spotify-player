@@ -147,24 +147,16 @@ static struct tui_rect popup_playlists(struct tui_frame *f, const struct spt_vie
                                        struct tui_rect rect) {
     struct allocator *a = &f->arena->base;
     const struct spt_user_data *data = &v->state->data.user_data;
-    size_t folder = spt_playlist_popup_folder(&pp->action);
     str query = spt_playlist_popup_query(&pp->action);
     bool browse = pp->action.browse.some;
-    struct buf lower;
-    buf_init(&lower, a);
-    spt_lowercase(&lower, query);
-    struct spt_ui_item *items =
-        data->playlists.len > 0 ? ALLOC(a, struct spt_ui_item, data->playlists.len) : nullptr;
-    size_t count = 0;
-    for (size_t i = 0; i < data->playlists.len; i++) {
-        const struct spt_playlist_folder_item *item = &data->playlists.items[i];
-        if (!spt_playlist_item_in_folder(item, folder)) continue;
-        if (!browse && !spt_playlist_item_modifiable(data, item)) continue;
+    const struct spt_playlist_folder_item **listed = nullptr;
+    size_t count = spt_playlist_popup_items(data, &pp->action, &listed, a);
+    struct spt_ui_item *items = count > 0 ? ALLOC(a, struct spt_ui_item, count) : nullptr;
+    for (size_t i = 0; i < count; i++) {
         struct buf text;
         buf_init(&text, a);
-        spt_playlist_folder_item_display(&text, item);
-        if (!spt_query_matches(buf_str(&lower), buf_str(&text))) continue;
-        items[count++] = (struct spt_ui_item){buf_str(&text), false};
+        spt_playlist_folder_item_display(&text, listed[i]);
+        items[i] = (struct spt_ui_item){buf_str(&text), false};
     }
     struct tui_rect parts[3];
     TUI_SPLIT(a, rect, tui_vertical, parts, TUI_LENGTH(3), TUI_FILL(0), TUI_LENGTH(10));
@@ -177,6 +169,8 @@ static struct tui_rect popup_playlists(struct tui_frame *f, const struct spt_vie
     return popup_library(f, v, parts[2], STR("User Playlists"), items, count, 10, &pp->list, STR(SPT_LOAD_PLAYLISTS),
                          query.len > 0 ? STR("No playlist here has that in its name")
                          : browse      ? STR("No playlists")
+                         : !data->user.some
+                             ? STR("Which playlists you can change isn't known yet: Spotify hasn't said who you are")
                                        : STR("No playlists that you can change"));
 }
 

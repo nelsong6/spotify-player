@@ -54,6 +54,9 @@ struct spt_ui_item {
 };
 // construct_list_widget and render_list_window: the items, numbered from the selected one when
 // active and the config asks for it, the selection moved onto an item first.
+// The first of count rows to show where rows of them fit: offset, moved so that the selected one is among them. A frame
+// builds only the rows it shows, of the thousands a list may have.
+size_t spt_ui_window(size_t count, size_t rows, size_t selected, size_t offset);
 void spt_ui_list(struct tui_frame *f, const struct spt_view *v, const struct spt_ui_item *items, size_t count,
                  bool active, struct tui_rect rect, struct spt_list_state *state);
 // The selected place moved onto one of len items, or the first when none is selected.

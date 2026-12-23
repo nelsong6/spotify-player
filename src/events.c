@@ -18,6 +18,10 @@ void spt_event_send(struct spt_event *c, struct spt_client_request *r) {
 }
 
 void spt_event_send_player(struct spt_event *c, struct spt_player_request *p) {
+    // a seek in the next song doesn't count from this one's place
+    if (p->kind == spt_player_next || p->kind == spt_player_previous || p->kind == spt_player_start_playback) {
+        c->s->player.seek = (struct spt_player_wish){0};
+    }
     struct spt_client_request r = {.kind = spt_request_player, .player = {true, *p}};
     *p = (struct spt_player_request){0};
     spt_event_send(c, &r);
@@ -62,6 +66,10 @@ struct spt_events_hooks spt_events_client_hooks(struct spt_client *c) {
                                      .copy = events_clipboard_copy,
                                      .paste = events_clipboard_paste,
                                      .ctx = c};
+}
+
+void spt_event_say(str text) {
+    spt_problem_show_for(spt_problem_command, text, 10000);
 }
 
 // --- Pages and popups ------------------------------------------------------------------------------------
@@ -542,28 +550,36 @@ STATUS enum status spt_event_global_action(struct spt_event *c, enum spt_action 
     return spt_event_action(c, action, spt_ev_item_episode, &p->episode, handled, err);
 }
 
+// Asks for value, in the request already waiting for its turn when there is one.
+static void events_wish(struct spt_event *c, struct spt_player_wish *wish, int64_t value, enum spt_player_request_kind kind) {
+    const bool sent = wish->waiting;
+    *wish = (struct spt_player_wish){.some = true, .waiting = true, .value = value};
+    if (sent) return;
+    struct spt_client_request r = {.kind = spt_request_player, .player.some = true};
+    r.player.value.kind = kind;
+    if (kind == spt_player_volume) r.player.value.volume = (uint8_t)value;
+    else r.player.value.seek_ms = value;
+    spt_event_send(c, &r);
+}
+
 static void events_volume(struct spt_event *c, int32_t offset) {
-    if (!c->s->player.has_buffered || !c->s->player.buffered.has_volume) return;
-    int32_t volume = (int32_t)c->s->player.buffered.volume + offset;
-    if (volume > 100) volume = 100;
-    // a volume below zero wraps as the Rust's `as u8` does
-    struct spt_player_request p = {.kind = spt_player_volume, .volume = (uint8_t)(uint32_t)volume};
-    spt_event_send_player(c, &p);
+    struct spt_player_state *player = &c->s->player;
+    if (!player->has_buffered || !player->buffered.has_volume) return;
+    int64_t volume = (player->volume.some ? player->volume.value : (int64_t)player->buffered.volume) + offset;
+    events_wish(c, &player->volume, volume > 100 ? 100 : volume < 0 ? 0 : volume, spt_player_volume);
 }
 
 // SeekForward and SeekBackward: by the command's seconds (the app's seek_duration_secs when it
 // gives none), count times.
 static void events_seek(struct spt_event *c, struct spt_command command, bool forward) {
-    uint16_t repeats = c->ui->has_count ? (uint16_t)c->ui->count_prefix : 1;
+    struct spt_player_state *player = &c->s->player;
     int64_t progress = 0;
-    if (!spt_player_progress_ms(&c->s->player, c->now_ms, &progress)) return;
-    uint16_t secs = command.has_duration ? command.duration : c->s->configs->app.seek_duration_secs;
-    secs = (uint16_t)((uint32_t)secs * repeats);
-    int64_t by = (int64_t)secs * 1000;
-    int64_t at = forward ? progress + by : progress - by;
-    if (at < 0) at = 0;
-    struct spt_player_request p = {.kind = spt_player_seek, .seek_ms = at};
-    spt_event_send_player(c, &p);
+    if (!spt_player_progress_ms(player, c->now_ms, &progress)) return;
+    if (player->seek.some) progress = player->seek.value;
+    const int64_t repeats = c->ui->has_count ? (int64_t)c->ui->count_prefix : 1;
+    const int64_t by = repeats * 1000 * (command.has_duration ? command.duration : c->s->configs->app.seek_duration_secs);
+    const int64_t at = forward ? progress + by : progress - by;
+    events_wish(c, &player->seek, at < 0 ? 0 : at, spt_player_seek);
 }
 
 static void events_new_page(struct spt_event *c, struct spt_page *page) {
@@ -608,10 +624,6 @@ static bool events_spotify_link(str text, str *type, str *id) {
     return false;
 }
 
-// Said on the screen for a while: a key he pressed did nothing, and why.
-static void events_say(str text) {
-    spt_problem_show_for(spt_problem_command, text, 10000);
-}
 
 // OpenSpotifyLinkFromClipboard: a track link plays the track; a playlist, artist or album link
 // opens its page. The clipboard may hold anything of his, a password too, and the lines are kept for
@@ -622,14 +634,14 @@ STATUS static enum status events_open_link(struct spt_event *c, struct error *er
     struct error cause;
     if (c->e->hooks.paste(c->e->hooks.ctx, &content, &cause) != status_ok) {
         buf_drop(&content);
-        events_say(STR("The clipboard can't be read just now"));
+        spt_event_say(STR("The clipboard can't be read just now"));
         error_set(err, "get clipboard's content: %s", cause.text);
         return status_failed;
     }
     str type, id;
     enum status result = status_ok;
     if (!events_spotify_link(buf_str(&content), &type, &id)) {
-        events_say(STR("There is no Spotify link on the clipboard"));
+        spt_event_say(STR("There is no Spotify link on the clipboard"));
         spt_log(spt_log_warn, "the clipboard held no Spotify link");
     } else if (str_eq(type, STR("track"))) {
         // a track from a link plays in no tracks context
@@ -648,7 +660,7 @@ STATUS static enum status events_open_link(struct spt_event *c, struct error *er
     } else if (str_eq(type, STR("album"))) {
         spt_event_browse_id(c, spt_context_album, id);
     } else {
-        events_say(STR("The link on the clipboard is to no song, playlist, artist or album"));
+        spt_event_say(STR("The link on the clipboard is to no song, playlist, artist or album"));
         error_set(err, "the clipboard's Spotify link is to no track, playlist, artist or album");
         result = status_failed;
     }
@@ -703,7 +715,7 @@ static bool events_jump_to_playing(struct spt_event *c) {
     struct spt_page *page = spt_ui_current_page(c->ui);
     if (!page->context.some || !page->context.value.id.some) return true;
     size_t len = 0;
-    struct spt_track *tracks = spt_app_data_context_tracks(&c->s->data, &page->context.value.id.value, &len, c->now_ms);
+    struct spt_track *tracks = spt_app_data_context_tracks(&c->s->data, &page->context.value.id.value, &len);
     struct buf uri;
     buf_init(&uri, &c->scratch.base);
     for (size_t i = 0; i < len; i++) {
@@ -759,7 +771,7 @@ STATUS enum status spt_event_global_command(struct spt_event *c, struct spt_comm
         spt_event_send_player(c, &(struct spt_player_request){.kind = spt_player_toggle_mute});
         break;
     case spt_command_seek_start:
-        spt_event_send_player(c, &(struct spt_player_request){.kind = spt_player_seek, .seek_ms = 0});
+        events_wish(c, &c->s->player.seek, 0, spt_player_seek);
         break;
     case spt_command_seek_forward: events_seek(c, command, true); break;
     case spt_command_seek_backward: events_seek(c, command, false); break;
@@ -946,6 +958,9 @@ enum spt_input_effect spt_event_line_input(struct spt_line_input *in, struct spt
     }
 }
 
+// No digit is added to a count that is this large already.
+#define EVENTS_COUNT_MAX ((size_t)100000)
+
 static bool events_has_popup(const struct spt_ui_state *ui) {
     return ui->screen.popup.some || ui->local_popup != spt_popup_shared;
 }
@@ -992,10 +1007,36 @@ STATUS static enum status events_key(struct spt_event *c, struct tui_key_event e
     size_t value = key.code.ch - '0';
     ui->input.len = 0;
     if (ui->has_count) {
-        ui->count_prefix = ui->count_prefix * 10 + value;
+        if (ui->count_prefix < EVENTS_COUNT_MAX) ui->count_prefix = ui->count_prefix * 10 + value;
     } else if (value > 0) {
         ui->has_count = true;
         ui->count_prefix = value;
+    }
+    return status_ok;
+}
+
+// Whether what he types goes into a field: the search page's, or a popup's.
+static bool events_typing(struct spt_event *c) {
+    struct spt_ui_state *ui = c->ui;
+    if (ui->local_popup != spt_popup_shared) return false;
+    if (!ui->screen.popup.some) {
+        const struct spt_page *page = spt_ui_current_page(ui);
+        return page->search.some && page->search.value.state.focus == spt_search_focus_input;
+    }
+    const struct spt_popup *p = &ui->screen.popup.value;
+    return p->search.some || p->user_playlist_list.some || p->playlist_create.some || p->command_palette.some;
+}
+
+// A paste, into the field he types in: each character as its key, what ends a line as a space.
+STATUS static enum status events_paste(struct spt_event *c, str text, struct error *err) {
+    while (text.len > 0 && (unsigned char)text.ptr[text.len - 1] <= ' ') text.len--;
+    for (size_t at = 0; at < text.len;) {
+        size_t n = 0;
+        uint32_t ch = utf8_decode(text, at, &n);
+        at += n;
+        if (!events_typing(c)) return status_ok;
+        const uint32_t typed = ch < ' ' || ch == 0x7f ? ' ' : ch;
+        if (events_key(c, tui_key_new(tui_char(typed), 0), err) != status_ok) return status_failed;
     }
     return status_ok;
 }
@@ -1006,17 +1047,9 @@ STATUS static enum status events_key(struct spt_event *c, struct tui_key_event e
 // progress bar seeks to its place.
 static void events_mouse(struct spt_event *c, struct tui_mouse_event event) {
     const struct spt_settings *app = &c->s->configs->app;
-    const struct spt_player_state *player = &c->s->player;
-    bool has_volume = player->has_buffered && player->buffered.has_volume;
     if ((event.kind == tui_mouse_scroll_up || event.kind == tui_mouse_scroll_down) && app->enable_mouse_scroll_volume) {
-        if (!has_volume) return;
-        int32_t volume = (int32_t)player->buffered.volume;
-        int32_t step = app->volume_scroll_step;
-        volume = event.kind == tui_mouse_scroll_up ? volume + step : volume - step;
-        if (volume > 100) volume = 100;
-        if (volume < 0) volume = 0;
-        struct spt_player_request p = {.kind = spt_player_volume, .volume = (uint8_t)volume};
-        spt_event_send_player(c, &p);
+        const int32_t step = app->volume_scroll_step;
+        events_volume(c, event.kind == tui_mouse_scroll_up ? step : -step);
         return;
     }
     if (event.kind != tui_mouse_down || event.button != tui_mouse_left) return;
@@ -1026,8 +1059,7 @@ static void events_mouse(struct spt_event *c, struct tui_mouse_event event) {
     if (p == nullptr) return;
     int64_t duration = spt_duration_ms(p->kind == spt_playable_track ? p->track.duration : p->episode.duration);
     int64_t position = duration * (int64_t)(event.column - bar.x) / (int64_t)bar.width;
-    struct spt_player_request seek = {.kind = spt_player_seek, .seek_ms = position};
-    spt_event_send_player(c, &seek);
+    events_wish(c, &c->s->player.seek, position, spt_player_seek);
 }
 
 // --- The loop's step -------------------------------------------------------------------------------------
@@ -1066,7 +1098,7 @@ static void events_after(struct spt_events *e, struct spt_event *c) {
 }
 
 void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint64_t now_ms) {
-    bool input = event->kind == tui_event_key || event->kind == tui_event_mouse;
+    bool input = event->kind == tui_event_key || event->kind == tui_event_mouse || event->kind == tui_event_paste;
     if (input && e->screen != nullptr && spt_screen_is_locked(e->screen)) {
         // while another PC is in control, space takes control and nothing else does anything
         const struct tui_key_event *k = &event->key;
@@ -1091,9 +1123,9 @@ void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint
         // only a press, so a key isn't handled again as it repeats or is let go
         if (event->key.kind == tui_key_press) result = events_key(&c, event->key, &err);
         break;
+    case tui_event_paste: result = events_paste(&c, buf_str(&event->paste), &err); break;
     case tui_event_focus_gained:
     case tui_event_focus_lost:
-    case tui_event_paste:
     case tui_event_clipboard: break;
     }
     const bool went = pages != s->ui.screen.history.len || page != spt_page_type(spt_ui_current_page(&s->ui));

@@ -157,6 +157,21 @@ static void web_each_track_item(void *ctx, yyjson_val *item) {
     if (!spt_track_from_item(item, t, f->a)) web_unpush(f->list);
 }
 
+// A playlist's items, each track with its place among them all.
+struct web_placed {
+    struct web_fill fill; // first: an item is filled as web_each_track_item's
+    size_t next;
+};
+
+static void web_each_placed(void *ctx, yyjson_val *item) {
+    struct web_placed *p = ctx;
+    const struct decl_list_layout *l = p->fill.list;
+    const size_t before = l->len;
+    web_each_track_item(&p->fill, item);
+    if (l->len > before) ((struct spt_track *)l->items)[l->len - 1].place = p->next;
+    p->next++;
+}
+
 static void web_each_track(void *ctx, yyjson_val *item) {
     struct web_fill *f = ctx;
     struct spt_track *t = web_push(f->list, sizeof *t, alignof(struct spt_track), f->a);
@@ -351,7 +366,7 @@ STATUS enum status spt_web_followed_artists(struct spt_web *w, struct spt_artist
     // cursor-based: each page names the next
     struct buf endpoint;
     buf_init(&endpoint, w->a);
-    buf_put(&endpoint, STR("me/following?type=artist"));
+    buf_put(&endpoint, STR("me/following?type=artist&limit=50"));
     enum status result = status_ok;
     for (;;) {
         yyjson_doc *doc = nullptr;
@@ -488,8 +503,8 @@ STATUS enum status spt_web_playlist_context(struct spt_web *w, str playlist_id, 
         if (result == status_ok) {
             buf_clear(&endpoint);
             web_endpoint(&endpoint, "playlists/", playlist_id, "/items");
-            result = spt_web_all_pages(w, buf_str(&endpoint), total, web_each_track_item,
-                                       &(struct web_fill){&out->tracks, w->a}, err);
+            result = spt_web_all_pages(w, buf_str(&endpoint), total, web_each_placed,
+                                       &(struct web_placed){.fill = {&out->tracks, w->a}}, err);
         }
     }
     buf_drop(&endpoint);

@@ -20,6 +20,9 @@ struct route {
 
 #define MAX_ROUTES 32
 
+// An answer made for the request, written to out: its status, or 0 for the table's.
+typedef int fake_answer_fn(str request, str body, struct buf *out);
+
 struct fake {
     struct platform_tcp_listener listener;
     uint16_t port;
@@ -27,6 +30,7 @@ struct fake {
     struct platform_mutex lock;
     struct route routes[MAX_ROUTES];
     size_t route_count;
+    fake_answer_fn *answers; // asked before the table, one request at a time
     const char *key; // the key the relay takes; another is answered 401
 };
 
@@ -115,12 +119,19 @@ static void fake_serve(struct platform_stream s) {
     str key = header_of(head, "x-spt-key");
 
     platform_mutex_lock(&fake.lock);
+    struct buf made;
+    buf_init(&made, alloc_heap());
     int status = 404;
     const char *answer = "";
     if (fake.key != nullptr && !str_eq(key, str_from(fake.key))) {
         status = 401;
         answer = "a key the relay doesn't know";
+    } else if (fake.answers != nullptr &&
+               (status = fake.answers(request, str_slice(buf_str(&in), head_end + 4, length), &made)) != 0) {
+        buf_put_byte(&made, '\0');
+        answer = made.ptr;
     } else {
+        status = 404;
         for (size_t i = 0; i < fake.route_count; i++) {
             if (!str_eq(request, str_from(fake.routes[i].request))) continue;
             status = fake.routes[i].status;
@@ -139,6 +150,7 @@ static void fake_serve(struct platform_stream s) {
     buf_put(&out, str_from(answer));
     size_t sent = 0;
     (void)platform_stream_write_within(s, buf_str(&out), 5000, &sent, &why, &err);
+    buf_drop(&made);
     buf_drop(&out);
     buf_drop(&in);
 }
