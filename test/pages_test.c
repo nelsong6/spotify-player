@@ -8,6 +8,7 @@
 #include "events.h"
 #include "fake_relay.h"
 #include "platform/system.h"
+#include "platform/test_waited.h"
 #include "problem.h"
 #include "relay.h"
 #include "screen_pc.h"
@@ -107,9 +108,10 @@ static void a_quit_is_quick(void) {
         struct spt_client_request r = {.kind = spt_request_get_browse_categories};
         spt_client_send(&client, &r);
     }
-    const uint64_t start = platform_timer_ms();
+    struct platform_waited waited;
+    platform_waited_begin(&waited);
     spt_client_stop(&client);
-    CHECK(platform_timer_ms() - start < 5000);
+    CHECK(platform_waited_end(&waited) < 5000);
     state_down();
 }
 
