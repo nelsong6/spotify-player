@@ -17,6 +17,7 @@ static struct {
     _Atomic int sent;
     uint64_t takes_ms; // how long an answer takes
     uint16_t refuses;  // the status the next one is refused with, or 0
+    bool cut;          // the next one's answer never comes
     uint64_t retry_after_s;
 } spotify;
 static struct retry_stop *stop;
@@ -26,6 +27,10 @@ STATUS static enum status spotify_send(void *ctx, const struct spt_budget_ask *q
     (void)ctx, (void)q;
     const int n = atomic_fetch_add(&spotify.sent, 1) + 1;
     if (spotify.takes_ms > 0) (void)retry_pause(stop, spotify.takes_ms);
+    if (spotify.cut) {
+        error_set(err, "made up: the connection was cut");
+        return status_failed;
+    }
     if (spotify.refuses != 0) {
         *refusal = (struct librespot_web_refusal){
             .status = spotify.refuses, .has_retry_after = spotify.refuses == 429, .retry_after_s = spotify.retry_after_s};
@@ -169,11 +174,15 @@ static void the_library(void) {
     ASK(b, "POST", "playlists/one/items", "answer 4"); // a change to one playlist forgets that one's
     ASK(b, "GET", "playlists/two/items", "answer 3");
     ASK(b, "GET", "playlists/one/items", "answer 5");
-    ASK(b, "PUT", "me/library?uris=spotify%3Atrack%3Aa", "answer 6"); // a like, and the liked songs
-    ASK(b, "GET", "me/tracks", "answer 7");
+    spotify.cut = true; // a change whose answer never came may have been made
+    ASK(b, "POST", "playlists/one/items", "0 0");
+    spotify.cut = false;
+    ASK(b, "GET", "playlists/one/items", "answer 7");
+    ASK(b, "PUT", "me/library?uris=spotify%3Atrack%3Aa", "answer 8"); // a like, and the liked songs
+    ASK(b, "GET", "me/tracks", "answer 9");
     ASK(b, "GET", "playlists/two/items", "answer 3");
     spt_budget_refresh(b);
-    ASK(b, "GET", "playlists/two/items", "answer 8");
+    ASK(b, "GET", "playlists/two/items", "answer 10");
     buf_drop(&out);
     spt_budget_free(b);
 }
