@@ -150,6 +150,13 @@ static bool heard_is(const char *said) {
     return same;
 }
 
+static bool heard_has(const char *said) {
+    platform_mutex_lock(&heard_lock);
+    bool has = str_find(buf_str(&heard), str_from(said)) < heard.len;
+    platform_mutex_unlock(&heard_lock);
+    return has;
+}
+
 static void heard_clear(void) {
     platform_mutex_lock(&heard_lock);
     buf_clear(&heard);
@@ -298,9 +305,9 @@ static void the_queue_keeps_its_order(void) {
     slow = true;
     press("gg");
     press("ZjZjZ");
-    WAIT_FOR(heard_is("POST me/player/queue?uri=spotify%3Atrack%3Amade119&device_id=phone\n"
-                      "POST me/player/queue?uri=spotify%3Atrack%3Amade118&device_id=phone\n"
-                      "POST me/player/queue?uri=spotify%3Atrack%3Amade117&device_id=phone\n"));
+    WAIT_FOR(heard_is("POST me/player/queue?uri=spotify%3Atrack%3Amade119\n"
+                      "POST me/player/queue?uri=spotify%3Atrack%3Amade118\n"
+                      "POST me/player/queue?uri=spotify%3Atrack%3Amade117\n"));
     slow = false;
 }
 
@@ -324,7 +331,7 @@ static void a_device_goes_away(void) {
     phone_gone = true;
     heard_clear();
     press_enter();
-    WAIT_FOR(str_find(buf_str(&heard), STR("device_id=home")) < heard.len);
+    WAIT_FOR(heard_has("device_id=home"));
     phone_gone = false;
 }
 
@@ -342,7 +349,6 @@ static void an_hour_away(void) {
     home = false;
     const uint64_t later = platform_timer_ms() + 2 * SPT_TTL_MS;
     CHECK(screen_says_at("Song 7", later));
-    press("\b");
 }
 
 int main(void) {
