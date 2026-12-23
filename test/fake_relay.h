@@ -187,7 +187,7 @@ static void fake_stop(void) {
 }
 
 // The answers, from now on.
-static void fake_routes(const struct route *routes, size_t count) {
+[[maybe_unused]] static void fake_routes(const struct route *routes, size_t count) {
     platform_mutex_lock(&fake.lock);
     for (size_t i = 0; i < count; i++) fake.routes[i] = routes[i];
     fake.route_count = count;
