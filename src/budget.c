@@ -420,7 +420,8 @@ STATUS enum status spt_budget_call(struct spt_budget *b, const struct spt_budget
         result = budget_get(b, q, buf_str(&key), stop, out, refusal, err);
     } else {
         result = budget_send(b, q, stop, out, refusal, err);
-        if (result == status_ok) {
+        // one whose answer never came may have been made all the same
+        if (result == status_ok || refusal->status == 0 || refusal->status >= 500) {
             platform_mutex_lock(&b->lock);
             budget_changed(b, buf_str(&key));
             platform_mutex_unlock(&b->lock);
