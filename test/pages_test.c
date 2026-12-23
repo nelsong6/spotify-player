@@ -8,6 +8,7 @@
 #include "events.h"
 #include "fake_relay.h"
 #include "platform/system.h"
+#include "platform/test_waited.h"
 #include "problem.h"
 #include "relay.h"
 #include "screen_pc.h"
@@ -107,9 +108,10 @@ static void a_quit_is_quick(void) {
         struct spt_client_request r = {.kind = spt_request_get_browse_categories};
         spt_client_send(&client, &r);
     }
-    const uint64_t start = platform_timer_ms();
+    struct platform_waited waited;
+    platform_waited_begin(&waited);
     spt_client_stop(&client);
-    CHECK(platform_timer_ms() - start < 5000);
+    CHECK(platform_waited_end(&waited) < 5000);
     state_down();
 }
 
@@ -218,6 +220,42 @@ static void the_page_he_had(void) {
     state_down();
 }
 
+// The session out of reach, as he sees it: what plays isn't known, and nothing claims that nothing is queued. Once it has
+// told what plays, an empty queue and a playlist with no songs say so.
+static void home_is_away(void) {
+    state_up();
+    struct spt_page page;
+    spt_page_new_scroll(&page, spt_page_queue);
+    spt_state_lock(&state);
+    *DECL_PUSH(state.ui.screen.history, alloc_heap()) = page;
+    spt_state_unlock(&state);
+    CHECK(page_says("Loading..."));
+    spt_problem_set(spt_problem_screen, STR("made up"));
+    CHECK(page_says("What plays isn't known here just now"));
+    CHECK(!page_says("Nothing is queued"));
+    spt_problem_clear(spt_problem_screen);
+    spt_player_set_playback(&state.player, false, nullptr, platform_timer_ms());
+    CHECK(page_says("Nothing is queued"));
+
+    struct spt_context_id id = {0};
+    spt_context_id_set(&id, spt_context_playlist, STR("made"), alloc_heap());
+    struct spt_context empty = {.kind = spt_context_playlist};
+    struct buf uri;
+    buf_init(&uri, alloc_heap());
+    spt_context_id_uri(&uri, &id);
+    spt_page_new_context(&page, true, &id, alloc_heap());
+    page.context.value.id.some = true;
+    spt_context_id_copy(&page.context.value.id.value, &id, alloc_heap());
+    spt_state_lock(&state);
+    spt_cache_insert(&state.data.caches.context, buf_str(&uri), &empty, 60000, platform_timer_ms());
+    *DECL_PUSH(state.ui.screen.history, alloc_heap()) = page;
+    spt_state_unlock(&state);
+    CHECK(page_says("No songs here"));
+    buf_drop(&uri);
+    decl_drop(&spt_context_id_decl, &id);
+    state_down();
+}
+
 int main(void) {
     platform_saves_dir_for_test();
     secrets_for_test();
@@ -230,6 +268,7 @@ int main(void) {
     buf_format(&base, "http://127.0.0.1:%u", (unsigned)nobody);
     CHECK(secrets_write(spt_relay_key_secret(), STR("made-up-key"), 0, &err) == status_ok);
 
+    home_is_away();
     the_page_he_had();
     a_quit_is_quick();
     keys_reach_the_client();

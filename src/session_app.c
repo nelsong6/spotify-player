@@ -128,6 +128,8 @@ void spt_credentials_write(const struct librespot_credentials *c, struct buf *ou
 // all: within HOUSE_BACKEND_JOB_END_MS.
 enum : uint64_t { APP_STOP_MS = 700, APP_END_MS = 900 };
 static_assert(APP_STOP_MS < APP_END_MS && APP_END_MS < HOUSE_BACKEND_JOB_END_MS);
+// A start that a stop found before it could play is waited for by nobody: it is cut, and lets go of itself unplayed
+// (app_sure).
 // A session that didn't start is tried again after a second, doubling to a minute.
 enum : uint64_t { APP_AGAIN_FIRST_MS = 1000, APP_AGAIN_MAX_MS = 60000 };
 
@@ -184,8 +186,8 @@ struct spt_session_app {
     struct app_run *run; // the control thread's
     struct platform_mutex lock; // guards what follows
     // The job's turns, each a start and a stop: the one that is to run (0: none), the last there was, the last whose start
-    // came to an end, and whether it runs, and the last whose stop did.
-    uint64_t want, turn, started, stopped;
+    // came to an end, and whether it runs, and the last whose stop did; and the last that may have played (app_sure).
+    uint64_t want, turn, started, stopped, sure;
     bool runs;
     bool over; // ix ends
     struct retry_ready *told; // as those change
@@ -517,6 +519,16 @@ STATUS static enum status app_wanted(struct spt_session_app *app, uint64_t turn,
     return wanted ? status_ok : status_failed;
 }
 
+// The last look before it may play: from here a stop has something to stop, and waits for it.
+STATUS static enum status app_sure(struct spt_session_app *app, uint64_t turn, struct error *err) {
+    platform_mutex_lock(&app->lock);
+    if (app->want == turn) {
+        app->sure = turn;
+    }
+    platform_mutex_unlock(&app->lock);
+    return app_wanted(app, turn, err);
+}
+
 // lib.rs's start_app, session half, and new_connection: signed in, and playing as the Connect device. A stop meanwhile
 // cuts its calls to Spotify short, but the login to the access point, which takes as long as it takes.
 STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t turn, struct app_run **out,
@@ -585,7 +597,8 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
                 points[i].host = buf_str(&hosts[i]);
             }
             const struct librespot_session_config session = {.device_id = buf_str(&r->device_id),
-                                                             .stand_in = app->config.ap_stand_in};
+                                                             .stand_in = app->config.ap_stand_in,
+                                                             .stop = r->asks};
             result = librespot_session_connect(&session, points, count, &stored, &r->session, &reusable, err);
         }
         for (size_t i = 0; i < 3; i++) {
@@ -652,7 +665,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
         result = librespot_spirc_new(&spirc, &r->spirc, err);
     }
     if (result == status_ok) {
-        result = app_wanted(app, turn, err);
+        result = app_sure(app, turn, err);
     }
     if (result == status_ok) {
         app_resume(app, r); // queued for Spirc's loop, before the threads that read the place start
@@ -835,19 +848,23 @@ static void app_cut(struct spt_session_app *app) {
     platform_mutex_unlock(&app->lock);
 }
 
-// Ends the turn that runs, waiting APP_END_MS at most. A start under way is cut short at once.
-// Whether it had ended by then.
-static bool app_turn_end(struct app_turn *t) {
+// Ends the turn that runs, waiting APP_END_MS at most, or (job) not at all for a start that will never play. A start under
+// way is cut short at once. Whether it had ended by then.
+static bool app_turn_end(struct app_turn *t, bool job) {
     struct spt_session_app *app = t->app;
     const uint64_t from = platform_timer_ms();
     platform_mutex_lock(&app->lock);
     app->want = 0;
     const bool starting = app->started != t->turn;
+    const bool never = starting && app->sure != t->turn;
     platform_mutex_unlock(&app->lock);
     if (starting) {
         app_cut(app);
     }
     (void)platform_queue_send(app->control, &(struct app_msg){.kind = app_msg_stop, .turn = t->turn});
+    if (never && job) {
+        return false;
+    }
     const str what = STR("the music session's stop");
     struct error err;
     if (retry_ready_wait_until(app->told, what, from + APP_STOP_MS, nullptr, app_turn_stopped, t, &err) == status_ok) {
@@ -919,7 +936,7 @@ void spt_session_app_run(void *ctx, struct retry_stop *stop) {
             continue;
         }
         app_plays(app, stop);
-        (void)app_turn_end(&t);
+        (void)app_turn_end(&t, true);
         spt_not_yet_over(&app->not_yet, platform_timer_ms());
         (void)spt_not_yet_tell(&app->not_yet, platform_timer_ms());
     }
@@ -977,7 +994,7 @@ void spt_session_app_end(struct spt_session_app *app) {
     struct app_turn t = {.app = app, .turn = app->turn};
     platform_mutex_unlock(&app->lock);
     retry_ready_tell(app->told); // the job's run, if there is one, ends its turn
-    const bool stopped = t.turn == 0 || app_turn_end(&t);
+    const bool stopped = t.turn == 0 || app_turn_end(&t, false);
     (void)platform_queue_send(app->control, &(struct app_msg){.kind = app_msg_end});
     if (stopped) {
         platform_thread_join(app->control_thread);

@@ -21,6 +21,8 @@ DECL_DESCRIBE(spt_pc_list, SPT_PC_LIST_FIELDS);
 #define SCREEN_DIAL_MS ((uint64_t)5000)
 #define SCREEN_WRITE_MS ((uint64_t)5000)
 #define SCREEN_READ_MS ((uint64_t)250)
+// How the error of a message this PC can't read begins.
+#define SCREEN_UNREAD "parse the session's message: "
 
 // --- The link ------------------------------------------------------------------------------------------
 
@@ -266,7 +268,7 @@ STATUS static enum status screen_message(struct spt_screen_link *l, str line, st
     struct spt_from_session message;
     struct error why;
     if (decl_json_read(&spt_from_session_decl, line, &message, l->a, &why) != status_ok) {
-        error_set(err, "parse the session's message: %s", why.text);
+        error_set(err, SCREEN_UNREAD "%s", why.text);
         return status_failed;
     }
     platform_mutex_lock(&l->lock);
@@ -425,18 +427,14 @@ static void screen_follower(void *arg) {
         if (screen_follow(l, &err) != status_ok && !screen_stopping(l)) {
             spt_log(spt_log_warn, "The shared screen's connection to %.*s ended: %s", (int)l->server.len,
                     l->server.ptr, err.text);
-            // problem::reason: the innermost cause, without the connect's context
-            str reason = str_from(err.text);
-            size_t colon = str_find(reason, STR(": "));
-            if (str_starts_with(reason, STR("connect to ")) && colon < reason.len) {
-                reason = str_slice(reason, colon + 2, reason.len - colon - 2);
-            } else if (str_starts_with(reason, STR("parse the session's message: "))) {
-                reason = str_slice(reason, 29, reason.len - 29);
-            }
+            // The screen says it in plain words: the log above has the error itself.
             struct buf text;
             buf_init(&text, l->a);
-            buf_format(&text, "Can't reach the session on %.*s: %.*s", (int)l->server.len, l->server.ptr,
-                       (int)reason.len, reason.ptr);
+            buf_format(&text,
+                       str_starts_with(str_from(err.text), STR(SCREEN_UNREAD))
+                           ? "The music session on %.*s says what this spt can't read; the log says what"
+                           : "Can't reach the music session on %.*s; still trying",
+                       (int)l->server.len, l->server.ptr);
             spt_problem_set(spt_problem_screen, buf_str(&text));
             buf_drop(&text);
         }

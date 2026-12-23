@@ -57,7 +57,7 @@ void spt_problem_show_for(enum spt_problem_kind kind, str text, uint64_t duratio
 // Reports a wait that ends after duration_ms, keeping a longer one already reported.
 void spt_problem_wait(enum spt_problem_kind kind, str text, uint64_t duration_ms);
 void spt_problem_clear(enum spt_problem_kind kind);
-// The text of a current problem of the kind, appended to out; false when there is none.
+// The text of a current problem of the kind, appended to out (nullptr: only asked); false when there is none.
 bool spt_problem_get(enum spt_problem_kind kind, struct buf *out);
 // This process's current problems, the most urgent first, copied into out (which must be empty).
 void spt_problems_current(struct spt_problems *out, struct allocator *a);

@@ -146,7 +146,7 @@ static enum retry_try relay_try_once(void *context, uint32_t attempt, struct err
         netclient_response_free(response);
         if (read != status_ok) {
             str why = netclient_error_text(&failure);
-            error_set(err, "%.*s", (int)why.len, why.ptr);
+            error_set(err, SPT_RELAY_UNANSWERED "%.*s", (int)why.len, why.ptr);
             spt_relay_answer_drop(out);
             return retry_refused;
         }
@@ -158,7 +158,7 @@ static enum retry_try relay_try_once(void *context, uint32_t attempt, struct err
     bool dropped = t->get && (fault == netclient_fault_eof || fault == netclient_fault_unexpected_eof ||
                               fault == netclient_fault_io || fault == netclient_fault_header_timeout);
     str why = netclient_error_text(&failure);
-    error_set(err, "%.*s", (int)why.len, why.ptr);
+    error_set(err, "%s%.*s", unsent ? "" : SPT_RELAY_UNANSWERED, (int)why.len, why.ptr);
     if (!unsent && !dropped) return retry_refused;
     spt_log(spt_log_info, "The session is out of reach; trying again: %.*s", (int)why.len, why.ptr);
     return retry_again;
@@ -237,7 +237,7 @@ STATUS static enum status relay_answered(const struct spt_relay_answer *answer, 
         return status_failed;
     }
     if (answer->status < 200 || answer->status > 299) {
-        error_set(err, "the relay answered %.*s: %.*s", (int)answer->status_line.len, answer->status_line.ptr,
+        error_set(err, "the music session answered %.*s: %.*s", (int)answer->status_line.len, answer->status_line.ptr,
                   (int)answer->body.len, answer->body.ptr);
         return status_failed;
     }

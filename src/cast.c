@@ -33,6 +33,7 @@
 struct cast_failure {
     struct buf context;
     struct error root;
+    bool unreached; // it couldn't be connected to, or the connection dropped
 };
 
 static void cast_fail(struct cast_failure *f, const char *context) {
@@ -430,11 +431,13 @@ static void cast_receive(struct spt_cast *c, struct platform_stream s, struct pl
         if (platform_stream_read_within(s, chunk, CAST_READ_SIZE, 0, &got, &why, &err) != status_ok) {
             cast_fail(f, "");
             f->root = err;
+            f->unreached = true;
             break;
         }
         if (got == 0) {
             cast_fail(f, "");
-            error_set(&f->root, "failed to fill whole buffer");
+            error_set(&f->root, "the session closed the connection");
+            f->unreached = true;
             break;
         }
         buf_put(&pending, (str){chunk, got});
@@ -512,6 +515,7 @@ static void cast_connect(struct spt_cast *c, struct cast_failure *f) {
     if (dialed != status_ok) {
         buf_clear(&f->context);
         buf_format(&f->context, "connect to %.*s", (int)addr.len, addr.ptr);
+        f->unreached = true;
         buf_drop(&addr);
         return;
     }
@@ -544,6 +548,7 @@ static void cast_connect(struct spt_cast *c, struct cast_failure *f) {
     platform_mutex_unlock(&c->writer_lock);
     if (said != status_ok) {
         cast_fail(f, "");
+        f->unreached = true;
         platform_stream_close(&s);
         return;
     }
@@ -586,6 +591,7 @@ static void cast_connection_run(void *arg) {
     while (!cast_stopping(c)) {
         buf_clear(&f.context);
         f.root = (struct error){0};
+        f.unreached = false;
         cast_connect(c, &f);
         if (!cast_stopping(c)) {
             buf_clear(&text);
@@ -594,7 +600,10 @@ static void cast_connection_run(void *arg) {
             spt_log(spt_log_warn, "The cast connection to %.*s ended: %.*s", (int)server.len, server.ptr,
                     (int)text.len, text.ptr);
             buf_clear(&text);
-            buf_format(&text, "No audio from the session on %.*s: %s", (int)server.len, server.ptr, f.root.text);
+            // the screen says it in plain words: the log above has the error itself
+            buf_format(&text, "No sound: the music session on %.*s ", (int)server.len, server.ptr);
+            if (f.unreached) buf_put(&text, STR("can't be reached; still trying"));
+            else buf_format(&text, "sends none this PC can play: %s", f.root.text);
             spt_problem_set(spt_problem_audio, buf_str(&text));
         }
         (void)cast_pause(c, CAST_RECONNECT_MS, false);

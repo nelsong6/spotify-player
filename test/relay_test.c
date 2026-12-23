@@ -4,6 +4,7 @@
 #include "check.h"
 #include "fake_relay.h"
 #include "platform/system.h"
+#include "platform/test_waited.h"
 #include "problem.h"
 #include "relay.h"
 
@@ -73,11 +74,14 @@ static void out_of_reach(void) {
     r.reconnect_interval_ms = 100;
     struct spt_relay_answer answer;
     struct error err;
-    uint64_t start = platform_timer_ms();
+    struct platform_waited waited;
+    const uint64_t start = platform_timer_ms();
+    platform_waited_begin(&waited);
     CHECK(spt_relay_send(&r, STR("GET"), STR("/v1/me/"), nullptr, &answer, &err) != status_ok);
-    uint64_t took = platform_timer_ms() - start;
+    const uint64_t waited_ms = platform_waited_end(&waited);
     CHECK(has(error_text(&err), "gave up on the session"));
-    CHECK(took >= 300 && took < 5000);
+    // At least by the clock, which a busy PC only lengthens; at most by what it waited.
+    CHECK(platform_timer_ms() - start >= 300 && waited_ms < 5000);
     spt_relay_drop(&r);
 }
 

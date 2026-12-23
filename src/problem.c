@@ -163,7 +163,7 @@ bool spt_problem_get(enum spt_problem_kind kind, struct buf *out) {
     lock();
     const struct spt_problem *p = find_kind(kind);
     bool found = p != nullptr && spt_problem_is_current(p, now);
-    if (found) buf_put(out, buf_str(&p->text));
+    if (found && out != nullptr) buf_put(out, buf_str(&p->text));
     unlock_changed(false);
     return found;
 }
