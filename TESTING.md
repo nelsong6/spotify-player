@@ -191,8 +191,8 @@ What the restart keeps and loses:
   this was the only PC playing.
 - **This PC's audio** stops until the new process reconnects, a few seconds (4 on
   2026-11-12). It comes back as the same Snapcast client with this PC's play here
-  choice (`play_here_off.json`) and chosen outputs (`outputs.json`), both in its cache
-  folder.
+  choice (`play_here_off.json`) and chosen outputs (`outputs.json`), both in
+  `~/.local/state/ix/spotify-player` (on Windows, and with `-C`, its cache folder).
 - **The screen** comes back from the session: page, selection, popups, palette and
   visualization, as the controlling PC last sent it.
 - **Control of the screen** stays where it was. The shared screen knows a PC by its
