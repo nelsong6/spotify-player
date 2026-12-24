@@ -41,6 +41,8 @@ void spt_screen_server_pcs(struct spt_screen_server *s, const struct spt_cast_pc
 void spt_screen_server_playback(struct spt_screen_server *s, str playback_json);
 // The session's problems (problem.h), taking what they own.
 void spt_screen_server_problems(struct spt_screen_server *s, struct spt_problems *problems);
+// ix ends: the last change is kept now, waited for ms at most, while what keep asks still answers.
+void spt_screen_server_ends(struct spt_screen_server *s, uint64_t ms);
 // No longer answers, keeps what is still to be kept, and lets everything go.
 void spt_screen_server_end(struct spt_screen_server *s);
 

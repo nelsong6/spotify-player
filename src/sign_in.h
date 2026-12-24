@@ -6,7 +6,7 @@
 //   one, which is what the PC that takes over reads;
 // - until then the job isn't given to another PC (spt_sign_in_may_end), and the World says that a restart would lose it
 //   (lang_world_busy), so a release and ix's own move wait;
-// - once the job may go, or the session stops, none begins (until spt_sign_in_opens).
+// - once the job may go, or the session stops, none begins (until spt_sign_in_opens; or the job wasn't taken after all).
 // A renewal that a lost majority, a crash or a PC's shutdown catches between Spotify's answer and home's can still be lost.
 #ifndef SPT_SIGN_IN_H
 #define SPT_SIGN_IN_H
@@ -40,7 +40,8 @@ STATUS enum status spt_sign_in_token(struct spt_web_token *t, struct allocator *
 // one Spotify refused (empty: none was). Several callers share one renewal. Fails with why; and when stop is stopped,
 // at once, while the renewal goes on.
 STATUS enum status spt_sign_in_renew(struct spt_sign_in *s, str stale, struct retry_stop *stop, struct error *err);
-// Whether the job may go to another PC: no renewal is under way or still to reach home. Once it says so, none begins.
+// Whether the job may go to another PC: no renewal is under way or still to reach home. Once it says so, none begins
+// until the session starts again, or the job is still here 15 s later.
 bool spt_sign_in_may_end(struct spt_sign_in *s);
 // None begins from here on; one under way goes on.
 void spt_sign_in_closes(struct spt_sign_in *s);

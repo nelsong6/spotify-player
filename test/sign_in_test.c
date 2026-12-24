@@ -3,15 +3,19 @@
 // - a stop while Spotify's answer is on its way: the caller goes at once, the new token is kept all the same, and the job
 //   isn't let go before home has it;
 // - a renewal begun once the job may go, or from a token another PC has renewed already.
+// And the requests sent with it (web_session.c), refused: a 401 renews it and asks again; Spotify's reason comes with a
+// refusal that has one; and after a 429 nothing more is sent until its Retry-After has passed.
 #include "check.h"
 #include "platform.h"
 #include "sign_in.h"
+#include "web_session.h"
 
 #include <platform/core.h>
 #include <platform/ipc.h>
 #include <platform/thread.h>
 #include <secrets/declare.h>
 #include <stdatomic.h>
+#include <string.h>
 
 #define TEST_SECRETS(ONE, EACH) ONE(token, "spotify-player/web-api-token")
 SECRETS_DECLARE(test, "spotify-player", TEST_SECRETS);
@@ -33,6 +37,31 @@ static bool spotify_answers(void *ctx) {
 
 static bool has(str s, str part) { return str_find(s, part) < s.len; }
 
+// What the Web API answers its next requests, in order.
+static const char *const web_answers[] = {
+    "401 Unauthorized\r\nContent-Length: 0",
+    "200 OK\r\nContent-Length: 2\r\n\r\n{}",
+    "403 Forbidden\r\nContent-Length: 38\r\n\r\n{\"error\":{\"message\":\"Made-up reason\"}}",
+    "403 Forbidden\r\nContent-Length: 0",
+    "429 Too Many Requests\r\nRetry-After: 700\r\nContent-Length: 0",
+};
+static atomic_uint web_asked;
+
+static void web_answer(struct platform_stream s) {
+    const unsigned n = atomic_fetch_add(&web_asked, 1);
+    CHECK(n < sizeof web_answers / sizeof *web_answers);
+    if (n >= sizeof web_answers / sizeof *web_answers) return;
+    const char *answer = web_answers[n];
+    struct buf out;
+    struct error err;
+    buf_init(&out, alloc_heap());
+    const size_t body = str_find(str_from(answer), STR("\r\n\r\n"));
+    buf_format(&out, "HTTP/1.1 %.*s\r\nConnection: close\r\n\r\n%s", (int)body, answer,
+               body < strlen(answer) ? &answer[body + 4] : "");
+    (void)platform_stream_write_all(s, buf_str(&out), &err);
+    buf_drop(&out);
+}
+
 // One ask at a time: read to its form's end (its client id is the last), and answered with the next made-up token.
 static void spotify_run(void *arg) {
     (void)arg;
@@ -47,6 +76,13 @@ static void spotify_run(void *arg) {
         while (got > 0 && !has(buf_str(&in), STR("client_id=made-up-app")) &&
                platform_stream_read_within(s, chunk, sizeof chunk, 5000, &got, &why, &err) == status_ok) {
             buf_put(&in, (str){chunk, got});
+            if (has(buf_str(&in), STR(" /v1/")) && has(buf_str(&in), STR("\r\n\r\n"))) break;
+        }
+        if (has(buf_str(&in), STR(" /v1/"))) {
+            web_answer(s);
+            buf_drop(&in);
+            platform_stream_close(&s);
+            continue;
         }
         const unsigned n = atomic_fetch_add(&spotify.asked, 1) + 1;
         CHECK(has(buf_str(&in), STR("POST /api/token ")));
@@ -145,6 +181,34 @@ static bool asked_once(struct spt_sign_in *s) { return (void)s, atomic_load(&spo
 static bool kept_first(struct spt_sign_in *s) { return (void)s, kept_is("made-up-1"); }
 static bool nothing_to_lose(struct spt_sign_in *s) { return (void)s, atomic_load(&losing) == 0; }
 
+static void refused(struct spt_sign_in *s, const struct librespot_http_stand_in *stand_in, struct retry_stop *stop) {
+    struct error err;
+    const struct librespot_http_config config = {.device_id = STR("made-up-device"), .stand_in = stand_in};
+    const struct spt_web_session w = {.http = librespot_http_new(&config),
+                                      .sign_in = s,
+                                      .budget = spt_budget_new(alloc_heap(), &spt_budget_pace_spotify),
+                                      .stop = stop};
+    struct librespot_web_refusal refusal;
+    struct buf out;
+    buf_init(&out, alloc_heap());
+    // refused for its token: renewed, and asked again
+    CHECK(spt_web_session_call(&w, STR("GET"), STR("one"), false, STR(""), &out, &refusal, &err) == status_ok);
+    CHECK(str_eq(buf_str(&out), STR("{}")) && atomic_load(&web_asked) == 2 && kept_is("made-up-3"));
+    // refused with a reason, and with nothing
+    CHECK(spt_web_session_call(&w, STR("GET"), STR("two"), false, STR(""), &out, &refusal, &err) == status_failed);
+    CHECK(refusal.status == 403 && has(error_text(&err), STR("Made-up reason")));
+    CHECK(spt_web_session_call(&w, STR("GET"), STR("three"), false, STR(""), &out, &refusal, &err) == status_failed);
+    CHECK(refusal.status == 403 && has(error_text(&err), STR("403")));
+    // refused for the rate limit: the next one isn't sent
+    CHECK(spt_web_session_call(&w, STR("GET"), STR("four"), false, STR(""), &out, &refusal, &err) == status_failed);
+    CHECK(refusal.status == 429 && refusal.has_retry_after && refusal.retry_after_s == 700);
+    CHECK(spt_web_session_call(&w, STR("GET"), STR("five"), false, STR(""), &out, &refusal, &err) == status_failed);
+    CHECK(refusal.status == 429 && refusal.has_retry_after && atomic_load(&web_asked) == 5);
+    buf_drop(&out);
+    spt_budget_free(w.budget);
+    librespot_http_free(w.http);
+}
+
 int main(void) {
     alloc_heap_set_default(alloc_process()); // the sign-in lasts as long as its ix
     platform_saves_dir_for_test();
@@ -209,6 +273,7 @@ int main(void) {
     spt_sign_in_opens(s);
     CHECK(spt_sign_in_renew(s, STR("made-up-1"), stop, &err) == status_ok);
     CHECK(atomic_load(&spotify.asked) == 2 && kept_is("made-up-2"));
+    refused(s, &stand_in, stop);
     CHECK(spt_sign_in_end(s, 5000));
     CHECK(spt_sign_in_renew(s, STR("made-up-2"), stop, &err) == status_failed); // ix ends
 

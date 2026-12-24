@@ -343,6 +343,8 @@ void spt_unplayed_text(const struct librespot_player_event *e, struct buf *out) 
 // and radio after radio would be asked for.
 #define APP_UNPLAYED_SHOWN_MS ((uint64_t)15 * 1000)
 #define APP_UNPLAYED_MOST 3U
+// How long the end of ix waits for the shared screen's last change to be kept.
+#define APP_SCREEN_KEPT_MS ((uint64_t)1000)
 
 // A song that can't be played: Spirc goes on to the one after it. Said to him, and when nothing follows one that was to
 // play, the next radio's thread takes it as one that ended.
@@ -1781,6 +1783,8 @@ void spt_session_app_end(struct spt_session_app *app) {
     app->over = true;
     struct app_turn t = {.app = app, .turn = app->turn};
     platform_mutex_unlock(&app->lock);
+    // the screen's last change first, which the stop below would cut
+    if (app->screen != nullptr) spt_screen_server_ends(app->screen, APP_SCREEN_KEPT_MS);
     retry_stop_now(app->life);
     retry_ready_tell(app->told); // the job's run, if there is one, ends its turn
     const bool stopped = t.turn == 0 || app_turn_end(&t, false);
