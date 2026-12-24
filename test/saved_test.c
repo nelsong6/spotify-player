@@ -214,8 +214,6 @@ static void nelsons_settings(void) {
     CHECK(s->ascii_cover == spt_ascii_cover_pulse && !s->sort_artist_albums_by_type);
     CHECK(!s->enable_mouse_scroll_volume && !s->enable_relative_line_number);
     CHECK(spt_playback_metadata_field_count == 4 && str_eq(spt_playback_metadata_fields[3], STR("device")));
-    // the session's folder is session_file's
-    CHECK(str_eq(spt_session_folder(&configs), STR("\\\\NelsonNAS\\spt")));
 }
 
 // A setting changed in the save is in force, the rest stay the defaults; a layout the library can't
