@@ -21,7 +21,7 @@ struct spt_play_report {
     struct allocator *a;
     struct spt_play_report_send send;
     struct buf device_id;
-    uint64_t (*now_ms)(void); // what played is counted on: platform_awake_ms, or a test's
+    uint64_t (*now_ms)(void); // what played is counted on: platform_timer_ms, or a test's
     int64_t (*unix_ms)(void); // the wall clock: platform_unix_ms, or a test's
     bool listening;
     struct librespot_spotify_uri track;

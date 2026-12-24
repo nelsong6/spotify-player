@@ -206,7 +206,7 @@ struct app_run {
     // before anything was recorded is the one it resumed in.
     struct spt_last_place place;
     struct buf place_uri;
-    uint64_t place_ms; // on platform_awake_ms(): a PC that sleeps plays nothing
+    uint64_t place_ms; // on platform_timer_ms(): a PC that sleeps plays nothing
     bool placed;
     bool ending; // under the app's lock: the run is stopping, so nothing more is recorded but where it stops
     // Following Spotify (follow.c), under the app's lock: what the cluster says plays, and the player playing along
@@ -316,7 +316,7 @@ static void app_placed(struct app_run *r, const struct spt_last_place *place) {
     buf_put(&r->place_uri, place->current_uri);
     r->place = *place;
     r->place.current_uri = buf_str(&r->place_uri);
-    r->place_ms = platform_awake_ms();
+    r->place_ms = platform_timer_ms();
     r->placed = true;
 }
 
@@ -379,7 +379,7 @@ static void app_events_run(void *arg) {
         platform_mutex_lock(&app->lock);
         // a song that stops as it plays, as when another device takes over: the event doesn't say where it was
         const bool cut = e.kind == librespot_player_stopped && r->placed && r->place.state == spt_rec_session_playing;
-        struct spt_last_place cut_at = spt_last_place_later(&r->place, platform_awake_ms() - r->place_ms);
+        struct spt_last_place cut_at = spt_last_place_later(&r->place, platform_timer_ms() - r->place_ms);
         const bool shown = spt_shown_told(&r->shown, &e, platform_unix_ms());
         platform_mutex_unlock(&app->lock);
         struct alloc_arena arena;
@@ -1221,7 +1221,7 @@ static void app_run_stop(struct app_run *r) {
     r->ending = true;
     // One that paused or played out was recorded as it did.
     const bool place = r->placed && r->place.state == spt_rec_session_playing;
-    struct spt_last_place at = spt_last_place_later(&r->place, platform_awake_ms() - r->place_ms);
+    struct spt_last_place at = spt_last_place_later(&r->place, platform_timer_ms() - r->place_ms);
     buf_put(&uri, at.current_uri);
     at.current_uri = buf_str(&uri);
     const bool along = r->along.active;

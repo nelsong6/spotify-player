@@ -21,7 +21,7 @@ void spt_history_init(struct spt_history *h, struct allocator *a, struct retry_s
                               .stop = stop,
                               .has_release = release.len > 0,
                               .unix_ms = platform_unix_ms,
-                              .now_ms = platform_awake_ms};
+                              .now_ms = platform_timer_ms};
     buf_init(&h->release, a);
     buf_put(&h->release, release);
     buf_init(&h->key, a);
