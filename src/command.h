@@ -88,7 +88,7 @@
       "plays it here)")                                                                                                \
     X(play_here_on_pc, "PlayHereOnPc", "open a popup to turn play here on or off for each PC, or for all at once")     \
     X(play_here_outputs, "PlayHereOutputs",                                                                            \
-      "open a popup to choose which of this PC's audio outputs play the radio besides Windows' default")               \
+      "open a popup to choose which of this PC's audio outputs play the radio besides its default")               \
     X(play_here_everywhere, "PlayHereEverywhere", "turn play here on for every PC")                                    \
     X(play_here_nowhere, "PlayHereNowhere", "turn play here off for every PC (the session pauses)")                    \
     X(play_here_only_here, "PlayHereOnlyHere", "turn play here on for this PC and off for every other")                \

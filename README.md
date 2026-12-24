@@ -264,7 +264,7 @@ List of supported commands:
 | `CycleAsciiCover`               | cycle the ASCII cover beside the audio visualization (pulse, still, off)                           | `I`                |
 | `PlayHere`                      | turn play here on or off: play the [home cast](#home-cast) on this PC, or only show it (`cast` feature only) | `H`                |
 | `PlayHereOnPc`                  | turn play here on or off for any PC playing the [home cast](#home-cast) (`cast` feature only) | `P`                |
-| `PlayHereOutputs`               | choose which of this PC's audio outputs play the [home cast](#home-cast) besides Windows' default (`cast` feature only) | `D`                |
+| `PlayHereOutputs`               | choose which of this PC's audio outputs play the [home cast](#home-cast) besides its default (`cast` feature only) | `D`                |
 | `DeletePlay`                    | pick a play of the play history and delete it for good |                    |
 | `PlayHereEverywhere`            | turn play here on for every PC (`cast` feature only) |                    |
 | `PlayHereNowhere`               | turn play here off for every PC; the session pauses (`cast` feature only) |                    |
