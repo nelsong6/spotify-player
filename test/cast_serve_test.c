@@ -101,7 +101,7 @@ static void visit_run(void *arg) {
         n += got;
     }
     if (platform_stream_write_all(v->stream, STR("HTTP/1.1 200 OK\r\n\r\n"), &e) == status_ok) {
-        authclient_link_serve(v->pc->link, v->stream);
+        authclient_link_serve(v->pc->link, v->stream, nullptr, nullptr);
     }
     platform_stream_close(&v->stream);
     ALLOC_DROP(alloc_heap(), v, 1);
