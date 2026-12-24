@@ -3,7 +3,8 @@
 //
 // Where it departs from rspotify: the token is read from ix/secrets at each call and written back when refreshed (no
 // {client_id}_token.json beside the session); a 401 refreshes it once, as rspotify's refetch does, and any other
-// failure is the HTTP side's (ix/librespot's, a 429's short wait taken there).
+// failure is the HTTP side's (ix/librespot's). A 429 fails at once: nothing here waits it out until the session's request
+// budget is joined, which must come before the session is ever started.
 #include "web_session.h"
 
 #include "base/dates.h"
@@ -150,13 +151,13 @@ STATUS enum status spt_web_session_call(struct librespot_http *h, str client_id,
     }
     if (result == status_ok) {
         const size_t had = out->len;
-        bool unauthorized = false;
+        struct librespot_web_refusal refusal;
         result = librespot_web_api_request(h, buf_str(&t.access_token), method, endpoint, has_body, body, out,
-                                           &unauthorized, err);
-        if (result != status_ok && unauthorized && web_token_refresh(h, client_id, &t, a, err) == status_ok) {
+                                           &refusal, err);
+        if (result != status_ok && refusal.status == 401 && web_token_refresh(h, client_id, &t, a, err) == status_ok) {
             out->len = had;
             result = librespot_web_api_request(h, buf_str(&t.access_token), method, endpoint, has_body, body, out,
-                                               &unauthorized, err);
+                                               &refusal, err);
         }
     }
     decl_drop(&spt_web_token_decl, &t);
