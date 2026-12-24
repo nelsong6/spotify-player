@@ -70,7 +70,9 @@ DECL_RECORD(spt_player_request, SPT_PLAYER_REQUEST_FIELDS);
     X(spt_request_get_current_user_queue, "GetCurrentUserQueue")                                                       \
     X(spt_request_get_lyrics, "GetLyrics")                                                                             \
     X(spt_request_create_playlist, "CreatePlaylist")                                                                   \
-    X(spt_request_show_saved_radio, "ShowSavedRadio")
+    X(spt_request_show_saved_radio, "ShowSavedRadio")                                                                   \
+    X(spt_request_take_session, "TakeSession")                                                                         \
+    X(spt_request_keep_continue_mode, "KeepContinueMode")
 DECL_CHOICE(spt_client_request_kind, SPT_CLIENT_REQUEST_KINDS);
 
 // The kind and its fields:
@@ -82,7 +84,8 @@ DECL_CHOICE(spt_client_request_kind, SPT_CLIENT_REQUEST_KINDS);
 //   (DeleteTrackFromPlaylist, its id) or the PC (MutePc).
 // - text: the query (Search) or the playlist's name (CreatePlaylist); desc its description.
 // - flag: muted (MutePc) or public (CreatePlaylist); collab (CreatePlaylist).
-// - insert_index, range_start, range_length, snapshot_id: ReorderPlaylistItems.
+// - insert_index, range_start, range_length, snapshot_id: ReorderPlaylistItems, by the tracks' places in the playlist
+//   (spt_track's). The page has moved them already.
 // - item: AddToLibrary's item, as a context of its kind (a track in tracks, a playlist, album,
 //   artist or show in its field); item_id: DeleteFromLibrary's.
 // - player: Player's request; playback: FollowSessionPlayback's, and progress_ahead_ms how far a
@@ -114,15 +117,51 @@ str spt_client_request_action(const struct spt_client_request *r);
 
 // --- The client --------------------------------------------------------------------------------------
 
+struct spt_last_follow; // asks.h's
+
+// The last session as every PC has it (last_session.h), as this one uses it: read, and told what was changed here. Each may
+// wait for the backend's answer, so a worker calls it. All nullptr: none (a test).
+struct spt_client_keep {
+    void *ctx;
+    // The record into *out (*found: there is one).
+    enum status (*read)(void *ctx, struct spt_saved_session *out, bool *found, struct allocator *a,
+                        struct error *err);
+    enum status (*radio)(void *ctx, const struct spt_saved_radio *radio, struct error *err);
+    enum status (*mode)(void *ctx, enum spt_continue_mode mode, struct error *err);
+};
+
+// What he does goes through in the order he did it: a lane of one worker for each kind of change, so that three songs
+// queued stay in their order, and a pause waits for no album on its way to the queue. What pages load has no order.
+enum spt_client_lane : uint8_t {
+    spt_lane_loads,
+    spt_lane_player,
+    spt_lane_queue,
+    spt_lane_library, // the library and its playlists
+    spt_lane_count,
+};
+
+struct spt_client_worker {
+    struct spt_client *client;
+    enum spt_client_lane lane;
+    struct platform_thread *thread;
+};
+
 struct spt_client {
     struct allocator *a;
+    struct spt_client_keep keep;
+    struct platform_mutex keep_lock; // guards keep_follow
+    struct spt_last_follow *keep_follow; // the record's (spt_client_keep_watch), a worker's to set; nullptr: none
     struct spt_state *state;
     struct spt_relay relay;
     struct spt_web web;
-    // The workers taking requests from the queue (Rust spawns a task a request).
-    struct platform_queue *queue; // struct spt_client_request *
-    struct platform_thread **workers;
+    // The workers taking requests (Rust spawns a task a request), each from its lane's queue.
+    struct platform_queue *lanes[spt_lane_count]; // struct spt_client_request *
+    struct spt_client_worker *workers;
     size_t worker_count;
+    // The changes of a playlist's songs he asked for, and those that are over: a playlist read while one was on its way is
+    // read again behind it, or his next move would go by the places of before.
+    atomic_uint edits_asked, edits_over;
+    struct platform_mutex storing; // one part of the library is copied to disk at a time
     // The requests sent that change something (a play, an add, a delete) and aren't done: an end waits for them.
     atomic_uint changing;
     struct retry_ready *changed; // told as one is done
@@ -132,10 +171,14 @@ struct spt_client {
     bool library_loaded;
 };
 
-// A PC's client for the state, its relay at cast_server's host.
+// A PC's client for the state, its relay the session as this ix reaches it (spt_cast_session_ix).
 void spt_client_init(struct spt_client *c, struct spt_state *state, struct allocator *a);
-// A client on a relay at base (tests).
-void spt_client_init_at(struct spt_client *c, struct spt_state *state, str base, struct allocator *a);
+// Tells the client of each change to the last session from now on (spt_request_take_session), until it is dropped: the
+// next radio the session goes on to, or what another PC set. Whoever asks takes the session as it is now itself.
+STATUS enum status spt_client_keep_watch(struct spt_client *c, struct error *err);
+// A client whose relay reaches session (tests).
+void spt_client_init_at(struct spt_client *c, struct spt_state *state, struct spt_cast_session session,
+                        struct allocator *a);
 // Stops the workers (spt_client_stop) and lets go of the client.
 void spt_client_drop(struct spt_client *c);
 
@@ -148,8 +191,9 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
 STATUS enum status spt_client_handle_player(struct spt_client *c, const struct spt_player_request *r, bool *has,
                                             struct spt_playback_metadata *playback, struct error *err);
 
-// The request loop (start_client_handler): workers handle each request sent, tracking it in the
-// state's requests, and a failed one a person asked for shows "Couldn't <action>: <why>" for 15 s.
+// The request loop (start_client_handler): workers for what the pages load, and one for each lane of changes, handle
+// each request sent, tracking it in the state's requests, and a failed one a person asked for shows
+// "Couldn't <action>: <why>" for 15 s.
 STATUS enum status spt_client_start(struct spt_client *c, size_t workers, struct error *err);
 // Sends a request to the workers, taking what *r owns.
 void spt_client_send(struct spt_client *c, struct spt_client_request *r);
@@ -160,8 +204,8 @@ void spt_client_stop(struct spt_client *c);
 // The page-change watcher's step (handle_page_change_event), run every 100 ms: a context page's id
 // follows what it shows, a radio page's tracks are put back from the saved session, the library loads
 // the first time it's seen once settled (and the visualization is off), and the lyrics page follows
-// the song playing. Whatever the page shows and isn't here (never asked for, as after a restart; let
-// go after its hour; or failed, half a minute ago) is asked for.
+// the song playing. Whatever the page shows and isn't here (never asked for, as after a restart; past
+// its hour, and shown until the new one comes; or failed, half a minute ago) is asked for.
 void spt_client_page_events(struct spt_client *c, bool settled, bool visualization_shown, uint64_t now_ms);
 
 // --- Radios --------------------------------------------------------------------------------------------
@@ -170,9 +214,10 @@ void spt_client_page_events(struct spt_client *c, bool settled, bool visualizati
 // session as the radio about to play.
 void spt_show_radio_page(struct spt_state *s, str seed_uri, str seed_name, struct spt_track *tracks, size_t count,
                          bool has_source, str source_playlist);
-// Takes in the previous run's radio, when its session was one, and opens its page while nothing has
-// been opened here or come from the session. Reads the session file, on the NAS for a PC whose
-// settings say so, with the lock not held: a worker's, never the screen's thread.
-void spt_show_saved_radio_page(struct spt_state *s);
+// Takes in the last session as the house's record has it: what it plays, its continue mode and its radio, whose
+// tracks its page shows. A window on the page of the radio before moves on to the new one's. opening, as the app
+// starts: its page is opened, while nothing has been opened here or come from the session. A worker's, never the
+// screen's thread.
+STATUS enum status spt_client_take_session(struct spt_client *c, bool opening, struct error *err);
 
 #endif

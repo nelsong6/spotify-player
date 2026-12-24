@@ -1,6 +1,8 @@
 // A PC's client (client/mod.rs, client/handlers.rs, client/pc_side.rs).
 #include "client.h"
 
+#include "asks.h"
+#include "last_session.h"
 #include "platform/core.h"
 #include "platform/file.h"
 #include "problem.h"
@@ -30,7 +32,9 @@ str spt_client_request_action(const struct spt_client_request *r) {
     case spt_request_get_current_playback:
     case spt_request_get_current_user_queue:
     case spt_request_show_saved_radio:
+    case spt_request_take_session:
     case spt_request_follow_session_playback: return (str){0};
+    case spt_request_keep_continue_mode: return STR("set what plays after the end");
     case spt_request_mute_pc: return STR("mute a PC");
     case spt_request_get_browse_categories:
     case spt_request_get_browse_category_playlists: return STR("load the categories");
@@ -70,6 +74,50 @@ str spt_client_request_action(const struct spt_client_request *r) {
     return STR("play");
 }
 
+// Which requests it keeps its order among.
+static enum spt_client_lane client_lane(enum spt_client_request_kind kind) {
+    switch (kind) {
+    case spt_request_player: return spt_lane_player;
+    case spt_request_add_playable_to_queue:
+    case spt_request_add_album_to_queue: return spt_lane_queue;
+    case spt_request_mute_pc:
+    case spt_request_keep_continue_mode:
+    case spt_request_add_playable_to_playlist:
+    case spt_request_delete_track_from_playlist:
+    case spt_request_reorder_playlist_items:
+    case spt_request_add_to_library:
+    case spt_request_delete_from_library:
+    case spt_request_create_playlist: return spt_lane_library;
+    case spt_request_start_random_track_radio: // its songs take a while to come
+    case spt_request_get_current_user:
+    case spt_request_get_browse_categories:
+    case spt_request_get_browse_category_playlists:
+    case spt_request_refresh_library:
+    case spt_request_get_user_playlists:
+    case spt_request_get_user_saved_albums:
+    case spt_request_get_user_saved_shows:
+    case spt_request_get_user_followed_artists:
+    case spt_request_get_context:
+    case spt_request_get_current_playback:
+    case spt_request_follow_session_playback:
+    case spt_request_search:
+    case spt_request_get_current_user_queue:
+    case spt_request_get_lyrics:
+    case spt_request_take_session:
+    case spt_request_show_saved_radio: return spt_lane_loads;
+    }
+    return spt_lane_loads;
+}
+
+// Whether the request changes which songs a playlist has, or their order.
+static bool client_edits(enum spt_client_request_kind kind) {
+    return kind == spt_request_add_playable_to_playlist || kind == spt_request_delete_track_from_playlist ||
+           kind == spt_request_reorder_playlist_items;
+}
+
+// Sends a request to a lane's worker, taking what *r owns.
+static void client_send_in(struct spt_client *c, struct spt_client_request *r, enum spt_client_lane in);
+
 // Whether the request changes something, on Spotify or in the session, rather than reading it.
 static bool client_changes(enum spt_client_request_kind kind) {
     switch (kind) {
@@ -83,7 +131,9 @@ static bool client_changes(enum spt_client_request_kind kind) {
     case spt_request_reorder_playlist_items:
     case spt_request_add_to_library:
     case spt_request_delete_from_library:
-    case spt_request_create_playlist: return true;
+    case spt_request_create_playlist:
+    case spt_request_keep_continue_mode: return true;
+    case spt_request_take_session:
     case spt_request_get_current_user:
     case spt_request_get_browse_categories:
     case spt_request_get_browse_category_playlists:
@@ -123,6 +173,7 @@ static bool client_load_key(const struct spt_client_request *r, struct buf *out)
         return true;
     case spt_request_get_lyrics: spt_id_uri(out, spt_id_track, buf_str(&r->id)); return true;
     case spt_request_show_saved_radio: buf_put(out, STR(SPT_LOAD_SAVED_RADIO)); return true;
+    case spt_request_get_current_user: buf_put(out, STR(SPT_LOAD_USER)); return true;
     case spt_request_player:
     case spt_request_mute_pc:
     case spt_request_start_random_track_radio:
@@ -134,12 +185,13 @@ static bool client_load_key(const struct spt_client_request *r, struct buf *out)
     case spt_request_add_to_library:
     case spt_request_delete_from_library:
     case spt_request_create_playlist:
-    case spt_request_get_current_user:
     case spt_request_refresh_library:
     case spt_request_get_user_saved_shows:
     case spt_request_get_current_playback:
     case spt_request_follow_session_playback:
-    case spt_request_get_current_user_queue: return false;
+    case spt_request_get_current_user_queue:
+    case spt_request_take_session:
+    case spt_request_keep_continue_mode: return false;
     }
     return false;
 }
@@ -213,26 +265,72 @@ static void client_reason(const struct error *err, struct buf *out) {
 
 // --- The client --------------------------------------------------------------------------------------
 
-void spt_client_init_at(struct spt_client *c, struct spt_state *state, str base, struct allocator *a) {
+// --- The last session, as every PC has it (last_session.h)
+
+STATUS static enum status client_keep_read(void *ctx, struct spt_saved_session *out, bool *found, struct allocator *a,
+                                           struct error *err) {
+    struct spt_client *c = ctx;
+    *out = (struct spt_saved_session){0};
+    struct spt_rec_last_session saved;
+    platform_mutex_lock(&c->keep_lock);
+    struct spt_last_follow *follow = c->keep_follow;
+    platform_mutex_unlock(&c->keep_lock);
+    if (spt_last_session_take(follow, c->a, &saved, found, c->relay.stop, err) != status_ok) {
+        return status_failed;
+    }
+    if (*found) spt_last_session_saved(&saved, out, a);
+    lang_clear(c->a, &spt_rec_last_session_desc, &saved);
+    return status_ok;
+}
+
+STATUS static enum status client_keep_radio(void *ctx, const struct spt_saved_radio *radio, struct error *err) {
+    const struct spt_client *c = ctx;
+    return spt_last_session_record_radio(radio, c->relay.stop, err);
+}
+
+STATUS static enum status client_keep_mode(void *ctx, enum spt_continue_mode mode, struct error *err) {
+    const struct spt_client *c = ctx;
+    return spt_last_session_record_mode(mode, c->relay.stop, err);
+}
+
+void spt_client_init_at(struct spt_client *c, struct spt_state *state, struct spt_cast_session session, struct allocator *a) {
     // the throttle counts from the start, as PlayerEventHandlerState::new sets it
     *c = (struct spt_client){.a = a, .state = state, .last_get_context_ms = platform_timer_ms()};
-    spt_relay_init(&c->relay, base, a);
+    platform_mutex_init(&c->keep_lock);
+    spt_relay_init(&c->relay, session, a);
     c->web = (struct spt_web){.relay = &c->relay, .a = a};
     c->changed = retry_ready_new();
+    platform_mutex_init(&c->storing);
 }
 
 void spt_client_init(struct spt_client *c, struct spt_state *state, struct allocator *a) {
-    struct buf base;
-    buf_init(&base, a);
-    spt_relay_base_url(&base, state->configs->app.cast_server);
-    spt_client_init_at(c, state, buf_str(&base), a);
-    buf_drop(&base);
+    spt_client_init_at(c, state, spt_cast_session_ix(), a);
+    c->keep = (struct spt_client_keep){
+        .ctx = c, .read = client_keep_read, .radio = client_keep_radio, .mode = client_keep_mode};
+}
+
+// There is a newer one, on the follow's thread: a worker takes it.
+static void client_keep_changed(void *ctx) {
+    struct spt_client_request r = {.kind = spt_request_take_session};
+    spt_client_send(ctx, &r);
+}
+
+STATUS enum status spt_client_keep_watch(struct spt_client *c, struct error *err) {
+    if (c->keep.ctx != c) return status_ok; // none, or a test's
+    platform_mutex_lock(&c->keep_lock);
+    const enum status st = c->keep_follow != nullptr
+                               ? status_ok
+                               : spt_last_session_follow(client_keep_changed, c, &c->keep_follow, err);
+    platform_mutex_unlock(&c->keep_lock);
+    return st;
 }
 
 void spt_client_drop(struct spt_client *c) {
     spt_client_stop(c);
     spt_relay_drop(&c->relay);
+    platform_mutex_finish(&c->keep_lock);
     retry_ready_free(c->changed);
+    platform_mutex_finish(&c->storing);
     *c = (struct spt_client){0};
 }
 
@@ -347,6 +445,16 @@ STATUS enum status spt_client_handle_player(struct spt_client *c, const struct s
     return status_failed;
 }
 
+// A copy of a declared value, through its JSON.
+static void client_copy(const struct decl_type *type, const void *from, void *to, struct allocator *a) {
+    struct buf json;
+    buf_init(&json, a);
+    decl_json_write(type, from, decl_json_compact, &json);
+    struct error err;
+    if (decl_json_read(type, buf_str(&json), to, a, &err) != status_ok) fault("a value didn't copy: %s", err.text);
+    buf_drop(&json);
+}
+
 // The device to start a playback on when nothing is loaded: the session's player, by the config's
 // device name.
 STATUS static enum status client_session_device(struct spt_client *c, struct buf *id, struct error *err) {
@@ -361,7 +469,41 @@ STATUS static enum status client_session_device(struct spt_client *c, struct buf
     return status_ok;
 }
 
-STATUS static enum status client_player(struct spt_client *c, const struct spt_player_request *r, struct error *err) {
+// The radio page a playback about to start is of, copied, when it is the one made last here. Under the lock.
+static bool client_radio_of(struct spt_state *s, const struct spt_player_request *r, struct spt_saved_radio *out,
+                            struct allocator *a) {
+    *out = (struct spt_saved_radio){0};
+    const struct spt_saved_session *session = &s->session.session;
+    if (r->kind != spt_player_start_playback || !r->start.some || !r->start.value.is_uris || !session->radio.some ||
+        !spt_saved_radio_is(&session->radio.value, r->start.value.uris.items, r->start.value.uris.len)) {
+        return false;
+    }
+    client_copy(&spt_saved_radio_decl, &session->radio.value, out, a);
+    return true;
+}
+
+// Its playback has started: the page is the session's, for every PC and the next radio's playlist.
+static void client_radio_started(struct spt_client *c, struct spt_saved_radio *radio) {
+    struct error err;
+    if (c->keep.radio == nullptr) return;
+    if (c->keep.radio(c->keep.ctx, radio, &err) == status_ok) {
+        spt_problem_clear(spt_problem_saved_session);
+        return;
+    }
+    struct buf text;
+    buf_init(&text, c->a);
+    buf_format(&text, "The radio's page isn't kept: %s", err.text);
+    spt_log(spt_log_warn, "%.*s", (int)text.len, text.ptr);
+    spt_problem_set(spt_problem_saved_session, buf_str(&text));
+    buf_drop(&text);
+}
+
+// The Web API's answer that what was asked for isn't there: of a player's request, its device.
+static bool client_gone(const struct error *err) {
+    return str_starts_with(client_cause(err), STR("status code 404"));
+}
+
+STATUS static enum status client_play(struct spt_client *c, const struct spt_player_request *r, struct error *err) {
     struct spt_state *s = c->state;
     spt_state_lock(s);
     bool has = s->player.has_buffered;
@@ -392,7 +534,27 @@ STATUS static enum status client_player(struct spt_client *c, const struct spt_p
         spt_state_unlock(s);
         return status_ok;
     }
-    if (spt_client_handle_player(c, r, &has, &playback, err) != status_ok) {
+    enum status result = spt_client_handle_player(c, r, &has, &playback, err);
+    if (result != status_ok && has && client_gone(err)) {
+        // the device it played on is gone (a phone put away): on the session's then, as with nothing loaded
+        const bool resumes = r->kind == spt_player_resume || (r->kind == spt_player_resume_pause && !playback.is_playing);
+        if (resumes) {
+            spt_playback_metadata_drop(&playback);
+            return spt_relay_resume(&c->relay, err);
+        }
+        struct buf device;
+        buf_init(&device, c->a);
+        if (r->kind == spt_player_start_playback && client_session_device(c, &device, err) == status_ok) {
+            str id = buf_str(&device);
+            result = spt_web_start_playback(&c->web, &r->start.value, &id, err);
+        }
+        buf_drop(&device);
+        if (result == status_ok) {
+            spt_playback_metadata_drop(&playback);
+            has = false;
+        }
+    }
+    if (result != status_ok) {
         if (has) spt_playback_metadata_drop(&playback);
         return status_failed;
     }
@@ -401,9 +563,37 @@ STATUS static enum status client_player(struct spt_client *c, const struct spt_p
     if (s->player.has_buffered) spt_playback_metadata_drop(&s->player.buffered);
     s->player.has_buffered = has;
     s->player.buffered = has ? playback : (struct spt_playback_metadata){0};
+    if (r->kind == spt_player_seek) spt_player_sought(&s->player, r->seek_ms, client_now());
     spt_state_playback_set(s);
     spt_state_unlock(s);
     return status_ok;
+}
+
+STATUS static enum status client_player(struct spt_client *c, const struct spt_player_request *r, struct error *err) {
+    struct spt_player_request newest = *r; // what it owns stays the caller's
+    struct spt_state *s = c->state;
+    struct spt_player_wish *wish = r->kind == spt_player_volume ? &s->player.volume
+                                   : r->kind == spt_player_seek ? &s->player.seek
+                                                                : nullptr;
+    if (wish == nullptr) {
+        struct spt_saved_radio radio;
+        spt_state_lock(s);
+        const bool has = client_radio_of(s, r, &radio, c->a);
+        spt_state_unlock(s);
+        const enum status played = client_play(c, r, err);
+        if (has && played == status_ok) client_radio_started(c, &radio);
+        decl_drop(&spt_saved_radio_decl, &radio);
+        return played;
+    }
+    spt_state_lock(s);
+    if (r->kind == spt_player_volume) newest.volume = (uint8_t)spt_player_wish_take(wish, r->volume);
+    else newest.seek_ms = spt_player_wish_take(wish, r->seek_ms);
+    spt_state_unlock(s);
+    enum status result = client_play(c, &newest, err);
+    spt_state_lock(s);
+    spt_player_wish_over(wish);
+    spt_state_unlock(s);
+    return result;
 }
 
 // --- The session's playback ------------------------------------------------------------------------
@@ -642,9 +832,13 @@ STATUS static enum status client_new_playback(struct spt_client *c, struct error
 // --- The library ---------------------------------------------------------------------------------------
 
 // The part of the library just loaded, copied to disk for the next start. It is shown all the same when that fails.
-static void client_store(struct spt_client *c, enum spt_file_cache key, const char *what) {
+static void client_store(struct spt_client *c, const struct spt_user_data *loaded, enum spt_file_cache key,
+                         const char *what) {
     struct error why;
-    if (spt_user_data_store(&c->state->data.user_data, key, client_cache_folder(c), &why) != status_ok) {
+    platform_mutex_lock(&c->storing);
+    const enum status stored = spt_user_data_store(loaded, key, client_cache_folder(c), &why);
+    platform_mutex_unlock(&c->storing);
+    if (stored != status_ok) {
         spt_log(spt_log_warn, "The user's %s weren't stored into the cache folder: %s", what, why.text);
     }
 }
@@ -657,80 +851,121 @@ static void client_swap_lists(void *x, void *y) {
     memcpy(y, &t, sizeof t);
 }
 
-// Replaces a list in the state with a new one, taking what the new one owns.
-#define CLIENT_REPLACE_LIST(type, target, list)                                                                        \
-    do {                                                                                                               \
-        client_swap_lists(&(target), &(list).items);                                                                   \
-        decl_drop(&type##_decl, &(list));                                                                              \
-    } while (0)
+// A part of the library just loaded takes its list's place. Ordered as he had it sorted, copied to disk and the old one
+// let go of with the lock not held: thousands would hold up his keys and the screen.
+static void client_replace(struct spt_client *c, struct spt_user_data *loaded, void *loaded_list, void *shown_list,
+                           enum spt_file_cache key, const char *what) {
+    struct spt_state *s = c->state;
+    spt_state_lock(s);
+    const enum spt_library_order order = s->data.order;
+    spt_state_unlock(s);
+    client_store(c, loaded, key, what);
+    spt_library_sort(loaded, order, c->a);
+    spt_state_lock(s);
+    client_swap_lists(shown_list, loaded_list);
+    spt_state_unlock(s);
+    decl_drop(&spt_user_data_decl, loaded);
+}
+
+// The id of the playlist or the folder's name the playlist list is on, appended to out. Under the lock.
+static void client_picked_playlist(struct spt_state *s, struct buf *out) {
+    if (!s->ui.screen.popup.some || !s->ui.screen.popup.value.user_playlist_list.some) return;
+    const struct spt_playlist_popup *p = &s->ui.screen.popup.value.user_playlist_list.value.t;
+    struct tui_arena scratch;
+    tui_arena_init(&scratch, s->a);
+    const struct spt_playlist_folder_item **items = nullptr;
+    size_t n = spt_playlist_popup_items(&s->data.user_data, &p->action, &items, &scratch.base);
+    size_t at = p->list.selected.some ? p->list.selected.value : 0;
+    if (at < n && items[at]->playlist.some) buf_put(out, buf_str(&items[at]->playlist.value.id.id));
+    tui_arena_drop(&scratch);
+}
+
+// The playlist list on the playlist of that id again, wherever it is now: Enter never puts a song into another one than he
+// had picked. Under the lock.
+static void client_pick_playlist(struct spt_state *s, str id) {
+    if (id.len == 0) return;
+    struct spt_playlist_popup *p = &s->ui.screen.popup.value.user_playlist_list.value.t;
+    struct tui_arena scratch;
+    tui_arena_init(&scratch, s->a);
+    const struct spt_playlist_folder_item **items = nullptr;
+    size_t n = spt_playlist_popup_items(&s->data.user_data, &p->action, &items, &scratch.base);
+    for (size_t i = 0; i < n; i++) {
+        if (!items[i]->playlist.some || !str_eq(buf_str(&items[i]->playlist.value.id.id), id)) continue;
+        p->list.selected.some = true;
+        p->list.selected.value = i;
+        break;
+    }
+    tui_arena_drop(&scratch);
+}
 
 STATUS static enum status client_playlists(struct spt_client *c, struct error *err) {
     struct spt_playlist_list playlists;
     if (spt_web_playlists(&c->web, &playlists, err) != status_ok) return status_failed;
     struct spt_state *s = c->state;
+    struct spt_user_data loaded = {0};
     spt_state_lock(s);
-    struct spt_user_data *data = &s->data.user_data;
-    for (size_t i = 0; i < data->playlists.len; i++) {
-        decl_drop(&spt_playlist_folder_item_decl, &data->playlists.items[i]);
-    }
-    data->playlists.len = 0;
-    const struct spt_playlist_folder_node *node =
-        data->playlist_folder_node.some ? &data->playlist_folder_node.value : nullptr;
-    if (node != nullptr && node->children.len > 0) {
-        spt_structurize(playlists.items.items, playlists.items.len, node->children.items, node->children.len, data);
+    const struct spt_playlist_folder_node *node = s->data.user_data.playlist_folder_node.some
+                                                      ? &s->data.user_data.playlist_folder_node.value
+                                                      : nullptr;
+    if (node != nullptr) {
+        spt_structurize(playlists.items.items, playlists.items.len, node->children.items, node->children.len, &loaded);
     } else {
-        for (size_t i = 0; i < playlists.items.len; i++) {
-            struct spt_playlist_folder_item *item = DECL_PUSH(data->playlists, s->a);
-            *item = (struct spt_playlist_folder_item){.playlist = {.some = true, .value = playlists.items.items[i]}};
-            playlists.items.items[i] = (struct spt_playlist){0};
-        }
+        spt_structurize(playlists.items.items, playlists.items.len, nullptr, 0, &loaded);
     }
-    client_store(c, spt_file_cache_playlists, "playlists");
+    const enum spt_library_order order = s->data.order;
     spt_state_unlock(s);
     decl_drop(&spt_playlist_list_decl, &playlists);
+    client_store(c, &loaded, spt_file_cache_playlists, "playlists");
+    spt_library_sort(&loaded, order, c->a);
+    struct buf picked;
+    buf_init(&picked, c->a);
+    spt_state_lock(s);
+    client_picked_playlist(s, &picked);
+    client_swap_lists(&s->data.user_data.playlists, &loaded.playlists);
+    client_pick_playlist(s, buf_str(&picked));
+    spt_state_unlock(s);
+    buf_drop(&picked);
+    decl_drop(&spt_user_data_decl, &loaded);
     return status_ok;
 }
 
 STATUS static enum status client_followed_artists(struct spt_client *c, struct error *err) {
     struct spt_artist_list artists;
     if (spt_web_followed_artists(&c->web, &artists, err) != status_ok) return status_failed;
-    spt_state_lock(c->state);
-    CLIENT_REPLACE_LIST(spt_artist_list, c->state->data.user_data.followed_artists, artists);
-    client_store(c, spt_file_cache_followed_artists, "followed artists");
-    spt_state_unlock(c->state);
+    struct spt_user_data loaded = {0};
+    client_swap_lists(&loaded.followed_artists, &artists.items);
+    client_replace(c, &loaded, &loaded.followed_artists, &c->state->data.user_data.followed_artists,
+                   spt_file_cache_followed_artists, "followed artists");
     return status_ok;
 }
 
 STATUS static enum status client_saved_albums(struct spt_client *c, struct error *err) {
     struct spt_album_list albums;
     if (spt_web_saved_albums(&c->web, &albums, err) != status_ok) return status_failed;
-    spt_state_lock(c->state);
-    CLIENT_REPLACE_LIST(spt_album_list, c->state->data.user_data.saved_albums, albums);
-    client_store(c, spt_file_cache_saved_albums, "saved albums");
-    spt_state_unlock(c->state);
+    struct spt_user_data loaded = {0};
+    client_swap_lists(&loaded.saved_albums, &albums.items);
+    client_replace(c, &loaded, &loaded.saved_albums, &c->state->data.user_data.saved_albums,
+                   spt_file_cache_saved_albums, "saved albums");
     return status_ok;
 }
 
 STATUS static enum status client_saved_shows(struct spt_client *c, struct error *err) {
     struct spt_show_list shows;
     if (spt_web_saved_shows(&c->web, &shows, err) != status_ok) return status_failed;
-    spt_state_lock(c->state);
-    CLIENT_REPLACE_LIST(spt_show_list, c->state->data.user_data.saved_shows, shows);
-    client_store(c, spt_file_cache_saved_shows, "saved shows");
-    spt_state_unlock(c->state);
+    struct spt_user_data loaded = {0};
+    client_swap_lists(&loaded.saved_shows, &shows.items);
+    client_replace(c, &loaded, &loaded.saved_shows, &c->state->data.user_data.saved_shows,
+                   spt_file_cache_saved_shows, "saved shows");
     return status_ok;
 }
 
 // The liked tracks, kept in the user data and its file as well as returned.
 STATUS static enum status client_liked_tracks(struct spt_client *c, struct spt_track_list *tracks, struct error *err) {
     if (spt_web_saved_tracks(&c->web, tracks, err) != status_ok) return status_failed;
-    struct spt_state *s = c->state;
-    spt_state_lock(s);
-    decl_drop(&spt_saved_tracks_decl, &s->data.user_data.saved_tracks);
-    s->data.user_data.saved_tracks = (struct spt_saved_tracks){0};
-    for (size_t i = 0; i < tracks->items.len; i++) spt_user_data_save_track(&s->data.user_data, &tracks->items.items[i]);
-    client_store(c, spt_file_cache_saved_tracks, "saved tracks");
-    spt_state_unlock(s);
+    struct spt_user_data loaded = {0};
+    spt_user_data_save_tracks(&loaded, tracks->items.items, tracks->items.len);
+    client_replace(c, &loaded, &loaded.saved_tracks.tracks, &c->state->data.user_data.saved_tracks.tracks,
+                   spt_file_cache_saved_tracks, "saved tracks");
     return status_ok;
 }
 
@@ -762,6 +997,7 @@ STATUS static enum status client_get_context(struct spt_client *c, const struct 
         buf_drop(&uri);
         return status_ok;
     }
+    const unsigned edits = atomic_load(&c->edits_over);
     struct spt_context context = {0};
     enum status result = status_ok;
     str the_id = spt_context_id_id(id);
@@ -799,8 +1035,14 @@ STATUS static enum status client_get_context(struct spt_client *c, const struct 
     }
     if (result == status_ok) {
         spt_state_lock(s);
-        spt_cache_insert(&s->data.caches.context, buf_str(&uri), &context, SPT_TTL_MS, client_now());
+        const bool stands = context.kind != spt_context_playlist || atomic_load(&c->edits_asked) == edits;
+        if (stands) spt_cache_insert(&s->data.caches.context, buf_str(&uri), &context, SPT_TTL_MS, client_now());
         spt_state_unlock(s);
+        if (!stands) {
+            struct spt_client_request again = {.kind = spt_request_get_context, .context.some = true};
+            spt_context_id_copy(&again.context.value, id, c->a);
+            client_send_in(c, &again, spt_lane_library);
+        }
     }
     decl_drop(&spt_context_decl, &context);
     buf_drop(&uri);
@@ -808,10 +1050,7 @@ STATUS static enum status client_get_context(struct spt_client *c, const struct 
 }
 
 static void client_radio_id(struct spt_tracks_id *out, str seed_uri, str seed_name, struct allocator *a) {
-    buf_init(&out->uri, a);
-    buf_format(&out->uri, "radio:%.*s", (int)seed_uri.len, seed_uri.ptr);
-    buf_init(&out->kind, a);
-    buf_format(&out->kind, "%.*s Radio", (int)seed_name.len, seed_name.ptr);
+    spt_radio_id(&out->uri, &out->kind, seed_uri, seed_name, a);
 }
 
 // Opens a context page browsing the tracks id (open_radio_page), under the lock.
@@ -834,9 +1073,8 @@ static void client_open_radio_page(struct spt_state *s, str seed_uri, str seed_n
     decl_drop(&spt_tracks_id_decl, &radio);
 }
 
-// spt_show_radio_page, its page opened only when open says so.
-static void client_take_radio(struct spt_state *s, str seed_uri, str seed_name, struct spt_track *tracks, size_t count,
-                              bool has_source, str source_playlist, bool open) {
+void spt_show_radio_page(struct spt_state *s, str seed_uri, str seed_name, struct spt_track *tracks, size_t count,
+                         bool has_source, str source_playlist) {
     struct spt_tracks_id radio = {0};
     client_radio_id(&radio, seed_uri, seed_name, s->a);
     // the session keeps a copy; the cache takes the tracks
@@ -857,35 +1095,61 @@ static void client_take_radio(struct spt_state *s, str seed_uri, str seed_name, 
                              source_playlist);
     spt_cache_insert(&s->data.caches.context, buf_str(&radio.uri), &context, SPT_TTL_MS, client_now());
     decl_drop(&spt_context_decl, &context);
-    if (open) client_open_tracks_page(s, &radio);
+    client_open_tracks_page(s, &radio);
     decl_drop(&spt_tracks_id_decl, &radio);
 }
 
-void spt_show_radio_page(struct spt_state *s, str seed_uri, str seed_name, struct spt_track *tracks, size_t count,
-                         bool has_source, str source_playlist) {
-    client_take_radio(s, seed_uri, seed_name, tracks, count, has_source, source_playlist, true);
+// Whether two radio pages are the same tracks under the same name.
+static bool client_same_radio(const struct spt_saved_radio *x, const struct spt_saved_radio *y) {
+    if (!str_eq(buf_str(&x->uri), buf_str(&y->uri)) || x->tracks.len != y->tracks.len) return false;
+    for (size_t i = 0; i < x->tracks.len; i++) {
+        if (!str_eq(buf_str(&x->tracks.items[i].id.id), buf_str(&y->tracks.items[i].id.id))) return false;
+    }
+    return true;
 }
 
-void spt_show_saved_radio_page(struct spt_state *s) {
-    struct spt_saved_session saved = {0};
-    if (!spt_session_load(buf_str(&s->session.path), &saved, s->a)) return;
+// The window's page is the one of the radio before: it shows the new one's in its place. Under the lock.
+static void client_page_follows(struct spt_state *s, str before, const struct spt_saved_radio *radio) {
+    struct spt_page *page = spt_ui_current_page(&s->ui);
+    if (!page->context.some || !page->context.value.context_page_type.browsing) return;
+    const struct spt_context_id *shown = &page->context.value.context_page_type.id;
+    if (!shown->tracks.some || !str_eq(buf_str(&shown->tracks.value.uri), before)) return;
+    struct spt_context_id id = {.tracks = {.some = true}};
+    buf_init(&id.tracks.value.uri, s->a);
+    buf_put(&id.tracks.value.uri, buf_str(&radio->uri));
+    buf_init(&id.tracks.value.kind, s->a);
+    buf_put(&id.tracks.value.kind, buf_str(&radio->kind));
+    decl_drop(&spt_page_decl, page);
+    spt_page_new_context(page, true, &id, s->a);
+    decl_drop(&spt_context_id_decl, &id);
+}
+
+STATUS enum status spt_client_take_session(struct spt_client *c, bool opening, struct error *err) {
+    if (c->keep.read == nullptr) return status_ok;
+    struct spt_state *s = c->state;
+    struct spt_saved_session now;
+    bool found = false;
+    if (c->keep.read(c->keep.ctx, &now, &found, s->a, err) != status_ok) return status_failed;
+    if (!found) return status_ok;
     spt_state_lock(s);
-    // A radio started here meanwhile is the newer one.
-    if (saved.radio.some && !s->session.session.radio.some) {
-        struct spt_saved_radio *radio = &saved.radio.value;
-        str uri = buf_str(&radio->uri), kind = buf_str(&radio->kind);
-        if (uri.len >= 6 && str_eq(str_slice(uri, 0, 6), STR("radio:"))) {
-            str seed_name = kind;
-            if (kind.len >= 6 && str_eq(str_slice(kind, kind.len - 6, 6), STR(" Radio"))) {
-                seed_name = str_slice(kind, 0, kind.len - 6);
-            }
-            client_take_radio(s, str_slice(uri, 6, uri.len - 6), seed_name, radio->tracks.items, radio->tracks.len,
-                              radio->source_playlist.some, buf_str(&radio->source_playlist.value),
-                              !s->screen_came && s->ui.screen.history.len == 1 && !s->ui.screen.popup.some);
-        }
+    struct spt_saved_session *mine = &s->session.session;
+    if (!now.radio.some && mine->radio.some &&
+        spt_saved_radio_is(&mine->radio.value, now.uris.items, now.uris.len)) {
+        // a radio started here plays already; its page is on its way to the record
+        now.radio = mine->radio;
+        mine->radio = (typeof(mine->radio)){0};
+    } else if (now.radio.some && (!mine->radio.some || !client_same_radio(&mine->radio.value, &now.radio.value))) {
+        // its tracks, put in the page's place from s->session as the page is shown (client_restore_radio_tracks)
+        spt_cache_remove(&s->data.caches.context, buf_str(&now.radio.value.uri));
+        if (mine->radio.some) client_page_follows(s, buf_str(&mine->radio.value.uri), &now.radio.value);
+    }
+    decl_drop(&spt_saved_session_decl, mine);
+    *mine = now;
+    if (opening && mine->radio.some && !s->screen_came && s->ui.screen.history.len == 1 && !s->ui.screen.popup.some) {
+        client_open_tracks_page(s, &(struct spt_tracks_id){.uri = mine->radio.value.uri, .kind = mine->radio.value.kind});
     }
     spt_state_unlock(s);
-    decl_drop(&spt_saved_session_decl, &saved);
+    return status_ok;
 }
 
 // Starts a radio seeded by a track (start_track_radio): its page opens at once, then fills and plays.
@@ -923,9 +1187,13 @@ STATUS static enum status client_track_radio(struct spt_client *c, struct spt_tr
         bool has = s->player.has_buffered;
         struct spt_playback_metadata playback = {0};
         if (has) client_metadata_copy(&s->player.buffered, &playback, c->a);
+        struct spt_saved_radio radio;
+        const bool kept = client_radio_of(s, &start, &radio, c->a);
         spt_state_unlock(s);
         spt_loads_answered(&s->loads, buf_str(&key), STR(""), client_now());
         result = spt_client_handle_player(c, &start, &has, &playback, err);
+        if (kept && result == status_ok) client_radio_started(c, &radio);
+        decl_drop(&spt_saved_radio_decl, &radio);
         if (result == status_ok) {
             spt_state_lock(s);
             if (s->player.has_buffered) spt_playback_metadata_drop(&s->player.buffered);
@@ -987,14 +1255,15 @@ STATUS static enum status client_random_track_radio(struct spt_client *c, str pl
 
 // --- Playlists and the library ---------------------------------------------------------------------
 
-// The cached playlist's context, under the lock, or nullptr.
-static struct spt_context *client_cached_playlist(struct spt_state *s, str playlist_id) {
-    struct buf uri;
-    buf_init(&uri, s->a);
-    spt_id_uri(&uri, spt_id_playlist, playlist_id);
-    struct spt_context *context = spt_cache_get(&s->data.caches.context, buf_str(&uri), client_now());
-    buf_drop(&uri);
-    return context != nullptr && context->kind == spt_context_playlist ? context : nullptr;
+// The playlist is fetched again the next time it's shown.
+static void client_forget_playlist(struct spt_client *c, str playlist_id) {
+    struct buf key;
+    buf_init(&key, c->a);
+    spt_id_uri(&key, spt_id_playlist, playlist_id);
+    spt_state_lock(c->state);
+    spt_cache_remove(&c->state->data.caches.context, buf_str(&key));
+    spt_state_unlock(c->state);
+    buf_drop(&key);
 }
 
 STATUS static enum status client_add_to_playlist(struct spt_client *c, str playlist_id, str uri, struct error *err) {
@@ -1004,14 +1273,7 @@ STATUS static enum status client_add_to_playlist(struct spt_client *c, str playl
         spt_problem_show_for(spt_problem_command, STR("It is in that playlist already"), CLIENT_COMMAND_FAILURE_SHOWN_MS);
         return status_ok;
     }
-    // the playlist is fetched again next time it's shown
-    struct buf key;
-    buf_init(&key, c->a);
-    spt_id_uri(&key, spt_id_playlist, playlist_id);
-    spt_state_lock(c->state);
-    spt_cache_remove(&c->state->data.caches.context, buf_str(&key));
-    spt_state_unlock(c->state);
-    buf_drop(&key);
+    client_forget_playlist(c, playlist_id);
     return status_ok;
 }
 
@@ -1022,22 +1284,9 @@ STATUS static enum status client_delete_from_playlist(struct spt_client *c, str 
     spt_id_uri(&uri, spt_id_track, track_id);
     enum status result = spt_web_playlist_remove(&c->web, playlist_id, buf_str(&uri), err);
     buf_drop(&uri);
-    if (result != status_ok) return result;
-    spt_state_lock(c->state);
-    struct spt_context *context = client_cached_playlist(c->state, playlist_id);
-    if (context != nullptr) {
-        size_t kept = 0;
-        for (size_t i = 0; i < context->tracks.len; i++) {
-            if (str_eq(buf_str(&context->tracks.items[i].id.id), track_id)) {
-                decl_drop(&spt_track_decl, &context->tracks.items[i]);
-            } else {
-                context->tracks.items[kept++] = context->tracks.items[i];
-            }
-        }
-        context->tracks.len = kept;
-    }
-    spt_state_unlock(c->state);
-    return status_ok;
+    // the page has left it out already: read anew
+    if (result != status_ok) client_forget_playlist(c, playlist_id);
+    return result;
 }
 
 STATUS static enum status client_reorder(struct spt_client *c, const struct spt_client_request *r, struct error *err) {
@@ -1045,34 +1294,12 @@ STATUS static enum status client_reorder(struct spt_client *c, const struct spt_
     str snapshot = r->snapshot_id.some ? buf_str(&r->snapshot_id.value) : (str){0};
     if (spt_web_playlist_reorder(&c->web, playlist_id, r->insert_index, r->range_start,
                                  r->range_length.some ? &r->range_length.value : nullptr,
-                                 r->snapshot_id.some ? &snapshot : nullptr, err) != status_ok) {
-        return status_failed;
+                                 r->snapshot_id.some ? &snapshot : nullptr, err) == status_ok) {
+        return status_ok;
     }
-    spt_state_lock(c->state);
-    struct spt_context *context = client_cached_playlist(c->state, playlist_id);
-    // Vec::remove and Vec::insert panic out of range; the cache is left as it is instead
-    if (context != nullptr && r->range_start < context->tracks.len && r->insert_index < context->tracks.len) {
-        struct spt_track *t = context->tracks.items;
-        struct spt_track moving = t[r->range_start];
-        if (r->insert_index > r->range_start) {
-            memmove(&t[r->range_start], &t[r->range_start + 1], (r->insert_index - r->range_start) * sizeof *t);
-        } else {
-            memmove(&t[r->insert_index + 1], &t[r->insert_index], (r->range_start - r->insert_index) * sizeof *t);
-        }
-        t[r->insert_index] = moving;
-    }
-    spt_state_unlock(c->state);
-    return status_ok;
-}
-
-// A copy of a declared value, through its JSON.
-static void client_copy(const struct decl_type *type, const void *from, void *to, struct allocator *a) {
-    struct buf json;
-    buf_init(&json, a);
-    decl_json_write(type, from, decl_json_compact, &json);
-    struct error err;
-    if (decl_json_read(type, buf_str(&json), to, a, &err) != status_ok) fault("a value didn't copy: %s", err.text);
-    buf_drop(&json);
+    // the page shows a move that didn't happen: read anew
+    client_forget_playlist(c, playlist_id);
+    return status_failed;
 }
 
 // Puts a copy of value first in a list of its type.
@@ -1101,16 +1328,6 @@ STATUS static enum status client_add_to_library(struct spt_client *c, const stru
     case spt_context_artist: spt_id_uri(&uri, spt_id_artist, buf_str(&item->artist.id.id)); break;
     case spt_context_playlist: spt_id_uri(&uri, spt_id_playlist, buf_str(&item->playlist.id.id)); break;
     case spt_context_show: spt_id_uri(&uri, spt_id_show, buf_str(&item->show.id.id)); break;
-    }
-    // a playlist is followed only with a user to follow it
-    if (item->kind == spt_context_playlist) {
-        spt_state_lock(s);
-        bool signed_in = s->data.user_data.user.some;
-        spt_state_unlock(s);
-        if (!signed_in) {
-            buf_drop(&uri);
-            return status_ok;
-        }
     }
     bool contains = false;
     enum status result = spt_web_library_contains(&c->web, buf_str(&uri), &contains, err);
@@ -1408,7 +1625,22 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
         break;
     case spt_request_reorder_playlist_items: result = client_reorder(c, r, err); break;
     case spt_request_create_playlist: result = client_create_playlist(c, r, err); break;
-    case spt_request_show_saved_radio: spt_show_saved_radio_page(s); break;
+    case spt_request_show_saved_radio: {
+        struct error why;
+        if (spt_client_keep_watch(c, &why) != status_ok) {
+            spt_log(spt_log_warn, "The session's changes on the other PCs aren't followed: %s", why.text);
+        }
+        result = spt_client_take_session(c, true, err);
+        break;
+    }
+    case spt_request_take_session: result = spt_client_take_session(c, false, err); break;
+    case spt_request_keep_continue_mode: {
+        spt_state_lock(s);
+        const enum spt_continue_mode mode = s->session.session.continue_mode;
+        spt_state_unlock(s);
+        if (c->keep.mode != nullptr) result = c->keep.mode(c->keep.ctx, mode, err);
+        break;
+    }
     }
     if (result == status_ok) {
         spt_log(spt_log_info, "Successfully handled the client request, took: %llums",
@@ -1420,9 +1652,10 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
 // --- The request loop ----------------------------------------------------------------------------------
 
 static void client_work(void *arg) {
-    struct spt_client *c = arg;
+    const struct spt_client_worker *worker = arg;
+    struct spt_client *c = worker->client;
     struct spt_client_request *r = nullptr;
-    while (platform_queue_recv(c->queue, (void *)&r)) {
+    while (platform_queue_recv(c->lanes[worker->lane], (void *)&r)) {
         struct spt_state *s = c->state;
         str action = spt_client_request_action(r);
         struct buf debug;
@@ -1434,6 +1667,7 @@ static void client_work(void *arg) {
         buf_drop(&debug);
         struct error err;
         bool failed = spt_client_handle(c, r, &err) != status_ok;
+        if (client_edits(r->kind)) atomic_fetch_add(&c->edits_over, 1);
         struct buf key, reason;
         buf_init(&key, c->a);
         buf_init(&reason, c->a);
@@ -1455,7 +1689,8 @@ static void client_work(void *arg) {
         buf_drop(&reason);
         buf_drop(&key);
         if (client_changes(r->kind)) {
-            if (!failed || !atomic_load(&c->stopping)) spt_changes_over(&s->changes, action); // else no window is left to say it
+            // failed as spt closes: no window is left to say it, so the save does
+            if (!failed || !atomic_load(&c->stopping)) spt_changes_over(&s->changes, action);
             atomic_fetch_sub(&c->changing, 1);
             retry_ready_tell(c->changed);
         }
@@ -1468,10 +1703,16 @@ static void client_work(void *arg) {
 }
 
 STATUS enum status spt_client_start(struct spt_client *c, size_t workers, struct error *err) {
-    c->queue = platform_queue_new(c->a, sizeof(struct spt_client_request *));
-    c->workers = (struct platform_thread **)alloc_c_malloc(c->a, workers * sizeof c->workers[0], ALLOC_SITE);
-    for (size_t i = 0; i < workers; i++) {
-        if (platform_thread_start(client_work, c, 0, "spt client", &c->workers[i], err) != status_ok) {
+    for (size_t i = 0; i < spt_lane_count; i++) {
+        c->lanes[i] = platform_queue_new(c->a, sizeof(struct spt_client_request *));
+    }
+    const size_t count = workers + spt_lane_count - 1; // each lane of changes has its one
+    c->workers = alloc_c_malloc(c->a, count * sizeof c->workers[0], ALLOC_SITE);
+    for (size_t i = 0; i < count; i++) {
+        struct spt_client_worker *w = &c->workers[i];
+        *w = (struct spt_client_worker){
+            .client = c, .lane = i < workers ? spt_lane_loads : (enum spt_client_lane)(i - workers + 1)};
+        if (platform_thread_start(client_work, w, 0, "spt client", &w->thread, err) != status_ok) {
             spt_client_stop(c);
             return status_failed;
         }
@@ -1481,6 +1722,10 @@ STATUS enum status spt_client_start(struct spt_client *c, size_t workers, struct
 }
 
 void spt_client_send(struct spt_client *c, struct spt_client_request *r) {
+    client_send_in(c, r, client_lane(r->kind));
+}
+
+static void client_send_in(struct spt_client *c, struct spt_client_request *r, enum spt_client_lane in) {
     struct spt_client_request *owned = alloc_c_malloc(c->a, sizeof *owned, ALLOC_SITE);
     *owned = *r;
     *r = (struct spt_client_request){0};
@@ -1495,12 +1740,16 @@ void spt_client_send(struct spt_client *c, struct spt_client_request *r) {
         spt_changes_asked(&c->state->changes, action);
     }
     if (loads) spt_loads_asked(&c->state->loads, buf_str(&key));
-    if (c->queue == nullptr || !platform_queue_send(c->queue, (void *)&owned)) {
+    const bool edits = client_edits(owned->kind);
+    if (edits) atomic_fetch_add(&c->edits_asked, 1);
+    struct platform_queue *lane = c->lanes[in];
+    if (lane == nullptr || !platform_queue_send(lane, (void *)&owned)) {
         if (changes) {
             atomic_fetch_sub(&c->changing, 1);
             spt_changes_over(&c->state->changes, action);
         }
         if (loads) spt_loads_answered(&c->state->loads, buf_str(&key), STR(""), client_now());
+        if (edits) atomic_fetch_add(&c->edits_over, 1);
         decl_drop(&spt_client_request_decl, owned);
         alloc_c_free(c->a, owned, ALLOC_SITE);
     }
@@ -1514,19 +1763,24 @@ static bool client_changes_done(void *context) {
 }
 
 void spt_client_stop(struct spt_client *c) {
-    if (c->queue == nullptr) return;
+    if (c->lanes[0] == nullptr) return;
     atomic_store(&c->stopping, true);
-    platform_queue_close(c->queue);
+    for (size_t i = 0; i < spt_lane_count; i++) platform_queue_close(c->lanes[i]);
     struct error late;
     if (retry_ready_wait(c->changed, STR("what was asked for last"), CLIENT_LAST_CHANGES_MS, nullptr,
                          client_changes_done, c, &late) != status_ok) {
         spt_log(spt_log_warn, "spt ends with the session still to answer: %s", late.text);
     }
     spt_relay_stop(&c->relay);
-    for (size_t i = 0; i < c->worker_count; i++) platform_thread_join(c->workers[i]);
-    if (c->workers != nullptr) alloc_c_free(c->a, (void *)c->workers, ALLOC_SITE);
-    platform_queue_unref(c->queue);
-    c->queue = nullptr;
+    for (size_t i = 0; i < c->worker_count; i++) platform_thread_join(c->workers[i].thread);
+    // the queues outlast the follow, which sends to one (closed, it takes nothing)
+    spt_last_session_follow_end(c->keep_follow);
+    c->keep_follow = nullptr;
+    alloc_c_free(c->a, c->workers, ALLOC_SITE);
+    for (size_t i = 0; i < spt_lane_count; i++) {
+        platform_queue_unref(c->lanes[i]);
+        c->lanes[i] = nullptr;
+    }
     c->workers = nullptr;
     c->worker_count = 0;
 }
@@ -1561,12 +1815,12 @@ static void client_library_part(struct spt_client *c, enum spt_client_request_ki
     if (first || (spt_loads_failed(l, key, nullptr) && spt_loads_due(l, key, now_ms))) client_send_kind(c, kind);
 }
 
-// The search page's results, when they aren't here: another PC's page or an earlier run's, their hour over, or a
-// search that failed. Under the lock.
+// The search page's results, when they aren't here: another PC's page or an earlier run's, or a search that failed.
+// Under the lock.
 static bool client_search_page(struct spt_state *s, const struct spt_search_variant *v, struct spt_client_request *out,
                                uint64_t now_ms) {
     str query = buf_str(&v->current_query);
-    if (query.len == 0) return false;
+    if (query.len == 0 || spt_search_results(&s->data.caches, query) != nullptr) return false;
     struct buf key;
     buf_init(&key, s->a);
     buf_put(&key, STR(SPT_LOAD_SEARCH));
@@ -1620,6 +1874,11 @@ static bool client_lyrics_page(struct spt_state *s, const struct spt_lyrics_vari
 
 void spt_client_page_events(struct spt_client *c, bool settled, bool visualization_shown, uint64_t now_ms) {
     struct spt_state *s = c->state;
+    spt_state_lock(s);
+    // whose library it is, which playlists he may change hang on: home was away when it was asked
+    const bool known = s->data.user_data.user.some;
+    spt_state_unlock(s);
+    if (!known && spt_loads_due(&s->loads, STR(SPT_LOAD_USER), now_ms)) client_send_kind(c, spt_request_get_current_user);
     spt_state_lock(s);
     struct spt_page *page = spt_ui_current_page(&s->ui);
     struct spt_client_request request = {0};

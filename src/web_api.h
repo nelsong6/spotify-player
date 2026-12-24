@@ -41,15 +41,15 @@ struct spt_web {
 // Sends method to the Web API's endpoint (after "/v1/", with its query) with a JSON body when json
 // isn't nullptr, and appends the answer's body to out. A status that isn't a success fails as
 // rspotify's did: "http error: status code 404 Not Found"; a request that got no answer, "http
-// error: request: <why>".
+// error: request: <why>". One refused for Spotify's rate limit is sent again once that has passed (budget.h on the PC
+// holding the session): a change to the library or a playlist however long it takes, anything else within 2 minutes.
 STATUS enum status spt_web_call(struct spt_web *w, str method, str endpoint, const str *json, struct buf *out,
                                 struct error *err);
 STATUS enum status spt_web_get(struct spt_web *w, str endpoint, struct buf *out, struct error *err);
 
 // Calls each item of every page of a paged endpoint (rspotify's Page): 50 at a time with
-// market=from_token, in batches that grow to 4 pages, until a page comes back short or count items
-// are asked for (0: until a short page). Pages are asked for one after another, in the order the
-// Rust's parallel batch asked for them.
+// market=from_token, one after another, until a page comes back short or count items are asked for (0: until a short
+// page).
 typedef void spt_web_item_fn(void *ctx, struct yyjson_val *item);
 STATUS enum status spt_web_all_pages(struct spt_web *w, str endpoint, size_t count, spt_web_item_fn *each, void *ctx,
                                      struct error *err);
@@ -93,6 +93,10 @@ STATUS enum status spt_web_search(struct spt_web *w, str query, struct spt_searc
 // its size, then up to 5 at random offsets until one is a track.
 STATUS enum status spt_web_random_playlist_track(struct spt_web *w, str playlist_id, struct spt_track *out,
                                                  struct error *err);
+// The same over any way to GET an endpoint of the Web API (the session's own, as it goes on after the end).
+typedef enum status spt_web_get_fn(void *ctx, str endpoint, struct buf *out, struct error *err);
+STATUS enum status spt_random_playlist_track(struct allocator *a, spt_web_get_fn *get, void *ctx, str playlist_id,
+                                             struct spt_track *out, struct error *err);
 // A radio's tracks, from its seed's URI: the session's radio, each track asked for alone (a
 // development-mode app is refused the batch endpoint), those that fail left out, and a track seed
 // first.

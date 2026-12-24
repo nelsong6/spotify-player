@@ -43,6 +43,8 @@ struct spt_event {
 void spt_event_copy(const struct decl_type *type, const void *from, void *to, struct allocator *a);
 // Sends a request, taking what *r owns.
 void spt_event_send(struct spt_event *c, struct spt_client_request *r);
+// Said on the screen for a while: a key he pressed did nothing, and why.
+void spt_event_say(str text);
 // Sends a player request, taking what *p owns.
 void spt_event_send_player(struct spt_event *c, struct spt_player_request *p);
 

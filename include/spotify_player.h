@@ -33,13 +33,23 @@ int spt_world_app(const str *args, size_t count, struct lang_world *w);
 // isn't spotify-player's.
 int spt_world_typed(const struct lang_app_run *run, struct lang_world *w);
 
-// The line to spotify-player's database (spt_database.h: the play history and the last session), as ix starts, before
-// anything of spotify-player's asks; an empty one: none.
+// The line to spotify-player's database (spt_database.h: the play history, the last session, the shared
+// screen, the kept playlists), as ix starts, before anything of spotify-player's asks; an empty one: none.
 void spt_line_set(struct lang_line line);
 // The plays and the last session on the house's log from before that database, brought into it, each where there is none
 // of its key; once a run of ix. Fails, to be asked again, while this PC hasn't what the PCs share or the database can't
 // be asked.
 STATUS enum status spt_bring_before(struct error *err);
+
+// The music session's part, one an ix, which runs with the world on every PC, a window open or not (SES-1020's P14):
+// once ix/secrets holds the session's Spotify sign-in (spotify-player/credentials), this PC plays the session whenever
+// the backend gives it to it, and plays it no more once it is given to another. Without a sign-in it starts nothing, and
+// says so once in the log and in every window here; it starts by itself once one comes. world is the part's own, told
+// while a song plays that a restart would take. Returns at once, the rest on a thread of its own; fails when that can't
+// start.
+STATUS enum status spt_session_part_start(struct lang_world *world, struct error *err);
+// The session stopped here, if it runs, its place recorded: as ix ends, and before world does.
+void spt_session_part_stop(void);
 
 // What spt-session kept outside ix (history.db, last_session.json, screen.json, keeper.json), which a release with --bring
 // spotify brings (ix/wad's wad_bring.h) in the files it wrote in born (<home>\house\born\spotify-player.*), put in

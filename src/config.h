@@ -231,8 +231,6 @@ struct spt_configs {
     struct buf cache_folder;
 };
 
-// The folder the session's files are in: session_file's folder, else the cache folder.
-str spt_session_folder(const struct spt_configs *configs);
 
 // The configs: the settings in force (saved's changes over the defaults, saved nullptr for none),
 // checked, and the default keymaps and themes, with the cache folder. On failure configs owns

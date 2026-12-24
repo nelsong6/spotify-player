@@ -7,8 +7,8 @@ This file guides coding agents when working in this repository.
 `spotify-player` is a terminal Spotify client (requires Spotify Premium), ported from Rust to C as a
 component of the world (ix, ORD-593). In this fork it is a home radio with Spotify as its backend:
 read `docs/design.md` before designing a feature. Every PC plays one shared session on the home
-cluster (the home cast; see Fork notes). The session stays Rust, in romaine-life/spt-session at the
-tag it pins; this repository is a PC's side only. The Rust is in this repository's history: each C
+cluster (the home cast; see Fork notes). Until the switch-over (README, The session in ix) the session is
+the Rust's, in romaine-life/spt-session at the tag it pins; its C port is here, run by a PC of the house. The Rust is in this repository's history: each C
 file's comment names the Rust it ports, and README's "Not ported" lists what was left in it.
 
 ## Architecture
@@ -28,15 +28,19 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `client.c`, `web_api.c`       | The app's requests, on a pool of workers, as Web API calls                  |
 | `loads.c`                     | What a page waits for or couldn't be given, why, and when it is asked again  |
 | `changes.c`                   | What he asked for that isn't done yet, for the save                          |
-| `relay.c`                     | The session's relay: a PC's only way to Spotify, its key ix/secrets'        |
+| `relay.c`                     | The session's relay, a PC's side: its only way to Spotify, calls on the PCs' link |
+| `relay_serve.c`, `relay_spotify.c` | The relay on the session's holder: the Web API, lyrics, radios, covers (P13) |
 | `requests.c`, `problem.c`     | Requests in flight and failed; what's wrong, for the problems row           |
 | `config.c`, `gen/save/`       | The settings (the save's Settings, defaults in source), keymaps, themes     |
 | `command.c`, `key.c`          | Commands and actions; keys and key sequences                                |
 | `events*.c`                   | Keys, mouse and resizes; pages, popups and the command palette              |
 | `ui*.c`                       | The screen: problems row, playback window, pages, popups, palette, info     |
 | `viz.c`, `ui_viz.c`           | The audio visualization and the ASCII cover                                 |
-| `cast*.c`                     | The home cast: Snapcast client, clock sync, outputs (`cast_os.c`: platform)  |
-| `screen_pc.c`, `screen_wire.c`| The shared screen, a PC's side                                              |
+| `cast*.c`                     | The home cast: a PC's side over the link, clock sync, outputs (`cast_os.c`) |
+| `cast_serve.c`                | The home cast's server on the session's holder, over the PCs' link (P13)  |
+| `screen_pc.c`, `screen_wire.c`| The shared screen, a PC's side, and what its calls carry                     |
+| `screen_serve.c`              | The shared screen on the session's holder: who controls it, kept as a record (P13) |
+| `session_shown.c`             | The playback the holder shows the PCs, made from its player's events (P13)  |
 | `media.c`                     | OS media keys, through ix/platform's media controls                         |
 | `cli*.c`                      | Subcommands, and the thread the open copy answers them on                   |
 | `saved.c`                     | spt's save (ix/save): the world's restore, and the settings changed         |
@@ -47,6 +51,10 @@ file's comment names the Rust it ports, and README's "Not ported" lists what was
 | `backend.c`, `asks.c`, `brought.c` | Its database: the plays and the last session, the calls that ask it, and what lay on the house's log before |
 | `follow.c`                    | The session following Spotify's cluster, and the player playing along (P12b)          |
 | `web_session.c`               | The session's own Web API client: the PKCE token from ix/secrets, refreshed (P12b)     |
+| `sign_in.c`                   | That token's renewal, which no stop cuts and the job waits for until home has it       |
+| `session_part.c`              | What starts the session app on each PC, once its sign-in is in ix/secrets (P14)        |
+| `budget.c`                    | The Web API's request budget: one pace, identical reads merged, 429s waited out (P14)  |
+| `radio_next.c`, `keeper.c`    | The next radio when the playback runs out; the kept playlists (P14)                    |
 
 ### Concurrency model
 
@@ -55,19 +63,19 @@ Threads share the state behind its lock; nothing polls between them.
 - **The loop** draws and handles the terminal's events between draws (ix/tui's native pane, or the
   console), and steps the page watcher and media controls.
 - **Request workers** run the client's requests and update the state.
-- **Cast threads** (the Snapcast connection, its time sync, the sound card's callback) and the
+- **Cast threads** (the call for the session's stream, its time sync, the sound card's callback) and the
   visualization's analyzer.
-- **Screen threads** keep the shared screen's connection to the session.
+- **Screen threads** keep the shared screen's call to the session's holder.
 - **The CLI's thread** answers the subcommands run in this process, one at a time.
 
 ## Verifying changes
 
-[TESTING.md](TESTING.md) is how to try a change without touching Nelson's music (an
-isolated instance on a throwaway world), how to preview it for him, and how his
-open window gets a new release. Read it before running spt or touching its window.
+[TESTING.md](TESTING.md) is how to try a change without touching Nelson's music. Read it before
+running spt or touching its window.
 
 The build and tests are ix/builder's (README, Build and verify); CI is the C suite (topic `ci-c`).
-Tests run against fake sessions on loopback; nothing in a test calls Spotify, and fixtures are synthetic, never Nelson's data.
+Tests run against a recorded Web API and made-up sessions on a link of the test's own (`test/relay_test.c`); nothing
+in a test calls Spotify, and fixtures are synthetic, never Nelson's data.
 
 ## Conventions
 
@@ -162,8 +170,8 @@ Working on the fork:
   `k8s/values.yaml` pins without restarting the pod) and the session's program, which takes this
   crate by tag. The stager checks the pinned release (its tag and commit, and the session
   binary's size and its SHA256 in `SHA256SUMS`), stages it, and restarts only the waiting
-  slot, which takes over between songs. The PCs reach the session as `spt.home.romaine.life` on 1704, 1706 and 1707,
-  k3s's service load balancer on the cluster's address.
+  slot, which takes over between songs. Nothing in ix reaches it: ix's PCs ask
+  the PC the session is on, over their own link. It plays for the Rust release until P14's crossover.
 
 - The repository lives on Forgejo (https://forgejo.romaine.life/ix/spotify-player,
   FORGEJO-3); GitHub is its push mirror, with Actions off. The repository has no workflows of
@@ -189,12 +197,10 @@ Working on the fork:
 - One Spotify sign-in (decided 2026-10-26, OpenProject #82): only the session talks to
   Spotify. Three instances polling `/me/player` every 5 s kept the account rate-limited all
   day. A PC sends its Web API requests, lyrics, radios and covers to the session's relay
-  (`relay/`, port 1707), which sends them on as its own; the session asks for its playback
-  only on its player's events and pushes it to the PCs over the screen connection. The relay
-  takes only requests carrying `relay.key`, which the session keeps beside the saved session
-  in the NAS's `spt` share; a PC has it from ix/secrets (`spotify-player/relay-key`, which a
-  birth brings from the wad) and never signs in. The keeper runs in the slot that holds the
-  relay's port, so only one slot keeps playlists.
+  (`src/relay.c`, a call to the PC holding the session), which sends them on as its own; the session
+  makes its playback from its player's events and pushes it to the PCs with the shared screen. A PC
+  never signs in. spt-session's keeper runs in the slot that holds its relay's port, so only one slot
+  keeps playlists.
 - Our radio (decided 2026-10-26, OpenProject #86): spt is a radio built on Spotify, not a
   Spotify client. The PCs show only the radio: the session's own player while it plays, the
   saved session otherwise (`screen/` pushes it marked `left_off` when Spotify holds nothing
@@ -224,9 +230,5 @@ Working on the fork:
 - The PCs' sync is snapclient's algorithm (`src/cast_sync.c`), timed from the sound card's callback
   timestamps (when the buffer reaches the speaker). WASAPI shared mode takes only the
   device's rate, so the 44.1 kHz stream is resampled to it on arrival (`src/cast_sync.c`).
-- To see the UI without touching the desktop or the music, run a test instance as
-  TESTING.md's isolated check does: its own `-c`/`-C` folders and
-  `session_file`, `cast_server` pointing at this PC, and `ONE_COPY_SCOPE` set (spt's
-  terminal UI is one copy on a PC, FP-17), on a throwaway world.
 - nelsonpc is the gaming PC: local builds run at four jobs (`-j 4`). The session's Linux build
   comes only from romaine-life/spt-session's release.

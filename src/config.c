@@ -432,11 +432,6 @@ bool spt_theme_visualization(const struct spt_theme *theme, struct tui_color *lo
 
 // --- The configs together -----------------------------------------------------------------------------
 
-str spt_session_folder(const struct spt_configs *configs) {
-    if (configs->app.session_file.len > 0) return platform_path_parent(configs->app.session_file);
-    return buf_str(&configs->cache_folder);
-}
-
 STATUS enum status spt_configs_load(struct spt_configs *configs, const struct spt_settings *saved, str cache_folder,
                                     struct allocator *a, struct error *err) {
     *configs = (struct spt_configs){.a = a};

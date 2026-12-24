@@ -32,6 +32,7 @@ struct spt_loads {
 #define SPT_LOAD_ARTISTS "library:artists"
 #define SPT_LOAD_CATEGORIES "browse"
 #define SPT_LOAD_SAVED_RADIO "saved radio"
+#define SPT_LOAD_USER "user"
 // The query, or the category's id, follows.
 #define SPT_LOAD_SEARCH "search:"
 #define SPT_LOAD_CATEGORY "browse:"

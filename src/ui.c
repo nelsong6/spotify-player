@@ -66,6 +66,14 @@ void spt_ui_adjust_table(struct spt_table_state *s, size_t len) {
     }
 }
 
+size_t spt_ui_window(size_t count, size_t rows, size_t selected, size_t offset) {
+    if (count == 0) return 0;
+    if (rows == 0) rows = 1;
+    if (offset >= count) offset = count - 1;
+    if (selected < offset) return selected;
+    return selected - offset >= rows ? selected - rows + 1 : offset;
+}
+
 static size_t ui_digits(size_t n) {
     size_t digits = 1;
     for (; n >= 10; n /= 10) digits++;
@@ -80,25 +88,25 @@ void spt_ui_list(struct tui_frame *f, const struct spt_view *v, const struct spt
     bool numbered = active && v->state->configs->app.enable_relative_line_number && state->selected.some;
     size_t selected = state->selected.value;
     int width = ui_digits(count) < 2 ? 1 : 2;
-    struct tui_list_item *list = count > 0 ? ALLOC(a, struct tui_list_item, count) : nullptr;
-    for (size_t i = 0; i < count; i++) {
+    spt_ui_adjust_list(state, count);
+    const size_t start = spt_ui_window(count, rect.height, state->selected.value, state->offset);
+    const size_t shown = count - start < rect.height ? count - start : rect.height;
+    struct tui_list_item *list = shown > 0 ? ALLOC(a, struct tui_list_item, shown) : nullptr;
+    for (size_t i = start; i < start + shown; i++) {
         str text = items[i].text;
         if (numbered) {
             size_t diff = i > selected ? i - selected : selected - i;
             text = tui_arena_format(f->arena, "%*zu  %.*s", width, diff, (int)text.len, text.ptr);
         }
-        tui_text_raw(&list[i].content, a, text);
-        list[i].style = items[i].playing ? spt_theme_component(theme, spt_component_current_playing) : tui_style();
+        tui_text_raw(&list[i - start].content, a, text);
+        list[i - start].style = items[i].playing ? spt_theme_component(theme, spt_component_current_playing) : tui_style();
     }
-    struct tui_list widget = tui_list(list, count);
+    struct tui_list widget = tui_list(list, shown);
     widget.highlight_style = spt_theme_selection(theme, active);
-    spt_ui_adjust_list(state, count);
-    struct tui_list_state shown = {
-        .has_selected = state->selected.some, .selected = state->selected.value, .offset = state->offset};
-    tui_list_render(&widget, rect, f->buffer, &shown);
-    state->selected.some = shown.has_selected;
-    state->selected.value = shown.selected;
-    state->offset = shown.offset;
+    state->offset = start;
+    if (shown == 0) return;
+    struct tui_list_state from_start = {.has_selected = state->selected.some, .selected = state->selected.value - start};
+    tui_list_render(&widget, rect, f->buffer, &from_start);
 }
 
 void spt_ui_format_genres(struct buf *out, const struct spt_genres *genres, uint8_t genre_num) {

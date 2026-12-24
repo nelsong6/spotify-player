@@ -33,6 +33,11 @@ void spt_items_filtered_refs(struct spt_event *c, enum spt_ev_item_kind kind, co
     buf_init(&query, a);
     buf_init(&text, a);
     spt_lowercase(&query, spt_ui_search_query(c->ui));
+    if (query.len == 0) { // all of them, thousands maybe, with nothing to look at in each
+        for (size_t i = 0; i < count; i++) out->items[i] = refs[i];
+        out->len = count;
+        return;
+    }
     for (size_t i = 0; i < count; i++) {
         buf_clear(&text);
         evwin_item_text(c, kind, refs[i], &text);
@@ -404,20 +409,40 @@ struct evwin_selection {
     const struct spt_track *track;
 };
 
+// Whether the tracks stand as they do in their playlist (not sorted here).
+static bool evwin_in_playlist_order(const struct spt_track *tracks, size_t len) {
+    for (size_t i = 1; i < len; i++) {
+        if (tracks[i].place <= tracks[i - 1].place) return false;
+    }
+    return true;
+}
+
 // handle_playlist_modify_command: moving the track up or down, and its actions with
 // DeleteFromPlaylist.
 static bool evwin_playlist_modify(struct spt_event *c, const struct evwin_selection *sel, str playlist_id,
-                                   struct spt_command command) {
+                                   struct spt_track *tracks, struct spt_command command) {
     bool up = command.kind == spt_command_move_playlist_item_up;
     if (up || command.kind == spt_command_move_playlist_item_down) {
         bool moves = up ? sel->source > 0 : sel->source + 1 < sel->source_len;
         if (!moves) return true;
+        if (!evwin_in_playlist_order(tracks, sel->source_len)) {
+            spt_event_say(STR("The songs are sorted here: open the playlist anew to move one in it"));
+            return true;
+        }
+        // moved here at once, so the next key moves on from there; the places are the playlist's, which may hold what
+        // isn't shown
+        const size_t at = sel->source, other = up ? at - 1 : at + 1;
+        struct spt_track moving = tracks[at];
         struct spt_client_request r = {.kind = spt_request_reorder_playlist_items};
         buf_init(&r.id, c->a);
         buf_put(&r.id, playlist_id);
-        r.insert_index = up ? sel->source - 1 : sel->source + 1;
-        r.range_start = sel->source;
+        r.range_start = moving.place;
+        r.insert_index = tracks[other].place;
         spt_event_send(c, &r);
+        moving.place = tracks[other].place;
+        tracks[at] = tracks[other];
+        tracks[at].place = up ? tracks[at].place + 1 : tracks[at].place - 1;
+        tracks[other] = moving;
         size_t to = up ? sel->visible - 1 : sel->visible + 1;
         if (!evwin_search_popup(c)) spt_page_select(spt_ui_current_page(c->ui), to);
         return true;
@@ -482,7 +507,9 @@ STATUS static enum status evwin_track_table(struct spt_event *c, struct spt_comm
     if (context != nullptr && context->playlist.some) {
         str playlist_id = buf_str(&context->playlist.value.id);
         struct evwin_selection sel = {.visible = id, .source = source, .source_len = len, .track = selected};
-        if (evwin_modifiable(c, playlist_id) && evwin_playlist_modify(c, &sel, playlist_id, command)) {
+        size_t all = 0;
+        struct spt_track *own = spt_app_data_context_tracks(&c->s->data, context, &all);
+        if (evwin_modifiable(c, playlist_id) && evwin_playlist_modify(c, &sel, playlist_id, own, command)) {
             *handled = true;
             return status_ok;
         }
@@ -530,7 +557,7 @@ static struct spt_context *evwin_context(struct spt_event *c, const struct spt_c
     struct buf uri;
     buf_init(&uri, &c->scratch.base);
     spt_context_id_uri(&uri, id);
-    return spt_cache_get(&c->s->data.caches.context, buf_str(&uri), c->now_ms);
+    return spt_cache_shown(&c->s->data.caches.context, buf_str(&uri));
 }
 
 // The artist page's focus, false when the page has no artist window state.
@@ -635,7 +662,7 @@ enum status spt_event_focused_context_command(struct spt_event *c, struct spt_co
     bool sorts = evwin_sort_order(command, &order);
     if (sorts || command.kind == spt_command_reverse_track_order) {
         size_t len = 0;
-        struct spt_track *tracks = spt_app_data_context_tracks(&c->s->data, id, &len, c->now_ms);
+        struct spt_track *tracks = spt_app_data_context_tracks(&c->s->data, id, &len);
         if (tracks != nullptr && sorts) {
             spt_stable_sort(tracks, len, sizeof *tracks, evwin_compare_tracks, &order, &c->scratch.base);
         } else if (tracks != nullptr) {
