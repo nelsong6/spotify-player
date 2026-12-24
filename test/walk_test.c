@@ -319,9 +319,9 @@ static void the_queue_keeps_its_order(void) {
     slow = true;
     press("gg");
     press("ZjZjZ");
-    WAIT_FOR(heard_is("POST me/player/queue?uri=spotify:track:made119\n"
-                      "POST me/player/queue?uri=spotify:track:made118\n"
-                      "POST me/player/queue?uri=spotify:track:made117\n"));
+    WAIT_FOR(heard_is("POST me/player/queue?uri=spotify:track:made119 {}\n"
+                      "POST me/player/queue?uri=spotify:track:made118 {}\n"
+                      "POST me/player/queue?uri=spotify:track:made117 {}\n"));
     slow = false;
 }
 
