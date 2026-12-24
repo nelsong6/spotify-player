@@ -8,6 +8,7 @@
 #include "check.h"
 #include "language.h"
 #include "logline.h"
+#include "platform/core.h"
 #include "platform/file.h"
 #include "platform/ipc.h"
 #include "platform/system.h"
