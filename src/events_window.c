@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "events_internal.h"
+#include "problem.h"
 #include "platform/core.h"
 #include "utils.h"
 
@@ -404,20 +405,54 @@ struct evwin_selection {
     const struct spt_track *track;
 };
 
+static int evwin_compare_places(const void *x, const void *y, void *ctx) {
+    (void)ctx;
+    const size_t a = ((const struct spt_track *)x)->place, b = ((const struct spt_track *)y)->place;
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// Whether the tracks stand as they do in their playlist (not sorted here).
+static bool evwin_in_playlist_order(const struct spt_track *tracks, size_t len) {
+    for (size_t i = 1; i < len; i++) {
+        if (tracks[i].place <= tracks[i - 1].place) return false;
+    }
+    return true;
+}
+
 // handle_playlist_modify_command: moving the track up or down, and its actions with
 // DeleteFromPlaylist.
 static bool evwin_playlist_modify(struct spt_event *c, const struct evwin_selection *sel, str playlist_id,
-                                   struct spt_command command) {
+                                   struct spt_track *tracks, struct spt_command command) {
     bool up = command.kind == spt_command_move_playlist_item_up;
     if (up || command.kind == spt_command_move_playlist_item_down) {
         bool moves = up ? sel->source > 0 : sel->source + 1 < sel->source_len;
         if (!moves) return true;
+        if (!evwin_in_playlist_order(tracks, sel->source_len)) {
+            // where it would go in the playlist can't be seen
+            const size_t place = sel->track->place;
+            spt_stable_sort(tracks, sel->source_len, sizeof *tracks, evwin_compare_places, nullptr, &c->scratch.base);
+            size_t now = 0;
+            while (now + 1 < sel->source_len && tracks[now].place != place) now++;
+            if (!evwin_search_popup(c)) spt_page_select(spt_ui_current_page(c->ui), now);
+            spt_problem_show_for(spt_problem_command,
+                                 STR("The songs were sorted, and are in the playlist's order again: now it can be moved"),
+                                 10000);
+            return true;
+        }
+        // moved here at once, so the next key moves on from there; the places are the playlist's, which may hold what
+        // isn't shown
+        const size_t at = sel->source, other = up ? at - 1 : at + 1;
+        struct spt_track moving = tracks[at];
         struct spt_client_request r = {.kind = spt_request_reorder_playlist_items};
         buf_init(&r.id, c->a);
         buf_put(&r.id, playlist_id);
-        r.insert_index = up ? sel->source - 1 : sel->source + 1;
-        r.range_start = sel->source;
+        r.insert_index = tracks[other].place;
+        r.range_start = moving.place;
         spt_event_send(c, &r);
+        moving.place = tracks[other].place;
+        tracks[at] = tracks[other];
+        tracks[at].place = up ? tracks[at].place + 1 : tracks[at].place - 1;
+        tracks[other] = moving;
         size_t to = up ? sel->visible - 1 : sel->visible + 1;
         if (!evwin_search_popup(c)) spt_page_select(spt_ui_current_page(c->ui), to);
         return true;
@@ -482,7 +517,9 @@ STATUS static enum status evwin_track_table(struct spt_event *c, struct spt_comm
     if (context != nullptr && context->playlist.some) {
         str playlist_id = buf_str(&context->playlist.value.id);
         struct evwin_selection sel = {.visible = id, .source = source, .source_len = len, .track = selected};
-        if (evwin_modifiable(c, playlist_id) && evwin_playlist_modify(c, &sel, playlist_id, command)) {
+        size_t all = 0;
+        struct spt_track *own = spt_app_data_context_tracks(&c->s->data, context, &all, c->now_ms);
+        if (all == len && evwin_modifiable(c, playlist_id) && evwin_playlist_modify(c, &sel, playlist_id, own, command)) {
             *handled = true;
             return status_ok;
         }

@@ -472,6 +472,29 @@ void spt_app_data_drop(struct spt_app_data *d) {
     decl_drop(&spt_browse_data_decl, &d->browse);
 }
 
+void spt_app_data_playlist_remove(struct spt_app_data *d, str playlist_id, str track_id, uint64_t now_ms) {
+    struct buf uri;
+    buf_init(&uri, alloc_heap());
+    spt_id_uri(&uri, spt_id_playlist, playlist_id);
+    struct spt_context *context = spt_cache_get(&d->caches.context, buf_str(&uri), now_ms);
+    buf_drop(&uri);
+    if (context == nullptr || context->kind != spt_context_playlist) return;
+    struct spt_track *tracks = context->tracks.items;
+    for (size_t gone = 0; gone < context->tracks.len; gone++) {
+        if (!str_eq(buf_str(&tracks[gone].id.id), track_id)) continue;
+        const size_t place = tracks[gone].place;
+        for (size_t i = 0; i < context->tracks.len; i++) {
+            if (tracks[i].place > place) tracks[i].place--;
+        }
+    }
+    size_t kept = 0;
+    for (size_t i = 0; i < context->tracks.len; i++) {
+        if (str_eq(buf_str(&tracks[i].id.id), track_id)) decl_drop(&spt_track_decl, &tracks[i]);
+        else tracks[kept++] = tracks[i];
+    }
+    context->tracks.len = kept;
+}
+
 struct spt_track *spt_app_data_context_tracks(struct spt_app_data *d, const struct spt_context_id *id, size_t *len,
                                               uint64_t now_ms) {
     struct buf uri;

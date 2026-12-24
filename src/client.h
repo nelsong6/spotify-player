@@ -84,7 +84,8 @@ DECL_CHOICE(spt_client_request_kind, SPT_CLIENT_REQUEST_KINDS);
 //   (DeleteTrackFromPlaylist, its id) or the PC (MutePc).
 // - text: the query (Search) or the playlist's name (CreatePlaylist); desc its description.
 // - flag: muted (MutePc) or public (CreatePlaylist); collab (CreatePlaylist).
-// - insert_index, range_start, range_length, snapshot_id: ReorderPlaylistItems.
+// - insert_index, range_start, range_length, snapshot_id: ReorderPlaylistItems, by the tracks' places in the playlist
+//   (spt_track's). The page has moved them already.
 // - item: AddToLibrary's item, as a context of its kind (a track in tracks, a playlist, album,
 //   artist or show in its field); item_id: DeleteFromLibrary's.
 // - player: Player's request; playback: FollowSessionPlayback's, and progress_ahead_ms how far a
@@ -129,6 +130,15 @@ struct spt_client_keep {
     enum status (*mode)(void *ctx, enum spt_continue_mode mode, struct error *err);
 };
 
+// What goes through in the order it was asked for: songs and albums for the queue, and moves and deletes in the playlists,
+// each kind with one worker of its own.
+enum : size_t { spt_lane_queue, spt_lane_playlists, spt_lane_count };
+struct spt_client_lane {
+    struct spt_client *client;
+    struct platform_queue *queue; // struct spt_client_request *
+    struct platform_thread *worker;
+};
+
 struct spt_client {
     struct allocator *a;
     struct spt_client_keep keep; // ix's own session's: none while the session is the cluster's
@@ -141,9 +151,7 @@ struct spt_client {
     struct platform_queue *queue; // struct spt_client_request *
     struct platform_thread **workers;
     size_t worker_count;
-    // Songs and albums for the queue have one worker of their own: they get there in the order they were picked.
-    struct platform_queue *to_queue; // struct spt_client_request *
-    struct platform_thread *queue_worker;
+    struct spt_client_lane lanes[spt_lane_count];
     // The requests sent that change something (a play, an add, a delete) and aren't done: an end waits for them.
     atomic_uint changing;
     struct retry_ready *changed; // told as one is done

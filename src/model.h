@@ -84,7 +84,8 @@ DECL_RECORD(spt_artist, SPT_ARTIST_FIELDS);
 DECL_RECORD(spt_album, SPT_ALBUM_FIELDS);
 
 // added_at is the time it was added to a playlist or the library, in seconds since the epoch; serde
-// skips it, so a cache file never holds it.
+// skips it, so a cache file never holds it. place is where it stands in the playlist it was read from, counted with what
+// isn't shown there (an episode, a local file); no file holds it either.
 #define SPT_TRACK_FIELDS(X)                                                                                            \
     X(custom(spt_track_id), id, "id")                                                                                  \
     X(string, name, "name")                                                                                            \
@@ -92,7 +93,8 @@ DECL_RECORD(spt_album, SPT_ALBUM_FIELDS);
     X(opt(record(spt_album)), album, "album")                                                                          \
     X(record(spt_duration), duration, "duration")                                                                      \
     X(bool, explicit_, "explicit")                                                                                     \
-    X(u64, added_at, "added_at", .flags = DECL_SKIP)
+    X(u64, added_at, "added_at", .flags = DECL_SKIP)                                                                   \
+    X(usize, place, "place", .flags = DECL_SKIP)
 DECL_RECORD(spt_track, SPT_TRACK_FIELDS);
 
 // A playlist's owner: serde's tuple of the display name and the user id, a two-item array.

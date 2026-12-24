@@ -1166,14 +1166,15 @@ STATUS static enum status client_random_track_radio(struct spt_client *c, str pl
 
 // --- Playlists and the library ---------------------------------------------------------------------
 
-// The cached playlist's context, under the lock, or nullptr.
-static struct spt_context *client_cached_playlist(struct spt_state *s, str playlist_id) {
-    struct buf uri;
-    buf_init(&uri, s->a);
-    spt_id_uri(&uri, spt_id_playlist, playlist_id);
-    struct spt_context *context = spt_cache_get(&s->data.caches.context, buf_str(&uri), client_now());
-    buf_drop(&uri);
-    return context != nullptr && context->kind == spt_context_playlist ? context : nullptr;
+// The playlist is fetched again the next time it's shown.
+static void client_forget_playlist(struct spt_client *c, str playlist_id) {
+    struct buf key;
+    buf_init(&key, c->a);
+    spt_id_uri(&key, spt_id_playlist, playlist_id);
+    spt_state_lock(c->state);
+    spt_cache_remove(&c->state->data.caches.context, buf_str(&key));
+    spt_state_unlock(c->state);
+    buf_drop(&key);
 }
 
 STATUS static enum status client_add_to_playlist(struct spt_client *c, str playlist_id, str uri, struct error *err) {
@@ -1183,14 +1184,7 @@ STATUS static enum status client_add_to_playlist(struct spt_client *c, str playl
         spt_problem_show_for(spt_problem_command, STR("It is in that playlist already"), CLIENT_COMMAND_FAILURE_SHOWN_MS);
         return status_ok;
     }
-    // the playlist is fetched again next time it's shown
-    struct buf key;
-    buf_init(&key, c->a);
-    spt_id_uri(&key, spt_id_playlist, playlist_id);
-    spt_state_lock(c->state);
-    spt_cache_remove(&c->state->data.caches.context, buf_str(&key));
-    spt_state_unlock(c->state);
-    buf_drop(&key);
+    client_forget_playlist(c, playlist_id);
     return status_ok;
 }
 
@@ -1201,47 +1195,19 @@ STATUS static enum status client_delete_from_playlist(struct spt_client *c, str 
     spt_id_uri(&uri, spt_id_track, track_id);
     enum status result = spt_web_playlist_remove(&c->web, playlist_id, buf_str(&uri), err);
     buf_drop(&uri);
-    if (result != status_ok) return result;
-    spt_state_lock(c->state);
-    struct spt_context *context = client_cached_playlist(c->state, playlist_id);
-    if (context != nullptr) {
-        size_t kept = 0;
-        for (size_t i = 0; i < context->tracks.len; i++) {
-            if (str_eq(buf_str(&context->tracks.items[i].id.id), track_id)) {
-                decl_drop(&spt_track_decl, &context->tracks.items[i]);
-            } else {
-                context->tracks.items[kept++] = context->tracks.items[i];
-            }
-        }
-        context->tracks.len = kept;
-    }
-    spt_state_unlock(c->state);
-    return status_ok;
+    if (result != status_ok) client_forget_playlist(c, playlist_id); // the page has left it out already
+    return result;
 }
 
 STATUS static enum status client_reorder(struct spt_client *c, const struct spt_client_request *r, struct error *err) {
     str playlist_id = buf_str(&r->id);
     str snapshot = r->snapshot_id.some ? buf_str(&r->snapshot_id.value) : (str){0};
-    if (spt_web_playlist_reorder(&c->web, playlist_id, r->insert_index, r->range_start,
+    const enum status result =
+        spt_web_playlist_reorder(&c->web, playlist_id, r->insert_index, r->range_start,
                                  r->range_length.some ? &r->range_length.value : nullptr,
-                                 r->snapshot_id.some ? &snapshot : nullptr, err) != status_ok) {
-        return status_failed;
-    }
-    spt_state_lock(c->state);
-    struct spt_context *context = client_cached_playlist(c->state, playlist_id);
-    // Vec::remove and Vec::insert panic out of range; the cache is left as it is instead
-    if (context != nullptr && r->range_start < context->tracks.len && r->insert_index < context->tracks.len) {
-        struct spt_track *t = context->tracks.items;
-        struct spt_track moving = t[r->range_start];
-        if (r->insert_index > r->range_start) {
-            memmove(&t[r->range_start], &t[r->range_start + 1], (r->insert_index - r->range_start) * sizeof *t);
-        } else {
-            memmove(&t[r->insert_index + 1], &t[r->insert_index], (r->range_start - r->insert_index) * sizeof *t);
-        }
-        t[r->insert_index] = moving;
-    }
-    spt_state_unlock(c->state);
-    return status_ok;
+                                 r->snapshot_id.some ? &snapshot : nullptr, err);
+    if (result != status_ok) client_forget_playlist(c, playlist_id); // the page has moved it already
+    return result;
 }
 
 // Puts a copy of value first in a list of its type.
@@ -1659,19 +1625,25 @@ static void client_work(void *arg) {
     client_work_on(c, c->queue);
 }
 
-static void client_queue_work(void *arg) {
-    struct spt_client *c = arg;
-    client_work_on(c, c->to_queue);
+static void client_lane_work(void *arg) {
+    const struct spt_client_lane *l = arg;
+    client_work_on(l->client, l->queue);
 }
 
 STATUS enum status spt_client_start(struct spt_client *c, size_t workers, struct error *err) {
     c->queue = platform_queue_new(c->a, sizeof(struct spt_client_request *));
-    c->to_queue = platform_queue_new(c->a, sizeof(struct spt_client_request *));
     c->workers = (struct platform_thread **)alloc_c_malloc(c->a, workers * sizeof c->workers[0], ALLOC_SITE);
-    if (platform_thread_start(client_queue_work, c, 0, "spt client queue", &c->queue_worker, err) != status_ok) {
-        c->queue_worker = nullptr;
-        spt_client_stop(c);
-        return status_failed;
+    for (size_t i = 0; i < spt_lane_count; i++) {
+        c->lanes[i] = (struct spt_client_lane){.client = c,
+                                               .queue = platform_queue_new(c->a, sizeof(struct spt_client_request *))};
+    }
+    for (size_t i = 0; i < spt_lane_count; i++) {
+        struct spt_client_lane *l = &c->lanes[i];
+        if (platform_thread_start(client_lane_work, l, 0, "spt client lane", &l->worker, err) != status_ok) {
+            l->worker = nullptr;
+            spt_client_stop(c);
+            return status_failed;
+        }
     }
     for (size_t i = 0; i < workers; i++) {
         if (platform_thread_start(client_work, c, 0, "spt client", &c->workers[i], err) != status_ok) {
@@ -1681,6 +1653,17 @@ STATUS enum status spt_client_start(struct spt_client *c, size_t workers, struct
         c->worker_count++;
     }
     return status_ok;
+}
+
+// The lane of what goes through in the order it was asked for, or the queue all other workers take from.
+static struct platform_queue *client_queue_of(const struct spt_client *c, enum spt_client_request_kind kind) {
+    if (kind == spt_request_add_playable_to_queue || kind == spt_request_add_album_to_queue) {
+        return c->lanes[spt_lane_queue].queue;
+    }
+    if (kind == spt_request_delete_track_from_playlist || kind == spt_request_reorder_playlist_items) {
+        return c->lanes[spt_lane_playlists].queue;
+    }
+    return c->queue;
 }
 
 void spt_client_send(struct spt_client *c, struct spt_client_request *r) {
@@ -1698,8 +1681,7 @@ void spt_client_send(struct spt_client *c, struct spt_client_request *r) {
         spt_changes_asked(&c->state->changes, action);
     }
     if (loads) spt_loads_asked(&c->state->loads, buf_str(&key));
-    const bool queues = owned->kind == spt_request_add_playable_to_queue || owned->kind == spt_request_add_album_to_queue;
-    struct platform_queue *to = queues ? c->to_queue : c->queue;
+    struct platform_queue *to = client_queue_of(c, owned->kind);
     if (to == nullptr || !platform_queue_send(to, (void *)&owned)) {
         if (changes) {
             atomic_fetch_sub(&c->changing, 1);
@@ -1722,7 +1704,7 @@ void spt_client_stop(struct spt_client *c) {
     if (c->queue == nullptr) return;
     atomic_store(&c->stopping, true);
     platform_queue_close(c->queue);
-    platform_queue_close(c->to_queue);
+    for (size_t i = 0; i < spt_lane_count; i++) platform_queue_close(c->lanes[i].queue);
     struct error late;
     if (retry_ready_wait(c->changed, STR("what was asked for last"), CLIENT_LAST_CHANGES_MS, nullptr,
                          client_changes_done, c, &late) != status_ok) {
@@ -1730,16 +1712,17 @@ void spt_client_stop(struct spt_client *c) {
     }
     spt_relay_stop(&c->relay);
     for (size_t i = 0; i < c->worker_count; i++) platform_thread_join(c->workers[i]);
-    if (c->queue_worker != nullptr) platform_thread_join(c->queue_worker);
+    for (size_t i = 0; i < spt_lane_count; i++) {
+        if (c->lanes[i].worker != nullptr) platform_thread_join(c->lanes[i].worker);
+        platform_queue_unref(c->lanes[i].queue);
+        c->lanes[i] = (struct spt_client_lane){};
+    }
     // the queue outlasts the follow, which sends to it (closed, it takes nothing)
     if (c->keep_follow != nullptr) spt_last_session_follow_end(c->keep_follow);
     c->keep_follow = nullptr;
     if (c->workers != nullptr) alloc_c_free(c->a, (void *)c->workers, ALLOC_SITE);
     platform_queue_unref(c->queue);
-    platform_queue_unref(c->to_queue);
     c->queue = nullptr;
-    c->to_queue = nullptr;
-    c->queue_worker = nullptr;
     c->workers = nullptr;
     c->worker_count = 0;
 }
