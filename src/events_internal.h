@@ -4,6 +4,7 @@
 #define SPT_EVENTS_INTERNAL_H
 
 #include "events.h"
+#include "fzt.h"
 #include "key.h"
 #include "tui.h"
 
@@ -17,6 +18,9 @@ enum spt_event_after : uint8_t {
     spt_after_set_group,        // group
     spt_after_follow_spotify,
     spt_after_set_muted,     // pc is muted or unmuted, as muted says (the PC list)
+    spt_after_plays_open,    // the play history is read, to delete a play (DeletePlay)
+    spt_after_plays_forget,  // the play picked there is deleted
+    spt_after_plays_close,   // what it kept is given back
     spt_after_toggle_output, // the output named output is turned on or off (the output list)
 };
 
@@ -131,6 +135,16 @@ STATUS enum status spt_event_palette_keys(struct spt_event *c, const struct spt_
                                           struct error *err);
 // Gives back the palette's session, if one is open.
 void spt_event_drop_palette(struct spt_events *e);
+
+// The key as fzt names it, false for one it doesn't take.
+bool spt_event_fzt_key(struct spt_key key, struct fzt_key_event *ev);
+
+// The play history's popup (events_plays.c): opened, its pick deleted and its session given back, each with the state's
+// lock let go, and its keys, under it.
+void spt_event_plays_open(struct spt_events *e);
+void spt_event_plays_forget(struct spt_events *e);
+void spt_event_plays_drop(struct spt_events *e);
+STATUS enum status spt_event_plays_keys(struct spt_event *c, const struct spt_key_sequence *seq, struct error *err);
 
 // What a key does to a text field (LineInput::input): a plain character, backspace, left or right.
 enum spt_input_effect spt_event_line_input(struct spt_line_input *in, struct spt_key key, struct allocator *a);

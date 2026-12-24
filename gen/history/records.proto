@@ -1,7 +1,9 @@
-// The radio's play history as records on the house's log (the census's P12, SES-1020): history.rs's plays table,
-// once history.db beside the session's slots, a column a field and nothing more. The session app (src/history.c)
-// alone writes them, on the PC holding the session's lease: a play put as its song starts and ended as it ends, so a
-// song cut off by the session's end is kept too, marked cut_off by the next session. Fields are only ever added.
+// The radio's play history (the census's P12, SES-1020: history.rs's plays table, once history.db beside the session's
+// slots, a column a field and nothing more) and its last session, with the shared
+// screen and how far the kept playlists are, in spotify-player's own database, which ix's backend
+// keeps (src/backend.c) and every PC asks by the named calls (calls.proto). The session app alone writes the plays, on
+// the PC the backend gives the session to: a play put as its song starts and ended as it ends, so a song cut off by the
+// session's end is kept too, marked cut_off as the next one starts. Fields are only ever added.
 syntax = "proto3";
 
 package spt_rec;
@@ -13,7 +15,7 @@ message Artist {
 }
 
 // spotify-player.play, keyed by its id: history.db's row id, twelve digits, so the plays read in the order they
-// started (the plays_started_at index); a session app numbers its plays on from the last there is.
+// started (the plays_started_at index); the database numbers each on from the last there is.
 message Play {
   option (record) = true;
   option (given_key) = true;
@@ -46,10 +48,17 @@ message Play {
   optional string release = 21;
 }
 
+// spotify-player.play-gone: a play he deleted for good, by its id alone, so that what still has it, the house's log from
+// before and a release's files, brings it no more.
+message PlayGone {
+  option (record) = true;
+  string play = 1 [(key) = true]; // its id
+}
+
 // --- The last session (state/session.rs's SavedSession, once last_session.json beside the session's slots): what
-// the session plays and where it is in it, shared by the house so the PC that takes the session's lease resumes it.
+// the session plays and where it is in it, so the PC the backend gives the session to resumes it.
 // Fields are last_session.json's, and state: whether it was playing, paused or had just played out its song as the
-// lease moved (the hub's ruling, SES-1020's P12b), which the file never needed while one pod played.
+// session moved (the hub's ruling, SES-1020's P12b), which the file never needed while one pod played.
 
 // One of a saved track's or album's artists (state/model.rs's Artist): its id and name.
 message SavedArtist {
@@ -109,8 +118,8 @@ message LastSession {
   SessionState state = 7;
 }
 
-// --- The shared screen (screen/session.rs's screen.json): what every PC's window shows, kept by the PC holding the
-// session's lease, so the next one to hold it, or a window opened with no other open, starts from it.
+// --- The shared screen (screen/session.rs's screen.json): what every PC's window shows, kept so that the next PC
+// the backend gives the session to, or a window opened with no other open, starts from it.
 
 // spotify-player.screen, keyed "shared": the one screen there is.
 message Screen {
@@ -118,4 +127,19 @@ message Screen {
   option (given_key) = true;
   // screen.json as the PC in control last sent it (src/ui_state.h's spt_screen, in the Rust's serde forms).
   string screen_json = 1;
+}
+
+// --- The kept playlists (keeper.rs's PlaylistState, once keeper.json beside the session's slots): how far each is
+// kept, so the PC the backend gives the session to goes on from there.
+
+// spotify-player.kept-playlist, keyed by the playlist's id.
+message KeptPlaylist {
+  option (record) = true;
+  option (given_key) = true;
+  // The newest play from it already acted on (history_after), and when it was last kept: milliseconds since 1970, UTC
+  // (RFC 3339 in keeper.json).
+  optional int64 history_after_ms = 1;
+  optional int64 last_kept_ms = 2;
+  // The song playing from it then, the radio's or Spotify's elsewhere.
+  optional string kept_at = 3;
 }

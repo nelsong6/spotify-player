@@ -6,7 +6,6 @@
 #include <one_copy.h>
 
 #include "app.h"
-#include "base/dates.h"
 #include "cli.h"
 #include "config.h"
 #include "saved.h"
@@ -30,11 +29,6 @@ static int run_failed(struct spt_run_hooks hooks, str why) {
     run_write(hooks, true, buf_str(&line));
     buf_drop(&line);
     return 1;
-}
-
-void spt_run_log_name(int64_t local_secs, struct buf *out) {
-    // chrono's %y-%m-%d-%H-%M as Go's layout (ix/base): the year's last two digits, then two each
-    date_format(out, (struct date_moment){.unix = local_secs}, "spotify-player-06-01-02-15-04.log");
 }
 
 // One terminal UI at a time (FP-17): false when another copy holds it, said on stderr. A lock that
@@ -75,23 +69,6 @@ static bool run_claim(struct spt_run_hooks hooks, struct one_copy_lock *lock) {
     return true;
 }
 
-// init_logging: a log file in the log folder, named for the minute it started.
-STATUS static enum status run_logging(struct spt_run_hooks hooks, const struct spt_configs *configs,
-                                      struct error *err) {
-    str folder = configs->app.log_folder.len > 0 ? configs->app.log_folder : buf_str(&configs->cache_folder);
-    if (platform_dir_create_all(folder, err) != status_ok) return status_failed;
-    int64_t secs = date_of_ms(platform_unix_ms()).unix;
-    struct buf name, path;
-    buf_init(&name, alloc_heap());
-    buf_init(&path, alloc_heap());
-    spt_run_log_name(secs + platform_utc_offset(secs), &name);
-    platform_path_join(&path, folder, buf_str(&name));
-    if (hooks.log_to != nullptr) hooks.log_to(hooks.ctx, buf_str(&path));
-    buf_drop(&path);
-    buf_drop(&name);
-    return status_ok;
-}
-
 // spt's one copy in the world's process (FP-17).
 static atomic_bool run_world_open;
 
@@ -128,18 +105,13 @@ static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs
     struct one_copy_lock lock;
     if (!run_claim_here(hooks, w, &lock)) return 1;
     struct error err;
-    // in the world spt_log's lines are the world's log's already
-    if (w == nullptr && run_logging(hooks, configs, &err) != status_ok) {
-        run_release(w, &lock);
-        struct buf why;
-        buf_init(&why, alloc_heap());
-        buf_format(&why, "failed to initialize application's logging: %s", err.text);
-        int code = run_failed(hooks, buf_str(&why));
-        buf_drop(&why);
-        return code;
-    }
     struct spt_app app;
-    spt_app_init(&app, configs, alloc_heap());
+    if (places != nullptr && places->relay.len > 0) {
+        spt_app_init_at(&app, configs, places->relay, alloc_heap());
+    } else {
+        spt_app_init(&app, configs, alloc_heap());
+    }
+    if (places != nullptr) app.screen_port = places->screen;
     str path = places != nullptr ? places->save : STR("");
     if (spt_app_save(&app, path, run_restores(w, path), &err) != status_ok) {
         spt_log(spt_log_error, "Failed to open the save: %s", err.text);
@@ -223,7 +195,7 @@ int spt_run(size_t count, const str *args, struct spt_run_hooks hooks) {
     return run_main(count, args, hooks, nullptr, nullptr);
 }
 
-// In the world what spt would print goes to the world's log, a line each.
+// In the world what spt would print goes to its log, a line each.
 static void run_world_write(void *ctx, bool to_stderr, str text) {
     (void)ctx;
     while (text.len > 0) {

@@ -1,7 +1,6 @@
-// The home cast, on a PC (cast/mod.rs): spt attaches to the session where it runs, on the PC holding its lease on
-// the house, over the PCs' own link (cast_serve.h; SES-1020's P13), receives its audio there in Snapcast's messages,
-// and plays it in step with every other PC that has spt open. The visualization is fed from what plays here, also
-// when this PC is muted.
+// The home cast, on a PC (cast/mod.rs): spt attaches to the session on the home cluster, receives
+// its audio from the Snapcast server there, and plays it in step with every other PC that has spt
+// open. The visualization is fed from what plays here, also when this PC is muted.
 #ifndef SPT_CAST_H
 #define SPT_CAST_H
 
@@ -9,21 +8,10 @@
 #include "config.h"
 #include "platform/ipc.h"
 
-#include <authclient_link.h>
 #include <retry.h>
 
-// Where the session runs: the PC holding its lease (house_pc_holder), "" while none does; a test's own.
-typedef str spt_cast_where_fn(void *ctx);
-
-// How a PC reaches the session: the PCs' link (authclient_link_ix; nullptr when this ix has none), and where.
-struct spt_cast_session {
-    struct authclient_link *link;
-    spt_cast_where_fn *where;
-    void *ctx;
-};
-// The session as this ix reaches it: its own link to the PCs (nullptr in a test's world), and the PC holding the
-// session's lease.
-struct spt_cast_session spt_cast_session_ix(void);
+// Snapcast's port for audio clients, unless cast_server names another.
+#define SPT_CAST_STREAM_PORT ((uint16_t)1704)
 
 // What the cast calls back with, from its own threads.
 struct spt_cast_hooks {
@@ -46,7 +34,7 @@ enum spt_cast_output_choice : uint8_t {
 // The cast, from spt_cast_init until spt_cast_drop. It stays where it was made: its threads hold it.
 struct spt_cast {
     struct allocator *a;
-    struct spt_cast_session session;
+    struct buf server;
     struct buf cache_folder;
     struct buf host;
     struct buf version;
@@ -57,10 +45,10 @@ struct spt_cast {
     struct spt_cast_feed feed;
     struct platform_queue *changes; // of struct spt_cast_event, for the outputs thread
     struct platform_queue *played;  // of struct spt_cast_played, for the visualization; nullptr for none
-    // The stream's call while it is made, and the PC it went to; the lock holds both.
+    // The connection's writing side, when connected; every write holds the lock.
     struct platform_mutex writer_lock;
-    struct authclient_link_call *call;
-    struct buf holder;
+    bool has_writer;
+    struct platform_stream writer;
     struct platform_mutex chosen_lock;
     struct platform_buf_list chosen;
     struct platform_mutex default_lock;
@@ -78,15 +66,15 @@ struct spt_cast {
     struct platform_thread *vis_thread;
 };
 
-// The cast from the PC holding the session's lease, over this ix's link, keeping its choices in the cache folder.
-// version goes to the session in the hello.
+// The cast to configs' cast_server, keeping its choices in the cache folder. version goes to the
+// cast server in the hello.
 void spt_cast_init(struct spt_cast *c, const struct spt_configs *configs, str version, struct spt_cast_hooks hooks,
                    struct allocator *a);
-// The same, with every outside part named: the session, the cache folder, this PC's name and its audio outputs
-// (a test's).
-void spt_cast_init_at(struct spt_cast *c, struct spt_cast_session session, str cache_folder, str host, str version,
+// The same, with every outside part named: the server, the cache folder, this PC's name and its
+// audio outputs (a test's).
+void spt_cast_init_at(struct spt_cast *c, str server, str cache_folder, str host, str version,
                       struct spt_cast_devices devices, struct spt_cast_hooks hooks, struct allocator *a);
-// Attaches to the session: calls it for its stream and plays its audio, in the background.
+// Attaches to the session: connects to the cast server and plays its audio, in the background.
 STATUS enum status spt_cast_start(struct spt_cast *c, struct error *err);
 // Ends the threads and lets everything go.
 void spt_cast_drop(struct spt_cast *c);

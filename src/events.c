@@ -8,6 +8,7 @@
 #include "events_internal.h"
 #include "platform/clipboard.h"
 #include "platform/process.h"
+#include "problem.h"
 #include "utils.h"
 
 // --- Requests ------------------------------------------------------------------------------------------
@@ -607,22 +608,29 @@ static bool events_spotify_link(str text, str *type, str *id) {
     return false;
 }
 
+// Said on the screen for a while: a key he pressed did nothing, and why.
+static void events_say(str text) {
+    spt_problem_show_for(spt_problem_command, text, 10000);
+}
+
 // OpenSpotifyLinkFromClipboard: a track link plays the track; a playlist, artist or album link
-// opens its page.
+// opens its page. The clipboard may hold anything of his, a password too, and the lines are kept for
+// good: neither they nor an error say what it held, nor how long it was.
 STATUS static enum status events_open_link(struct spt_event *c, struct error *err) {
     struct buf content;
     buf_init(&content, c->a);
     struct error cause;
     if (c->e->hooks.paste(c->e->hooks.ctx, &content, &cause) != status_ok) {
         buf_drop(&content);
+        events_say(STR("The clipboard can't be read just now"));
         error_set(err, "get clipboard's content: %s", cause.text);
         return status_failed;
     }
     str type, id;
     enum status result = status_ok;
     if (!events_spotify_link(buf_str(&content), &type, &id)) {
-        spt_log(spt_log_warn, "clipboard's content (%.*s) is not a valid Spotify link!", (int)content.len,
-                content.ptr);
+        events_say(STR("There is no Spotify link on the clipboard"));
+        spt_log(spt_log_warn, "the clipboard held no Spotify link");
     } else if (str_eq(type, STR("track"))) {
         // a track from a link plays in no tracks context
         if (c->s->player.has_tracks_id) decl_drop(&spt_tracks_id_decl, &c->s->player.tracks_id);
@@ -640,7 +648,8 @@ STATUS static enum status events_open_link(struct spt_event *c, struct error *er
     } else if (str_eq(type, STR("album"))) {
         spt_event_browse_id(c, spt_context_album, id);
     } else {
-        error_set(err, "unsupported Spotify type %.*s!", (int)type.len, type.ptr);
+        events_say(STR("The link on the clipboard is to no song, playlist, artist or album"));
+        error_set(err, "the clipboard's Spotify link is to no track, playlist, artist or album");
         result = status_failed;
     }
     buf_drop(&content);
@@ -836,6 +845,7 @@ STATUS enum status spt_event_global_command(struct spt_event *c, struct spt_comm
     case spt_command_play_here_outputs:
         if (c->e->cast != nullptr) c->after = spt_after_output_list;
         break;
+    case spt_command_delete_play: c->after = spt_after_plays_open; break;
     case spt_command_play_here_everywhere: events_group(c, spt_group_everywhere); break;
     case spt_command_play_here_nowhere: events_group(c, spt_group_nowhere); break;
     case spt_command_play_here_only_here: events_group(c, spt_group_only_here); break;
@@ -1036,6 +1046,9 @@ static void events_after(struct spt_events *e, struct spt_event *c) {
     case spt_after_toggle_listening: spt_cast_toggle_listening(e->cast); return;
     case spt_after_set_group: spt_screen_set_group(e->screen, c->group); return;
     case spt_after_follow_spotify: spt_screen_follow_spotify(e->screen); return;
+    case spt_after_plays_open: spt_event_plays_open(e); return;
+    case spt_after_plays_forget: spt_event_plays_forget(e); return;
+    case spt_after_plays_close: spt_event_plays_drop(e); return;
     case spt_after_output_list: {
         struct platform_buf_list names;
         platform_buf_list_init(&names, e->state->a);
@@ -1069,6 +1082,8 @@ void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint
     struct error err;
     enum status result = status_ok;
     spt_state_lock(s);
+    const size_t pages = s->ui.screen.history.len;
+    const enum spt_page_type page = spt_page_type(spt_ui_current_page(&s->ui));
     switch (event->kind) {
     case tui_event_mouse: events_mouse(&c, event->mouse); break;
     case tui_event_resize: s->ui.orientation = spt_orientation_from_size(event->width, event->height); break;
@@ -1081,15 +1096,18 @@ void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint
     case tui_event_paste:
     case tui_event_clipboard: break;
     }
+    const bool went = pages != s->ui.screen.history.len || page != spt_page_type(spt_ui_current_page(&s->ui));
     spt_state_unlock(s);
     tui_arena_drop(&c.scratch);
     if (result != status_ok) spt_log(spt_log_error, "Failed to handle terminal event: %s", err.text);
     events_after(e, &c);
     decl_drop(&spt_pc_decl, &c.pc);
     buf_drop(&c.output);
+    if (e->screen != nullptr && went) spt_screen_went(e->screen);
     if (e->screen != nullptr) spt_screen_changed(e->screen);
 }
 
 void spt_events_drop(struct spt_events *e) {
     spt_event_drop_palette(e);
+    spt_event_plays_drop(e);
 }

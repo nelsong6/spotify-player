@@ -29,7 +29,10 @@ void spt_stable_sort(void *items, size_t count, size_t size, int (*compare)(cons
 // to_bidi_string: s as a terminal shows it, reordered by the Unicode Bidirectional Algorithm when it
 // holds right-to-left letters (bidi.c says what it leaves out), else s itself. Appended to out.
 void spt_bidi(struct buf *out, str s);
-// A line in the app's log (tracing's info!, warn! and error!).
+// A line in the app's log (tracing's info!, warn! and error!), which is where the world has every
+// app's (kb world-owns-every-log: %LOCALAPPDATA%\spotify-player\spotify-player.log), whichever part of
+// spt says it. Its lines are kept for good: a song's, playlist's or device's name may be in one, never
+// what the clipboard held or a token. What looks like a credential is masked (logline_redact).
 enum spt_log_level : uint8_t { spt_log_info, spt_log_warn, spt_log_error };
 [[gnu::format(printf, 2, 3)]] void spt_log(enum spt_log_level level, const char *format, ...);
 

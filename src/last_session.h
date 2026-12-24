@@ -1,20 +1,19 @@
-// The last session (state/session.rs, SES-1020's P12b) as a record on the house's log (gen/history/records.proto,
-// spotify-player.last-session, keyed "last") in place of last_session.json on the NAS: what the session plays and
-// where it is in it. It is shared data, not ix/save's, so the PC that takes the session's lease reads what the one
-// before it wrote, and resumes there: the same track, position and state.
+// The last session (state/session.rs, SES-1020's P12b) as a record in spotify-player's database
+// (gen/history/records.proto, spotify-player.last-session, keyed "last") in place of last_session.json on the NAS: what
+// the session plays and where it is in it. It is shared data, not ix/save's, so the PC the backend gives the session to
+// reads what the one before it wrote, and resumes there: the same track, position and state.
 //
-// Who writes it: whoever starts a playback (record_start, P13's PCs through the session) and the PC holding the
-// lease as its player plays (record_place). The edits are plain functions on the record, so the house's simulation
-// applies them on a member's node as the real host does through spt_rec_last_session_update.
+// Who writes it: whoever starts a playback (asks.h's record_start, P13's PCs through the session) and the PC the session
+// runs on as its player plays (record_place). The edits are plain functions on the record, made where the database is
+// (src/backend.c), so of two at once neither is lost.
 #ifndef SPT_LAST_SESSION_H
 #define SPT_LAST_SESSION_H
 
 #include "base.h"
 #include "history.h"
-#include "house.h"
 #include "librespot.h"
 
-#include "history/records.h"
+#include "history/types.h"
 
 // The one session there is.
 #define SPT_LAST_SESSION_KEY "last"
@@ -46,6 +45,8 @@ bool spt_last_session_edit_place(struct spt_rec_last_session *s, bool found, con
 // played out (ended) or seeked (state: the one given, as a seek doesn't change it).
 bool spt_last_place_of(const struct librespot_player_event *e, enum spt_rec_session_state now, struct buf *uri,
                        struct spt_last_place *place);
+// Where a song last recorded at last is since_ms later: further on in it while it plays, else where it was.
+struct spt_last_place spt_last_place_later(const struct spt_last_place *last, uint64_t since_ms);
 
 // --- What the history and the play report say of a play (history.rs's describe, play_report's context)
 
@@ -66,12 +67,5 @@ void spt_last_session_describe(const struct spt_rec_last_session *s, str track_u
 // False: nothing to resume (no context and no tracks).
 bool spt_last_session_resume(const struct spt_rec_last_session *s, struct librespot_load_request *out,
                              bool *then_next);
-
-// --- Over the house's real host, waiting (not from the house's own thread)
-
-STATUS enum status spt_last_session_record_start(struct house_host *h, struct allocator *a,
-                                                 const struct spt_last_start *start, struct error *err);
-STATUS enum status spt_last_session_record_place(struct house_host *h, struct allocator *a,
-                                                 const struct spt_last_place *place, struct error *err);
 
 #endif

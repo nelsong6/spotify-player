@@ -8,7 +8,6 @@
 
 #include "base/dates.h"
 #include "platform/core.h"
-#include "platform/thread.h"
 #include "utils.h"
 
 #include <secrets/declare.h>
@@ -56,7 +55,10 @@ static void web_set_opt(bool *some, struct buf *b, str value, struct allocator *
 STATUS enum status spt_web_token_refreshed(struct spt_web_token *t, str answer, int64_t now_ms, struct allocator *a,
                                            struct error *err) {
     struct spt_web_answer got = {};
-    if (decl_json_read(&spt_web_answer_decl, answer, &got, a, err) != status_ok) {
+    struct error why;
+    if (decl_json_read(&spt_web_answer_decl, answer, &got, a, &why) != status_ok) {
+        // why can quote the token, and what is said here is logged
+        error_set(err, "Spotify's answer with the Web API's token can't be read");
         return status_failed;
     }
     enum status result = status_ok;
@@ -89,7 +91,10 @@ STATUS static enum status web_token_read(struct spt_web_token *t, struct allocat
     struct secrets_value value;
     enum status result = secrets_read(spt_web_secret_token, &value, err);
     if (result == status_ok) {
-        result = decl_json_read(&spt_web_token_decl, buf_str(&value.text), t, a, err);
+        struct error why;
+        result = decl_json_read(&spt_web_token_decl, buf_str(&value.text), t, a, &why);
+        // why can quote the token, and what is said here is logged
+        if (result != status_ok) error_set(err, "the Web API's token kept in ix can't be read");
     }
     secrets_value_drop(&value);
     return result;
@@ -124,28 +129,13 @@ STATUS static enum status web_token_refresh(struct librespot_http *h, str client
     return result;
 }
 
-// One call at a time reads and refreshes the token: the PCs' requests come several at once, and a refresh ends the
-// refresh token before it, so two at once would lose the sign-in.
-static struct platform_mutex web_token_lock = PLATFORM_MUTEX_INIT;
-
-// The token to send with, into t: the one kept, refreshed first when it has expired, or when it is still stale, the
-// one Spotify refused (empty: none was).
-STATUS static enum status web_token_now(struct librespot_http *h, str client_id, str stale, struct spt_web_token *t,
-                                        struct allocator *a, struct error *err) {
-    platform_mutex_lock(&web_token_lock);
-    enum status result = web_token_read(t, a, err);
-    if (result == status_ok && (spt_web_token_expired(t, platform_unix_ms()) ||
-                                (stale.len > 0 && str_eq(buf_str(&t->access_token), stale)))) {
-        result = web_token_refresh(h, client_id, t, a, err);
-    }
-    platform_mutex_unlock(&web_token_lock);
-    return result;
-}
-
 STATUS enum status spt_web_session_ready(struct librespot_http *h, str client_id, struct error *err) {
     struct allocator *a = alloc_heap();
     struct spt_web_token t = {};
-    enum status result = web_token_now(h, client_id, STR(""), &t, a, err);
+    enum status result = web_token_read(&t, a, err);
+    if (result == status_ok && spt_web_token_expired(&t, platform_unix_ms())) {
+        result = web_token_refresh(h, client_id, &t, a, err);
+    }
     decl_drop(&spt_web_token_decl, &t);
     return result;
 }
@@ -154,22 +144,19 @@ STATUS enum status spt_web_session_call(struct librespot_http *h, str client_id,
                                         str body, struct buf *out, struct error *err) {
     struct allocator *a = alloc_heap();
     struct spt_web_token t = {};
-    enum status result = web_token_now(h, client_id, STR(""), &t, a, err);
+    enum status result = web_token_read(&t, a, err);
+    if (result == status_ok && spt_web_token_expired(&t, platform_unix_ms())) {
+        result = web_token_refresh(h, client_id, &t, a, err);
+    }
     if (result == status_ok) {
         const size_t had = out->len;
         bool unauthorized = false;
         result = librespot_web_api_request(h, buf_str(&t.access_token), method, endpoint, has_body, body, out,
                                            &unauthorized, err);
-        if (result != status_ok && unauthorized) {
-            struct spt_web_token fresh = {};
-            result = web_token_now(h, client_id, buf_str(&t.access_token), &fresh, a, err);
-            decl_drop(&spt_web_token_decl, &t);
-            t = fresh;
-            if (result == status_ok) {
-                out->len = had;
-                result = librespot_web_api_request(h, buf_str(&t.access_token), method, endpoint, has_body, body, out,
-                                                   &unauthorized, err);
-            }
+        if (result != status_ok && unauthorized && web_token_refresh(h, client_id, &t, a, err) == status_ok) {
+            out->len = had;
+            result = librespot_web_api_request(h, buf_str(&t.access_token), method, endpoint, has_body, body, out,
+                                               &unauthorized, err);
         }
     }
     decl_drop(&spt_web_token_decl, &t);

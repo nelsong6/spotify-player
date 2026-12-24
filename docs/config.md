@@ -7,7 +7,8 @@ what each option means, and is the Rust release's and the session's configuratio
 
 Home releases are installed automatically by home-sync on the PCs. romaine-life/spt-session pins its
 session release on the home cluster, whose stager checks the release's commit and checksums
-before staging it. The waiting slot restarts and takes over between songs.
+before staging it. The waiting slot restarts and takes over between songs; the shared
+configuration below stays in `\\NelsonNAS\spt-config` across version changes.
 
 ## Table of Contents
 
@@ -44,7 +45,6 @@ spotify_player -o device.volume=80 -o theme=dracula
 | `client_id`                       | Spotify client ID for API access (see notes).                                                        | See code (default: ncspot's client ID)                                 |
 | `client_id_command`               | Shell command that outputs client ID to stdout (overrides `client_id`).                             | `None`                                                                 |
 | `login_redirect_uri`              | Redirect URI for authentication.                                                                    | `http://127.0.0.1:8989/login`                                          |
-| `log_folder`                      | Path to store log files.                                                                            | `None`                                                                 |
 | `session_file`                    | Saved playback session file; instances pointing at the same file share their session.               | `<cache folder>/last_session.json`                                     |
 | `kept_playlists`                  | Playlists the home cast's session keeps; see [Kept playlists](#kept-playlists).                     | `[]`                                                                   |
 | `tracks_playback_limit`           | Maximum number of tracks in a playback session.                                                     | `50`                                                                   |
@@ -62,6 +62,7 @@ spotify_player -o device.volume=80 -o theme=dracula
 | `playback_refresh_duration_in_ms` | Interval (ms) between playback refreshes.                                                           | `0`                                                                    |
 | `page_size_in_rows`               | Number of rows per page for navigation.                                                             | `20`                                                                   |
 | `enable_media_control`            | Enable media control support (requires `media-control` feature).                                    | `true` (Linux), `false` (macOS/Windows)                                |
+| `cast_server`                     | The Snapcast server the [home cast](../README.md#home-cast) plays from, `host` or `host:port` (`cast`). | `spt.home.romaine.life`                                                |
 | `enable_audio_visualization`      | Show ASCII frequency bars in place of the page (requires `cast` feature); the shared screen decides once the session answers. | `false`                                                                |
 | `ascii_cover`                     | ASCII album cover beside the visualization: `Pulse`, `Still` or `Off` (`ascii-cover` feature).      | `Pulse`                                                                |
 | `enable_notify`                   | Enable notifications (requires `notify` feature).                                                   | `true`                                                                 |

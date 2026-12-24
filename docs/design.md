@@ -67,7 +67,7 @@ Every feature spt has, what it does today, and whether it is part of the radio. 
 | Feature | Key | What it does today | Radio |
 | --- | --- | --- | --- |
 | Play here | `H` | Turns play here on or off for this client. | In |
-| Play here on another PC | `P` | Turns play here on or off for any other client. | In |
+| Play here on another PC | `P` | Turns play here on or off for any other client, with the relay key every PC holds. | In |
 | Play here for every PC at once | `P`, palette | Every PC, no PC (the radio pauses), only this PC, or every PC but this one. | In |
 | This PC's output | none | Plays on Windows' default output and follows a change of it; Windows chooses it, not spt. | In |
 | More outputs on this PC | `D`, palette | Plays on other outputs of this PC too, switched on in a list and remembered per PC; one that appears later (a TV switched on) starts playing. Play here still covers the whole PC. | In |

@@ -42,8 +42,8 @@ static void state_down(void) {
 // Every setting changed, each away from its kind's zero.
 static struct spt_settings every_setting = {
     .theme = STR("solarized"), .has_theme = true,
-    .log_folder = STR("logs"), .has_log_folder = true,
     .session_file = STR("session.json"), .has_session_file = true,
+    .cast_server = STR("127.0.0.1"), .has_cast_server = true,
     .device_name = STR("Den"), .has_device_name = true,
     .playback_format = STR("{track}"), .has_playback_format = true,
     .tracks_playback_limit = 10, .has_tracks_playback_limit = true,
@@ -75,7 +75,8 @@ static struct spt_settings every_setting = {
 
 // Together they set every field away from its default.
 static struct spt_save sample_one(void) {
-    return (struct spt_save){.open = true, .theme = STR("solarized"), .settings = &every_setting};
+    return (struct spt_save){
+        .open = true, .theme = STR("solarized"), .settings = &every_setting, .undone = STR("add to the playlist")};
 }
 
 static struct spt_save sample_two(void) {
@@ -166,6 +167,9 @@ static void the_checkpoint(void) {
     // quit with `q`: not started again
     state.ui.is_running = false;
     spt_saving_write(&saving, &state);
+    spt_changes_asked(&state.changes, STR("play"));
+    spt_saving_write(&saving, &state);
+    spt_changes_over(&state.changes, STR("play"));
     spt_saving_close(&saving);
     CHECK(spt_saved_open(buf_str(&path), &open, heap, &err) == status_ok && !open);
 
@@ -175,6 +179,16 @@ static void the_checkpoint(void) {
     state.ui.is_running = true;
     CHECK(spt_saving_open(&saving, buf_str(&path), false, &state, heap, &err) == status_ok);
     CHECK(str_eq(theme_name(), STR("default")) && state.ui.mouse_capture);
+    // what the last window left undone is said once
+    struct buf said;
+    buf_init(&said, heap);
+    CHECK(spt_problem_get(spt_problem_command, &said));
+    CHECK(str_eq(buf_str(&said), STR("As spt closed last time, this may not have gone through: play")));
+    spt_problem_clear(spt_problem_command);
+    spt_saving_close(&saving);
+    CHECK(spt_saving_open(&saving, buf_str(&path), false, &state, heap, &err) == status_ok);
+    CHECK(!spt_problem_get(spt_problem_command, &said));
+    buf_drop(&said);
     spt_saving_close(&saving);
 
     (void)platform_file_remove(buf_str(&path), &err);
@@ -185,12 +199,12 @@ static void the_checkpoint(void) {
 static void nelsons_settings(void) {
     const struct spt_settings *s = &configs.app;
     CHECK(str_eq(s->theme, STR("dracula")));
-    CHECK(s->session_file.len == 0); // the cache folder's last_session.json, nothing on the NAS
+    CHECK(str_eq(s->session_file, STR("\\\\NelsonNAS\\spt\\last_session.json")));
+    CHECK(str_eq(s->cast_server, STR("spt.home.romaine.life")));
     CHECK(str_eq(s->device_name, STR("Home")));
     CHECK(str_eq(s->playback_format, STR("{status} {track} \u2022 {artists} {liked}\n{album} \u2022 {genres}\n{metadata}")));
     CHECK(str_eq(s->play_icon, STR("\u25B6")) && str_eq(s->pause_icon, STR("\u258C\u258C")));
     CHECK(str_eq(s->liked_icon, STR("\u2665")) && str_eq(s->explicit_icon, STR("(E)")));
-    CHECK(s->log_folder.len == 0);
     CHECK(s->tracks_playback_limit == 50 && s->top_tracks_limit == 100 && s->app_refresh_duration_in_ms == 32);
     CHECK(s->page_size_in_rows == 20 && s->genre_num == 2 && s->seek_duration_secs == 5 && s->volume_scroll_step == 5);
     CHECK(s->border_type == spt_border_plain && s->progress_bar_type == spt_progress_bar_rectangle);
@@ -200,18 +214,16 @@ static void nelsons_settings(void) {
     CHECK(s->ascii_cover == spt_ascii_cover_pulse && !s->sort_artist_albums_by_type);
     CHECK(!s->enable_mouse_scroll_volume && !s->enable_relative_line_number);
     CHECK(spt_playback_metadata_field_count == 4 && str_eq(spt_playback_metadata_fields[3], STR("device")));
-    // the session's folder is the cache folder
-    CHECK(str_eq(spt_session_folder(&configs), buf_str(&configs.cache_folder)));
 }
 
 // A setting changed in the save is in force, the rest stay the defaults; a layout the library can't
 // have is refused.
 static void changed_settings(void) {
-    struct spt_settings changed = {.device_name = STR("Den"), .has_device_name = true};
+    struct spt_settings changed = {.cast_server = STR("127.0.0.1"), .has_cast_server = true};
     struct spt_configs c;
     struct error err;
     CHECK(spt_configs_load(&c, &changed, STR("cache"), heap, &err) == status_ok);
-    CHECK(str_eq(c.app.device_name, STR("Den")) && c.app.has_device_name);
+    CHECK(str_eq(c.app.cast_server, STR("127.0.0.1")) && c.app.has_cast_server);
     CHECK(str_eq(c.app.theme, STR("dracula")) && !c.app.has_theme);
     spt_configs_drop(&c);
     struct spt_settings too_wide = {.library_album_percent = 60, .has_library_album_percent = true};
@@ -229,7 +241,7 @@ static void settings_kept(void) {
     CHECK(saved.settings == nullptr);
     lang_clear(heap, &spt_save_desc, &saved);
 
-    struct spt_settings changed = {.device_name = STR("Den"), .has_device_name = true};
+    struct spt_settings changed = {.cast_server = STR("127.0.0.1"), .has_cast_server = true};
     struct spt_configs c;
     CHECK(spt_configs_load(&c, &changed, buf_str(&configs.cache_folder), heap, &err) == status_ok);
     struct spt_state s;
@@ -241,7 +253,7 @@ static void settings_kept(void) {
     // a subcommand beside the open spt reads the settings it holds, and the open spt goes on writing its save
     CHECK(spt_saving_open(&saving, buf_str(&path), false, &s, heap, &err) == status_ok);
     spt_saved_read(buf_str(&path), &saved, heap);
-    CHECK(saved.settings != nullptr && saved.settings->has_device_name);
+    CHECK(saved.settings != nullptr && saved.settings->has_cast_server);
     lang_clear(heap, &spt_save_desc, &saved);
     s.ui.mouse_capture = !s.ui.mouse_capture;
     spt_saving_write(&saving, &s);
@@ -251,11 +263,11 @@ static void settings_kept(void) {
     spt_configs_drop(&c);
 
     spt_saved_read(buf_str(&path), &saved, heap);
-    CHECK(saved.settings != nullptr && saved.settings->has_device_name && !saved.settings->has_theme);
+    CHECK(saved.settings != nullptr && saved.settings->has_cast_server && !saved.settings->has_theme);
     CHECK(saved.mouse_to_terminal);
-    CHECK(saved.settings != nullptr && str_eq(saved.settings->device_name, STR("Den")));
+    CHECK(saved.settings != nullptr && str_eq(saved.settings->cast_server, STR("127.0.0.1")));
     CHECK(spt_configs_load(&c, saved.settings, STR("cache"), heap, &err) == status_ok);
-    CHECK(str_eq(c.app.device_name, STR("Den")));
+    CHECK(str_eq(c.app.cast_server, STR("127.0.0.1")));
     spt_configs_drop(&c);
     lang_clear(heap, &spt_save_desc, &saved);
 

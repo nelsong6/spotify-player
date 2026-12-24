@@ -2,8 +2,7 @@
 #include "cast.h"
 
 #include "cast_os.h"
-#include "cast_serve.h"
-#include "session_app.h"
+#include "spt_doors.h"
 #include "platform/core.h"
 #include "platform/file.h"
 #include "platform/system.h"
@@ -21,8 +20,10 @@
 #define CAST_TIME_TIMEOUT_MS ((uint64_t)2000)
 // No audio for this long means nothing is playing.
 #define CAST_SILENCE_MS ((uint64_t)300)
-// How long a time request or a client info may take.
+// How long a write to the cast server may take.
 #define CAST_WRITE_MS ((uint64_t)5000)
+#define CAST_CONNECT_MS ((uint64_t)5000)
+#define CAST_READ_SIZE ((size_t)65536)
 // The outputs chosen on this PC to play besides the default, in the PC's own cache folder.
 #define CAST_CHOSEN_OUTPUTS_FILE "outputs.json"
 // Whether play here is off on this PC, kept across restarts, in the PC's own cache folder.
@@ -32,6 +33,7 @@
 struct cast_failure {
     struct buf context;
     struct error root;
+    bool unreached; // it couldn't be connected to, or the connection dropped
 };
 
 static void cast_fail(struct cast_failure *f, const char *context) {
@@ -140,11 +142,11 @@ static void cast_save_chosen(struct spt_cast *c) {
 
 // --- Setting up and ending ------------------------------------------------------------------------------
 
-void spt_cast_init_at(struct spt_cast *c, struct spt_cast_session session, str cache_folder, str host,
-                      str version, struct spt_cast_devices devices, struct spt_cast_hooks hooks, struct allocator *a) {
+void spt_cast_init_at(struct spt_cast *c, str server, str cache_folder, str host, str version,
+                      struct spt_cast_devices devices, struct spt_cast_hooks hooks, struct allocator *a) {
     *c = (struct spt_cast){.a = a, .devices = devices, .hooks = hooks};
-    c->session = session;
-    buf_init(&c->holder, a);
+    buf_init(&c->server, a);
+    buf_put(&c->server, server);
     buf_init(&c->cache_folder, a);
     buf_put(&c->cache_folder, cache_folder);
     buf_init(&c->host, a);
@@ -184,22 +186,12 @@ void spt_cast_init_at(struct spt_cast *c, struct spt_cast_session session, str c
     platform_buf_list_init(&c->outputs.chosen, a);
 }
 
-// The PC holding the session's lease, as this PC's copy of the house has it.
-static str cast_where_holder(void *ctx) {
-    (void)ctx;
-    return house_pc_holder(STR(SPT_SESSION_SERVICE));
-}
-
-struct spt_cast_session spt_cast_session_ix(void) {
-    return (struct spt_cast_session){.link = authclient_link_ix(), .where = cast_where_holder};
-}
-
 void spt_cast_init(struct spt_cast *c, const struct spt_configs *configs, str version, struct spt_cast_hooks hooks,
                    struct allocator *a) {
     struct buf host;
     buf_init(&host, a);
     platform_hostname(&host);
-    spt_cast_init_at(c, spt_cast_session_ix(), buf_str(&configs->cache_folder), buf_str(&host), version,
+    spt_cast_init_at(c, configs->app.cast_server, buf_str(&configs->cache_folder), buf_str(&host), version,
                      spt_cast_os_devices(a), hooks, a);
     buf_drop(&host);
 }
@@ -241,7 +233,7 @@ void spt_cast_drop(struct spt_cast *c) {
     platform_mutex_unlock(&c->stop_lock);
     retry_ready_tell(c->stopped);
     platform_mutex_lock(&c->writer_lock);
-    if (c->call != nullptr) authclient_link_leave(c->session.link, c->call);
+    if (c->has_writer) platform_stream_shutdown(c->writer);
     platform_mutex_unlock(&c->writer_lock);
     if (c->connection_thread != nullptr) platform_thread_join(c->connection_thread);
     platform_queue_close(c->changes);
@@ -266,54 +258,45 @@ void spt_cast_drop(struct spt_cast *c) {
     platform_mutex_finish(&c->writer_lock);
     retry_ready_free(c->stopped);
     platform_mutex_finish(&c->stop_lock);
-    buf_drop(&c->holder);
+    buf_drop(&c->server);
     buf_drop(&c->cache_folder);
     buf_drop(&c->host);
     buf_drop(&c->version);
 }
 
-// --- Calling the session --------------------------------------------------------------------------------
+// --- Writing to the cast server -------------------------------------------------------------------------
 
-// A message the session takes alone (a time request, a client info), as a call of its kind to the PC the stream
-// went to; the answer's bytes into answer (nullptr: none wanted).
-STATUS static enum status cast_ask(struct spt_cast *c, const char *kind, str message, struct buf *answer,
-                                   struct error *err) {
-    struct buf holder;
-    buf_init(&holder, c->a);
-    platform_mutex_lock(&c->writer_lock);
-    const bool connected = c->call != nullptr;
-    buf_put(&holder, buf_str(&c->holder));
-    platform_mutex_unlock(&c->writer_lock);
-    enum status st = status_failed;
-    if (!connected) {
+// With the writer lock held.
+STATUS static enum status cast_write_locked(struct spt_cast *c, str bytes, struct error *err) {
+    if (!c->has_writer) {
         error_set(err, "not connected");
-    } else {
-        struct authclient_link_call call = {
-            .pc = buf_str(&holder),
-            .kind = (str){kind, strlen(kind)},
-            .body = message,
-            .answer = answer,
-            .timeout_ms = CAST_WRITE_MS,
-        };
-        st = authclient_link_ask(c->session.link, &call, err);
+        return status_failed;
     }
-    buf_drop(&holder);
+    size_t sent = 0;
+    enum platform_stream_failure why = platform_stream_other;
+    return platform_stream_write_within(c->writer, bytes, CAST_WRITE_MS, &sent, &why, err);
+}
+
+STATUS static enum status cast_write(struct spt_cast *c, str bytes, struct error *err) {
+    platform_mutex_lock(&c->writer_lock);
+    enum status st = cast_write_locked(c, bytes, err);
+    platform_mutex_unlock(&c->writer_lock);
     return st;
 }
 
 static void cast_send_client_info(struct spt_cast *c, bool muted) {
     platform_mutex_lock(&c->writer_lock);
-    const bool connected = c->call != nullptr;
-    platform_mutex_unlock(&c->writer_lock);
-    if (!connected) return;
-    struct buf msg;
-    buf_init(&msg, c->a);
-    spt_cast_client_info(&msg, muted, spt_cast_now_us());
-    struct error err = {0};
-    if (cast_ask(c, SPT_CAST_INFO_KIND, buf_str(&msg), nullptr, &err) != status_ok) {
-        spt_log(spt_log_warn, "Failed to tell the session about muting: %s", err.text);
+    if (c->has_writer) {
+        struct buf msg;
+        buf_init(&msg, c->a);
+        spt_cast_client_info(&msg, muted, spt_cast_now_us());
+        struct error err = {0};
+        if (cast_write_locked(c, buf_str(&msg), &err) != status_ok) {
+            spt_log(spt_log_warn, "Failed to tell the cast server about muting: %s", err.text);
+        }
+        buf_drop(&msg);
     }
-    buf_drop(&msg);
+    platform_mutex_unlock(&c->writer_lock);
 }
 
 // --- The connection -------------------------------------------------------------------------------------
@@ -323,47 +306,26 @@ struct cast_sync {
     struct platform_queue *answers; // of uint8_t, at most one waiting
 };
 
-// The session's answer to one time request: the clock's sample taken.
-static bool cast_time_answered(struct spt_cast *c, str answer) {
-    const int64_t received = spt_cast_now_us();
-    struct spt_cast_header header;
-    str body;
-    size_t used = 0;
-    if (!spt_cast_split(answer, &header, &body, &used) || header.kind != SPT_CAST_TIME) return false;
-    struct spt_cast_message m;
-    spt_cast_message_init(&m, c->a);
-    struct error err = {0};
-    const bool read = spt_cast_parse_body(header.kind, body, &m, &err) == status_ok;
-    if (read) spt_cast_clock_add(&c->clock, m.latency, received - header.sent, received);
-    spt_cast_message_drop(&m);
-    return read;
-}
-
 // Sends time requests for as long as the connection lasts. Like snapclient, each one waits for the
-// answer to the one before, and the first for the session to answer the hello: a request that waits
-// in a queue on the session measures the queue, not the clocks.
+// answer to the one before, and the first for the server to answer the hello: a request that waits
+// in a queue on the server measures the queue, not the clocks.
 static void cast_sync_time(void *arg) {
     struct cast_sync *s = arg;
     uint8_t answer = 0;
     if (!platform_queue_recv(s->answers, &answer)) return;
     struct buf msg;
     buf_init(&msg, s->c->a);
-    struct buf got;
-    buf_init(&got, s->c->a);
     uint32_t sent = 0;
     for (;;) {
         uint16_t id = atomic_fetch_add(&s->c->next_id, 1);
         buf_clear(&msg);
-        buf_clear(&got);
         spt_cast_time_request(&msg, id, spt_cast_now_us());
         struct error err = {0};
-        if (cast_ask(s->c, SPT_CAST_TIME_KIND, buf_str(&msg), &got, &err) != status_ok) break;
-        if (!cast_time_answered(s->c, buf_str(&got))) break;
+        if (cast_write(s->c, buf_str(&msg), &err) != status_ok) break;
         sent++;
+        if (platform_queue_recv_ms(s->answers, &answer, CAST_TIME_TIMEOUT_MS) == platform_recv_closed) break;
         if (sent >= CAST_QUICK_SYNCS && !cast_pause(s->c, CAST_TIME_SYNC_MS, true)) break;
-        if (sent < CAST_QUICK_SYNCS && !cast_pause(s->c, 0, true)) break;
     }
-    buf_drop(&got);
     buf_drop(&msg);
 }
 
@@ -373,21 +335,19 @@ static void cast_answered(struct platform_queue *answers) {
 }
 
 // Handles one message; false ends the connection with f saying why.
-static bool cast_handle(struct spt_cast *c, const struct spt_cast_message *m, bool *hello_answered,
-                        struct platform_queue *answers, struct cast_failure *f) {
+static bool cast_handle(struct spt_cast *c, const struct spt_cast_header *header, const struct spt_cast_message *m,
+                        bool *hello_answered, struct platform_queue *answers, struct cast_failure *f) {
     switch (m->kind) {
     case spt_cast_server_settings: {
         const struct spt_cast_settings *s = &m->settings;
         spt_log(spt_log_info,
                 "Cast server settings: ServerSettings { buffer_ms: %lld, latency: %lld, muted: %s, volume: %u }",
                 (long long)s->buffer_ms, (long long)s->latency, s->muted ? "true" : "false", (unsigned)s->volume);
-        // The session's answer to the hello carries the muting it was told, which this PC's own choice
+        // The server's answer to the hello carries the muting it stored, which this PC's own choice
         // replaces; any later settings come from another PC muting or unmuting this one.
         if (*hello_answered) {
             atomic_store(&c->mute.muted, s->muted);
             cast_save_muted(c, s->muted);
-        } else {
-            spt_problem_clear(spt_problem_audio);
         }
         *hello_answered = true;
         spt_cast_feed_set_buffer(&c->feed, (s->buffer_ms - s->latency) * 1000);
@@ -401,7 +361,7 @@ static bool cast_handle(struct spt_cast *c, const struct spt_cast_message *m, bo
         if (fmt->bits != 16 || (size_t)fmt->channels != SPT_CAST_CHANNELS) {
             cast_fail(f, "");
             error_set(&f->root,
-                      "the session must stream 16-bit stereo, not Format { rate: %u, channels: %u, bits: %u }",
+                      "the cast server must stream 16-bit stereo, not Format { rate: %u, channels: %u, bits: %u }",
                       (unsigned)fmt->rate, (unsigned)fmt->channels, (unsigned)fmt->bits);
             return false;
         }
@@ -415,11 +375,12 @@ static bool cast_handle(struct spt_cast *c, const struct spt_cast_message *m, bo
         }
         break;
     case spt_cast_time:
-        // the time answers come to the time sync's own calls, never in the stream
+        spt_cast_clock_add(&c->clock, m->latency, header->received - header->sent, spt_cast_now_us());
+        cast_answered(answers);
         break;
     case spt_cast_error:
         cast_fail(f, "");
-        error_set(&f->root, "the session refused: %.*s", (int)m->error.len, m->error.ptr);
+        error_set(&f->root, "the cast server refused: %.*s", (int)m->error.len, m->error.ptr);
         return false;
     case spt_cast_other:
         break;
@@ -427,125 +388,197 @@ static bool cast_handle(struct spt_cast *c, const struct spt_cast_message *m, bo
     return true;
 }
 
-// The stream's parts as they come, on the connection's thread: whole messages handled as they complete.
-struct cast_receive {
-    struct spt_cast *c;
-    struct platform_queue *answers;
-    struct cast_failure *f;
+// Reads and handles messages until the connection ends, which f says why.
+static void cast_receive(struct spt_cast *c, struct platform_stream s, struct platform_queue *answers,
+                         struct cast_failure *f) {
     struct buf pending;
+    buf_init(&pending, c->a);
+    char *chunk = (char *)alloc_c_malloc(c->a, CAST_READ_SIZE, ALLOC_SITE);
     struct spt_cast_message m;
-    bool hello_answered;
-    bool failed;
-};
-
-static bool cast_part(void *ctx, str bytes) {
-    struct cast_receive *r = ctx;
-    buf_put(&r->pending, bytes);
-    size_t used = 0;
-    struct spt_cast_header header;
-    str body;
-    size_t took = 0;
-    bool going = true;
-    while (going && spt_cast_split(str_slice(buf_str(&r->pending), used, r->pending.len - used), &header, &body,
-                                   &took)) {
-        used += took;
+    spt_cast_message_init(&m, c->a);
+    bool hello_answered = false;
+    // when the header of the message at the front arrived, which the Rust stamps it with
+    bool stamped = false;
+    int64_t received = 0;
+    for (bool going = true; going;) {
+        size_t used = 0;
+        struct spt_cast_header header;
+        str body;
+        size_t took = 0;
+        while (going &&
+               spt_cast_split(str_slice(buf_str(&pending), used, pending.len - used), &header, &body, &took)) {
+            used += took;
+            header.received = stamped ? received : spt_cast_now_us();
+            stamped = false;
+            struct error err = {0};
+            if (spt_cast_parse_body(header.kind, body, &m, &err) != status_ok) {
+                buf_clear(&f->context);
+                buf_format(&f->context, "parse a message of type %u", (unsigned)header.kind);
+                f->root = err;
+                going = false;
+            } else {
+                going = cast_handle(c, &header, &m, &hello_answered, answers, f);
+            }
+        }
+        if (!going) break;
+        if (used > 0) {
+            memmove(pending.ptr, &pending.ptr[used], pending.len - used);
+            pending.len -= used;
+        }
+        size_t got = 0;
         struct error err = {0};
-        if (spt_cast_parse_body(header.kind, body, &r->m, &err) != status_ok) {
-            buf_clear(&r->f->context);
-            buf_format(&r->f->context, "parse a message of type %u", (unsigned)header.kind);
-            r->f->root = err;
-            going = false;
-        } else {
-            going = cast_handle(r->c, &r->m, &r->hello_answered, r->answers, r->f);
+        enum platform_stream_failure why = platform_stream_other;
+        if (platform_stream_read_within(s, chunk, CAST_READ_SIZE, 0, &got, &why, &err) != status_ok) {
+            cast_fail(f, "");
+            f->root = err;
+            f->unreached = true;
+            break;
+        }
+        if (got == 0) {
+            cast_fail(f, "");
+            error_set(&f->root, "the session closed the connection");
+            f->unreached = true;
+            break;
+        }
+        buf_put(&pending, (str){chunk, got});
+        if (!stamped && pending.len >= SPT_CAST_HEADER_SIZE) {
+            stamped = true;
+            received = spt_cast_now_us();
         }
     }
-    if (used > 0) {
-        memmove(r->pending.ptr, &r->pending.ptr[used], r->pending.len - used);
-        r->pending.len -= used;
-    }
-    if (!going) r->failed = true;
-    return going && !cast_stopping(r->c);
+    spt_cast_message_drop(&m);
+    alloc_c_free(c->a, chunk, ALLOC_SITE);
+    buf_drop(&pending);
 }
 
-// Calls the session for its stream and plays its audio until the stream ends, which f says why.
+// Rust's words for a port that won't parse as a u16.
+static bool cast_parse_port(str text, uint16_t *port, struct error *err) {
+    str digits = text;
+    if (digits.len > 0 && digits.ptr[0] == '+') digits = str_slice(digits, 1, digits.len - 1);
+    if (text.len == 0) {
+        error_set(err, "cannot parse integer from empty string");
+        return false;
+    }
+    uint32_t value = 0;
+    bool large = false;
+    for (size_t i = 0; i < digits.len; i++) {
+        char d = digits.ptr[i];
+        if (d < '0' || d > '9') {
+            error_set(err, "invalid digit found in string");
+            return false;
+        }
+        value = (value * 10) + (uint32_t)(d - '0');
+        large = large || value > UINT16_MAX;
+        if (large) value = UINT16_MAX + 1U;
+    }
+    if (digits.len == 0) {
+        error_set(err, "invalid digit found in string");
+        return false;
+    }
+    if (large) {
+        error_set(err, "number too large to fit in target type");
+        return false;
+    }
+    *port = (uint16_t)value;
+    return true;
+}
+
+// Connects to the cast server and plays its audio until the connection ends, which f says why.
 static void cast_connect(struct spt_cast *c, struct cast_failure *f) {
-    if (c->session.link == nullptr) {
-        cast_fail(f, "");
-        error_set(&f->root, "this ix has no link to the PCs");
+    str server = buf_str(&c->server);
+    str host = server;
+    uint16_t port = SPT_CAST_STREAM_PORT;
+    size_t colon = server.len;
+    for (size_t i = 0; i < server.len; i++) {
+        if (server.ptr[i] == ':') colon = i;
+    }
+    if (colon < server.len) {
+        host = str_slice(server, 0, colon);
+        if (!cast_parse_port(str_slice(server, colon + 1, server.len - colon - 1), &port, &f->root)) {
+            cast_fail(f, "cast_server's port");
+            return;
+        }
+    }
+    struct buf addr;
+    buf_init(&addr, c->a);
+    buf_format(&addr, "%.*s:%u", (int)host.len, host.ptr, (unsigned)port);
+    struct platform_stream s = {0};
+    // Its door (doors.h): the name looked up, and each of its addresses tried.
+    enum platform_stream_failure why;
+    struct decl_door_test test; // a test's cast server, on loopback
+    struct buf url;
+    buf_init(&url, c->a);
+    buf_format(&url, "tcp://%.*s", (int)addr.len, addr.ptr);
+    const struct decl_door_test *stand_in = decl_door_stand_in(buf_str(&url), &test) ? &test : nullptr;
+    enum status dialed = spt_door_cast_dial(stand_in, host, port, CAST_CONNECT_MS, 0, &s, &why, &f->root);
+    buf_drop(&url);
+    if (dialed != status_ok) {
+        buf_clear(&f->context);
+        buf_format(&f->context, "connect to %.*s", (int)addr.len, addr.ptr);
+        f->unreached = true;
+        buf_drop(&addr);
         return;
     }
-    str where = c->session.where(c->session.ctx);
-    if (where.len == 0) {
-        cast_fail(f, "");
-        error_set(&f->root, "no PC holds the session");
-        return;
-    }
-    struct buf hello;
-    buf_init(&hello, c->a);
-    // the hello and this PC's own muting, which outlasts reconnects; the session's stored one doesn't
-    spt_cast_hello(&hello, buf_str(&c->host), buf_str(&c->host), buf_str(&c->version), spt_cast_now_us());
-    spt_cast_client_info(&hello, atomic_load(&c->mute.muted), spt_cast_now_us());
+    spt_cast_nodelay(s);
+    spt_log(spt_log_info, "Connected to the cast server at %.*s", (int)addr.len, addr.ptr);
+    buf_drop(&addr);
 
-    struct cast_sync sync = {.c = c, .answers = platform_queue_new(c->a, sizeof(uint8_t))};
-    struct cast_receive r = {.c = c, .answers = sync.answers, .f = f};
-    buf_init(&r.pending, c->a);
-    spt_cast_message_init(&r.m, c->a);
-    struct authclient_link_call call = {
-        .kind = STR(SPT_CAST_KIND),
-        .body = buf_str(&hello),
-        .part = cast_part,
-        .ctx = &r,
-    };
-
+    // hello and this PC's muting go first, before anything else may write
     platform_mutex_lock(&c->writer_lock);
     bool stopping = cast_stopping(c);
-    if (!stopping) {
-        buf_clear(&c->holder);
-        buf_put(&c->holder, where);
-        call.pc = buf_str(&c->holder);
-        c->call = &call;
-    }
-    platform_mutex_unlock(&c->writer_lock);
+    enum status said = status_failed;
     if (stopping) {
         error_set(&f->root, "stopping");
     } else {
-        spt_log(spt_log_info, "Calling the session on %.*s for its audio", (int)where.len, where.ptr);
-        spt_cast_clock_reset(&c->clock);
-        spt_cast_feed_clear(&c->feed);
-        platform_mutex_lock(&c->stop_lock);
-        c->connection_ended = false;
-        platform_mutex_unlock(&c->stop_lock);
-        struct platform_thread *sync_thread = nullptr;
-        if (platform_thread_start(cast_sync_time, &sync, 0, "cast-time-sync", &sync_thread, &f->root) == status_ok) {
-            struct error err = {0};
-            const enum status asked = authclient_link_ask(c->session.link, &call, &err);
-            if (!r.failed) {
-                cast_fail(f, "");
-                if (asked != status_ok) {
-                    f->root = err;
-                } else {
-                    error_set(&f->root, "the session ended the stream");
-                }
-            }
-        } else {
-            cast_fail(f, "");
-            sync_thread = nullptr;
+        c->writer = s;
+        c->has_writer = true;
+        struct buf msg;
+        buf_init(&msg, c->a);
+        spt_cast_hello(&msg, buf_str(&c->host), buf_str(&c->host), buf_str(&c->version), spt_cast_now_us());
+        said = cast_write_locked(c, buf_str(&msg), &f->root);
+        if (said == status_ok) {
+            // this PC's choice to play aloud or not outlasts reconnects; the server's stored one doesn't
+            buf_clear(&msg);
+            spt_cast_client_info(&msg, atomic_load(&c->mute.muted), spt_cast_now_us());
+            said = cast_write_locked(c, buf_str(&msg), &f->root);
         }
-        // the time sync stops with the connection
-        platform_mutex_lock(&c->stop_lock);
-        c->connection_ended = true;
-        platform_mutex_unlock(&c->stop_lock);
-        retry_ready_tell(c->stopped);
-        platform_queue_close(sync.answers);
-        if (sync_thread != nullptr) platform_thread_join(sync_thread);
-        platform_mutex_lock(&c->writer_lock);
-        c->call = nullptr;
-        platform_mutex_unlock(&c->writer_lock);
+        buf_drop(&msg);
+        if (said != status_ok) c->has_writer = false;
     }
+    platform_mutex_unlock(&c->writer_lock);
+    if (said != status_ok) {
+        cast_fail(f, "");
+        f->unreached = true;
+        platform_stream_close(&s);
+        return;
+    }
+    spt_cast_clock_reset(&c->clock);
+    spt_cast_feed_clear(&c->feed);
+    spt_problem_clear(spt_problem_audio);
+
+    platform_mutex_lock(&c->stop_lock);
+    c->connection_ended = false;
+    platform_mutex_unlock(&c->stop_lock);
+    struct cast_sync sync = {.c = c, .answers = platform_queue_new(c->a, sizeof(uint8_t))};
+    struct platform_thread *sync_thread = nullptr;
+    if (platform_thread_start(cast_sync_time, &sync, 0, "cast-time-sync", &sync_thread, &f->root) == status_ok) {
+        cast_receive(c, s, sync.answers, f);
+    } else {
+        cast_fail(f, "");
+        sync_thread = nullptr;
+    }
+    // the time sync stops with the connection
+    platform_mutex_lock(&c->stop_lock);
+    c->connection_ended = true;
+    platform_mutex_unlock(&c->stop_lock);
+    retry_ready_tell(c->stopped);
+    platform_queue_close(sync.answers);
+    if (sync_thread != nullptr) platform_thread_join(sync_thread);
     platform_queue_unref(sync.answers);
-    spt_cast_message_drop(&r.m);
-    buf_drop(&r.pending);
-    buf_drop(&hello);
+    platform_mutex_lock(&c->writer_lock);
+    c->has_writer = false;
+    platform_mutex_unlock(&c->writer_lock);
+    platform_stream_close(&s);
 }
 
 static void cast_connection_run(void *arg) {
@@ -554,17 +587,23 @@ static void cast_connection_run(void *arg) {
     buf_init(&f.context, c->a);
     struct buf text;
     buf_init(&text, c->a);
+    str server = buf_str(&c->server);
     while (!cast_stopping(c)) {
         buf_clear(&f.context);
         f.root = (struct error){0};
+        f.unreached = false;
         cast_connect(c, &f);
         if (!cast_stopping(c)) {
             buf_clear(&text);
             if (f.context.len > 0) buf_format(&text, "%.*s: ", (int)f.context.len, f.context.ptr);
             buf_format(&text, "%s", f.root.text);
-            spt_log(spt_log_warn, "The cast from the session ended: %.*s", (int)text.len, text.ptr);
+            spt_log(spt_log_warn, "The cast connection to %.*s ended: %.*s", (int)server.len, server.ptr,
+                    (int)text.len, text.ptr);
             buf_clear(&text);
-            buf_format(&text, "No audio from the session: %s", f.root.text);
+            // the screen says it in plain words: the log above has the error itself
+            buf_format(&text, "No sound: the music session on %.*s ", (int)server.len, server.ptr);
+            if (f.unreached) buf_put(&text, STR("can't be reached; still trying"));
+            else buf_format(&text, "sends none this PC can play: %s", f.root.text);
             spt_problem_set(spt_problem_audio, buf_str(&text));
         }
         (void)cast_pause(c, CAST_RECONNECT_MS, false);

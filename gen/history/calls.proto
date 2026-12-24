@@ -1,0 +1,132 @@
+// spotify-player's named calls: the last session read, started and placed, and a play kept. Asked from any PC over its
+// line (spotify_player.h's spt_line_set); answered by its database where the backend keeps it (src/backend.c). None
+// reaches Spotify.
+syntax = "proto3";
+
+package spt_rec;
+
+import "records.proto";
+
+service Spotify {
+  // The last session there is.
+  rpc ReadLast(ReadLastAsk) returns (ReadLastAnswer);
+  // A new playback, from a context or from tracks: the last session is it (src/last_session.h's edit_start).
+  rpc StartLast(StartLastAsk) returns (LastKept) {
+    option (changes) = true;
+  }
+  // Where the session is in what it plays; nothing is changed when the item isn't the session's (edit_place).
+  rpc PlaceLast(PlaceLastAsk) returns (LastKept) {
+    option (changes) = true;
+  }
+  // A play as it is now. A new one is numbered on from the last there is, which is marked cut_off if it was left playing;
+  // asked again, it is the same one. One he deleted while it played stays deleted.
+  rpc KeepPlay(KeepPlayAsk) returns (KeepPlayAnswer) {
+    option (changes) = true;
+  }
+  // The plays, the newest first, a page at a time: what he picks one to delete from (src/events_plays.c).
+  rpc Plays(PlaysAsk) returns (PlaysAnswer);
+  // Nelson's deleting, for good: a play, or every play of its song. No copy keeps it: the logs' and the backups' go too,
+  // once the backend has it (backend plan 4.5).
+  rpc ForgetPlay(ForgetPlayAsk) returns (Forgot) {
+    option (changes) = true;
+    option (for_good) = true;
+  }
+  // Rows from before (src/brought.c), each put only where there is none: asked again, it changes nothing.
+  rpc Bring(BringAsk) returns (Brought) {
+    option (changes) = true;
+  }
+  // What spt-session kept outside ix, which a release brought in files (spotify_player.h's spt_session_born), a piece at a
+  // time: each play put where it isn't there, or in place of the same play as an earlier copy had it, not ended yet; the
+  // last session, the screen and a playlist's mark only where there is none. Any other that isn't the same stays, and is
+  // named. ix's own plays are numbered past every one of them (src/backend.c).
+  rpc BringOutside(BringOutsideAsk) returns (BroughtOutside) {
+    option (changes) = true;
+  }
+}
+
+message ReadLastAsk {}
+
+message ReadLastAnswer {
+  LastSession session = 1; // none: there is none yet
+}
+
+message StartLastAsk {
+  optional string context_uri = 1; // none: from the tracks
+  repeated string uris = 2;
+}
+
+message PlaceLastAsk {
+  string current_uri = 1;
+  int64 progress_ms = 2;
+  SessionState state = 3;
+}
+
+message LastKept {}
+
+message KeepPlayAsk {
+  string key = 1; // as KeepPlay gave it; empty: a new play
+  Play play = 2;
+}
+
+// With a delete for good, no change answers with text: a play is its number, its key's twelve digits.
+message KeepPlayAnswer {
+  uint64 number = 1;
+}
+
+message PlaysAsk {
+  string after = 1; // the last page's last key; empty: from the newest
+}
+
+message PlayRow {
+  string key = 1;
+  int64 started_at_ms = 2;
+  string track_uri = 3;
+  string name = 4; // empty: it wasn't known
+  repeated string artists = 5;
+}
+
+message PlaysAnswer {
+  repeated PlayRow rows = 1;
+  bool more = 2;
+}
+
+message ForgetPlayAsk {
+  string key = 1;
+  bool song = 2; // every play of its song
+}
+
+message Forgot {
+  uint64 plays = 1; // 0: it was gone already
+}
+
+message PlayAt {
+  string key = 1;
+  Play play = 2;
+}
+
+message BringAsk {
+  repeated PlayAt plays = 1;
+  repeated LastSession last = 2; // the one, or none
+}
+
+message KeptAt {
+  string id = 1; // the playlist
+  KeptPlaylist kept = 2;
+}
+
+message BringOutsideAsk {
+  repeated PlayAt plays = 1;
+  repeated LastSession last = 2; // the one, or none
+  repeated Screen screen = 3;    // the same
+  repeated KeptAt kept = 4;
+}
+
+message BroughtOutside {
+  uint64 put = 1;
+  uint64 same = 2;          // there already, or deleted by him
+  repeated uint32 kept = 3; // ix's own, not the same: their places in the ask, the plays first, as its fields are
+}
+
+message Brought {
+  uint64 count = 1; // how many were put
+}

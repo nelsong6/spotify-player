@@ -2,7 +2,7 @@
 ix/base
 # The keymaps' and themes' records, the shared screen's JSON and the command line, with ix/decl.
 ix/decl
-# The PCs' link in the tests is TLS: netclient starts its cryptography there.
+# The relay: every request a PC sends the session, which holds the one Spotify sign-in.
 ix/netclient
 # ix/platform's header includes ix/logline's.
 ix/logline
@@ -22,15 +22,19 @@ ix/save
 ix/one-copy
 # The ASCII cover's image, decoded.
 ix/stb-image-world
-# The session's stored credentials and its Web API token.
+# The relay's key (spotify-player/relay-key, from the wad).
 ix/secrets
-# A PC's calls to the session tried again while no PC holds it, and every wait here.
+# The relay's requests tried again while the session is out of reach.
 ix/retry
 # The session app (src/session_app.c, SES-1020's P12): Spotify's session, player and Connect device, ported.
 ix/librespot
-# The session's lease and the play history's records (src/history.c, gen/history.c); house_pc.h reads
-# auth-client's link header.
+# The backend's job the session runs on, spotify-player's database (gen/history.c) kept by ix's backend, and the records
+# on the house's log from before it (gen/history_old.c); house_pc.h reads auth-client's link header.
 ix/house
+# What spt-session kept, from the files a release wrote (wad_born.h).
+ix/wad
+# A test's backend holds the database in SQLite's memory (language/test_backend.h).
+ix/sqlite
 ix/auth-client
 # Outside code, by its name on the world's list (ix/ix release/outside.pin).
 yyjson

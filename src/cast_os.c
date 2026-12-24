@@ -1,7 +1,8 @@
-// The home cast's reach into the OS, all through ix/platform: the monotonic clock and the outputs as
-// platform's audio has them (audio.h): shared mode at the device's mix format, filled each time the device has
-// room, and the time until the speaker taken as the frames being written, as cpal 0.16 drove it. Off Windows there
-// is no audio, and opening an output says so.
+// The home cast's reach into the OS, all through ix/platform: the monotonic clock, Nagle off on the
+// cast connection, and the outputs as platform's audio has them (audio.h): shared mode at the
+// device's mix format, filled each time the device has room, and the time until the speaker taken
+// as the frames being written, as cpal 0.16 drove it. Off Windows there is no audio, and opening an
+// output says so.
 #include "cast_os.h"
 
 #include "platform/audio.h"
@@ -13,7 +14,7 @@
 
 static const char os_no_audio[] = "no audio on this OS yet";
 
-// --- The clock -----------------------------------------------------------------------------------------
+// --- The clock and the socket ---------------------------------------------------------------------------
 
 int64_t spt_cast_now_us(void) {
     static _Atomic int64_t base = -1;
@@ -21,6 +22,10 @@ int64_t spt_cast_now_us(void) {
     int64_t expected = -1;
     (void)atomic_compare_exchange_strong(&base, &expected, us);
     return us - atomic_load(&base);
+}
+
+void spt_cast_nodelay(struct platform_stream s) {
+    platform_stream_nodelay(s);
 }
 
 // --- Words ----------------------------------------------------------------------------------------------
@@ -162,9 +167,8 @@ static void os_finished(void *context, const struct platform_audio_finish *f) {
     struct os_output *o = context;
     if (!f->started || f->failed == nullptr) return;
     spt_log(spt_log_warn, "Audio stream error on %.*s: %s", (int)o->name.len, o->name.ptr, f->failed->err.text);
-    if (f->failed->kind == platform_audio_went_away && atomic_load_explicit(&o->started, memory_order_acquire)) {
-        o->render.lost(o->render.ctx);
-    }
+    // Whatever stopped it (unplugged, Windows' audio service restarted), nothing plays on it any more.
+    if (atomic_load_explicit(&o->started, memory_order_acquire)) o->render.lost(o->render.ctx);
 }
 
 static void os_output_free(struct os_output *o) {

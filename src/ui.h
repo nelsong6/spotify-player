@@ -80,12 +80,17 @@ void spt_ui_problems_render(struct tui_frame *f, const struct platform_buf_list 
 // The playback window at its place in rect; the rest of rect.
 struct tui_rect spt_ui_playback(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect);
 // What the window says when Spotify has no playback, appended to out.
+// What is said in place of what plays while the session hasn't told it, or can't be reached; empty once it is known.
+str spt_ui_unknown(const struct spt_view *v);
 void spt_ui_idle_text(const struct spt_view *v, struct buf *out);
 
 // The shortcuts that finish the keys typed so far, at the bottom of rect; the rest of rect.
 struct tui_rect spt_ui_shortcut_help(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect);
 // The popup, if any; the rest of rect, and whether the page keeps the focus.
 struct tui_rect spt_ui_popup(struct tui_frame *f, const struct spt_view *v, struct tui_rect rect, bool *page_active);
+// What a part of the library with count items says in place of its list when that is none: that it loads, why it couldn't
+// be loaded (loads.h's key), or none's words.
+void spt_ui_empty(struct tui_frame *f, const struct spt_view *v, size_t count, str key, str none, struct tui_rect rect);
 // The current page in rect (render_main_layout), focused when active (ui_page.c).
 void spt_ui_page(struct tui_frame *f, const struct spt_view *v, bool active, struct tui_rect rect);
 // render_visualization_page: the visualization in place of the page and the playback window.
