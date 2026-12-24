@@ -9,6 +9,7 @@
 #include "platform/clipboard.h"
 #include "platform/process.h"
 #include "problem.h"
+#include "spotify_player.h"
 #include "utils.h"
 
 // --- Requests ------------------------------------------------------------------------------------------
@@ -777,7 +778,11 @@ STATUS enum status spt_event_global_command(struct spt_event *c, struct spt_comm
     }
     // applied to the terminal by the UI loop, which owns the terminal's output
     case spt_command_toggle_mouse_capture: ui->mouse_capture = !ui->mouse_capture; break;
-    case spt_command_cycle_continue_mode: spt_session_cycle_continue_mode(&c->s->session); break;
+    case spt_command_cycle_continue_mode:
+        spt_session_cycle_continue_mode(&c->s->session);
+        // ix's own session has it in the house's record
+        if (SPT_OWN_SESSION) events_send_kind(c, spt_request_keep_continue_mode);
+        break;
     case spt_command_open_command_palette: spt_event_open_palette(c); break;
     case spt_command_toggle_visualization: ui->screen.visualization = !ui->screen.visualization; break;
     case spt_command_play_here:

@@ -47,7 +47,7 @@ bool spt_saved_session_holds(const struct spt_saved_session *s, bool has_context
 // The session being recorded, and the file it goes to.
 struct spt_session_state {
     struct allocator *a;
-    struct buf path;
+    struct buf path; // empty: none, as ix's own session is in the house's record (last_session.h)
     struct spt_saved_session session;
     // When it was last written, on the monotonic clock, and whether it has been.
     bool saved;

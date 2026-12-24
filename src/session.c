@@ -107,6 +107,7 @@ static void see(struct spt_session_state *s) {
 }
 
 static void save(struct spt_session_state *s) {
+    if (s->path.len == 0) return;
     s->saved = true;
     s->last_saved_ms = platform_timer_ms();
     struct buf data;
@@ -128,6 +129,7 @@ static void save(struct spt_session_state *s) {
 }
 
 void spt_session_sync(struct spt_session_state *s) {
+    if (s->path.len == 0) return;
     int64_t secs = 0;
     uint32_t ns = 0;
     if (!modified(s, &secs, &ns)) return;
