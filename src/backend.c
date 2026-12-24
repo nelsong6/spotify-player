@@ -4,6 +4,8 @@
 
 #include "last_session.h"
 
+#include <language/lists.h>
+
 #include "history/records.h"
 #include "history/records.inc"
 
@@ -312,15 +314,6 @@ enum status spt_rec_bring_on(struct house_node *node, struct lang_writing *w, st
 
 #define BE_SCREEN_KEY "shared"
 
-static bool be_same(struct allocator *a, const struct lang_desc *desc, const void *x, const void *y) {
-    struct buf bx, by;
-    buf_init(&bx, a);
-    buf_init(&by, a);
-    lang_encode(desc, x, &bx);
-    lang_encode(desc, y, &by);
-    return str_eq(buf_str(&bx), buf_str(&by));
-}
-
 // One that is there: the same as the one brought, or ix's own, kept and named by its place in the ask.
 static void be_there(bool same, size_t place, struct spt_rec_brought_outside *out) {
     if (same) {
@@ -364,7 +357,7 @@ STATUS static enum status be_play_outside(struct house_node *node, struct lang_w
         return status_failed;
     }
     if (version != 0 && (there.has_ended_at_ms || !play.has_ended_at_ms)) {
-        be_there(be_same(a, &spt_rec_play_desc, &there, &play), place, out);
+        be_there(lang_same(a, &spt_rec_play_desc, &there, &play), place, out);
         return status_ok;
     }
     out->put++;
@@ -380,7 +373,7 @@ STATUS static enum status be_last_outside(struct house_node *node, struct lang_w
         return status_failed;
     }
     if (version != 0) {
-        be_there(be_same(a, &spt_rec_last_session_desc, &there, last), place, out);
+        be_there(lang_same(a, &spt_rec_last_session_desc, &there, last), place, out);
         return status_ok;
     }
     out->put++;
@@ -396,7 +389,7 @@ STATUS static enum status be_screen_outside(struct house_node *node, struct lang
         return status_failed;
     }
     if (version != 0) {
-        be_there(be_same(a, &spt_rec_screen_desc, &there, screen), place, out);
+        be_there(lang_same(a, &spt_rec_screen_desc, &there, screen), place, out);
         return status_ok;
     }
     out->put++;
@@ -416,7 +409,7 @@ STATUS static enum status be_playlist_outside(struct house_node *node, struct la
         return status_failed;
     }
     if (version != 0) {
-        be_there(be_same(a, &spt_rec_kept_playlist_desc, &there, k->kept), place, out);
+        be_there(lang_same(a, &spt_rec_kept_playlist_desc, &there, k->kept), place, out);
         return status_ok;
     }
     out->put++;

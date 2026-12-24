@@ -19,27 +19,17 @@ void spt_loads_drop(struct spt_loads *l) {
     *l = (struct spt_loads){0};
 }
 
-// The place of key taken out, when it has one.
-static void loads_forget(struct spt_loads *l, str key) {
-    for (size_t i = 0; i < l->len; i++) {
-        if (str_eq(buf_str(&l->items[i].key), key)) {
-            loads_remove(l, i);
-            return;
-        }
-    }
-}
-
-static struct spt_load *loads_find(struct spt_loads *l, str key) {
-    for (size_t i = 0; i < l->len; i++) {
-        if (str_eq(buf_str(&l->items[i].key), key)) return &l->items[i];
-    }
-    return nullptr;
+// Where key's place is; l->len when it has none.
+static size_t loads_at(const struct spt_loads *l, str key) {
+    size_t at = 0;
+    while (at < l->len && !str_eq(buf_str(&l->items[at].key), key)) at++;
+    return at;
 }
 
 // key's place, made when there is none; nullptr when every place is still awaited.
 static struct spt_load *loads_place(struct spt_loads *l, str key) {
-    struct spt_load *found = loads_find(l, key);
-    if (found != nullptr) return found;
+    const size_t at = loads_at(l, key);
+    if (at < l->len) return &l->items[at];
     if (l->len == SPT_LOADS_MAX) {
         size_t oldest = 0;
         while (oldest < l->len && l->items[oldest].asked > 0) oldest++;
@@ -63,21 +53,23 @@ void spt_loads_asked(struct spt_loads *l, str key) {
 
 void spt_loads_answered(struct spt_loads *l, str key, str why, uint64_t now_ms) {
     platform_mutex_lock(&l->lock);
-    struct spt_load *item = why.len > 0 ? loads_place(l, key) : loads_find(l, key);
+    size_t at = loads_at(l, key);
+    struct spt_load *item = at < l->len ? &l->items[at] : why.len > 0 ? loads_place(l, key) : nullptr;
     if (item != nullptr) {
         if (item->asked > 0) item->asked--;
         item->failed = why.len > 0;
         item->at_ms = now_ms;
         buf_clear(&item->why);
         buf_put(&item->why, why);
-        if (!item->failed && item->asked == 0) loads_forget(l, key);
+        if (!item->failed && item->asked == 0) loads_remove(l, at); // it had one: a new place is made for a failure alone
     }
     platform_mutex_unlock(&l->lock);
 }
 
 bool spt_loads_awaited(struct spt_loads *l, str key) {
     platform_mutex_lock(&l->lock);
-    const struct spt_load *item = loads_find(l, key);
+    size_t at = loads_at(l, key);
+    const struct spt_load *item = at < l->len ? &l->items[at] : nullptr;
     bool awaited = item != nullptr && item->asked > 0;
     platform_mutex_unlock(&l->lock);
     return awaited;
@@ -85,7 +77,8 @@ bool spt_loads_awaited(struct spt_loads *l, str key) {
 
 bool spt_loads_failed(struct spt_loads *l, str key, struct buf *why) {
     platform_mutex_lock(&l->lock);
-    const struct spt_load *item = loads_find(l, key);
+    size_t at = loads_at(l, key);
+    const struct spt_load *item = at < l->len ? &l->items[at] : nullptr;
     bool failed = item != nullptr && item->failed;
     if (failed && why != nullptr) buf_put(why, buf_str(&item->why));
     platform_mutex_unlock(&l->lock);
@@ -94,7 +87,8 @@ bool spt_loads_failed(struct spt_loads *l, str key, struct buf *why) {
 
 bool spt_loads_due(struct spt_loads *l, str key, uint64_t now_ms) {
     platform_mutex_lock(&l->lock);
-    const struct spt_load *item = loads_find(l, key);
+    size_t at = loads_at(l, key);
+    const struct spt_load *item = at < l->len ? &l->items[at] : nullptr;
     bool due = false;
     if (item != nullptr) {
         due = item->asked == 0 && (!item->failed || now_ms - item->at_ms >= SPT_LOAD_AGAIN_MS);
