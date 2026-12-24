@@ -1,4 +1,5 @@
-// spotify-player's named calls: the last session read, started and placed, and a play kept. Asked from any PC over its
+// spotify-player's named calls: the last session read, started, placed and changed, a play kept, the shared screen, the
+// kept playlists' marks, and where the session plays. Asked from any PC over its
 // line (spotify_player.h's spt_line_set); answered by its database where the backend keeps it (src/backend.c). None
 // reaches Spotify.
 syntax = "proto3";
@@ -18,6 +19,27 @@ service Spotify {
   rpc PlaceLast(PlaceLastAsk) returns (LastKept) {
     option (changes) = true;
   }
+  // A radio page made for tracks a PC started: kept when the last session is its tracks, in order (edit_radio).
+  rpc RadioLast(RadioLastAsk) returns (LastKept) {
+    option (changes) = true;
+  }
+  // What plays once the playback runs out (edit_mode).
+  rpc ModeLast(ModeLastAsk) returns (LastKept) {
+    option (changes) = true;
+  }
+  // The screen every window shares, as it was last kept.
+  rpc ReadScreen(ReadScreenAsk) returns (ReadScreenAnswer);
+  rpc KeepScreen(KeepScreenAsk) returns (ScreenKept) {
+    option (changes) = true;
+  }
+  // How far a kept playlist is kept.
+  rpc ReadPlaylist(ReadPlaylistAsk) returns (ReadPlaylistAnswer);
+  // What a pass over it found: the mark in its history never goes back, and what isn't given stays as it was.
+  rpc KeepPlaylist(KeepPlaylistAsk) returns (PlaylistKept) {
+    option (changes) = true;
+  }
+  // The PC the backend has given the session to. For a PC that has no copy of the backend's, which can't tell.
+  rpc WherePlays(WherePlaysAsk) returns (WherePlaysAnswer);
   // A play as it is now. A new one is numbered on from the last there is, which is marked cut_off if it was left playing;
   // asked again, it is the same one. One he deleted while it played stays deleted.
   rpc KeepPlay(KeepPlayAsk) returns (KeepPlayAnswer) {
@@ -53,15 +75,58 @@ message ReadLastAnswer {
 message StartLastAsk {
   optional string context_uri = 1; // none: from the tracks
   repeated string uris = 2;
+  SavedRadio radio = 3; // the radio page the tracks are, when who starts them made it
 }
 
 message PlaceLastAsk {
   string current_uri = 1;
   int64 progress_ms = 2;
   SessionState state = 3;
+  string pc = 4; // whose session says so, by the house's name: once the job is another PC's, nothing is changed
+}
+
+message RadioLastAsk {
+  SavedRadio radio = 1;
+}
+
+message ModeLastAsk {
+  string continue_mode = 1; // as the last session has it
 }
 
 message LastKept {}
+
+message ReadScreenAsk {}
+
+message ReadScreenAnswer {
+  Screen screen = 1; // none: none was kept yet
+}
+
+message KeepScreenAsk {
+  string screen_json = 1;
+}
+
+message ScreenKept {}
+
+message ReadPlaylistAsk {
+  string id = 1;
+}
+
+message ReadPlaylistAnswer {
+  KeptPlaylist kept = 1; // none: it was never kept
+}
+
+message KeepPlaylistAsk {
+  string id = 1;
+  KeptPlaylist kept = 2;
+}
+
+message PlaylistKept {}
+
+message WherePlaysAsk {}
+
+message WherePlaysAnswer {
+  string pc = 1; // empty: none
+}
 
 message KeepPlayAsk {
   string key = 1; // as KeepPlay gave it; empty: a new play

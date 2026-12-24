@@ -9,13 +9,16 @@
 //   the rest only where ix has none, and again, nothing; a number that would be ix's own takes nothing more in;
 // - the first PC off, as a power cut leaves it: the second resumes the last session where it was, marks the play left
 //   playing cut_off, and numbers on;
+// - the kept playlists (keeper.c), what Spotify says made up: what was played leaves one, and a radio's is refilled;
 // - a play deleted from the app, asked first, and every play of a song;
 // - the job's run, with nobody listening where Spotify would be: each ends within the second it has.
 #include "../src/asks.h"
 #include "../src/brought.h"
 #include "../src/events.h"
 #include "check.h"
+#include "client.h"
 #include "history.h"
+#include "keeper.h"
 #include "platform.h"
 #include "session_app.h"
 #include "spotify_player.h"
@@ -131,9 +134,16 @@ STATUS static enum status pc_carry(void *ctx, str ask, struct retry_stop *stop, 
     return status_failed;
 }
 
+// The same, for a wait: at this PC, as long as it has the database.
+STATUS static enum status pc_follow(void *ctx, str follow, bool lost, struct retry_stop *stop, struct buf *told,
+                                    struct error *err) {
+    const struct pc *p = ctx;
+    return lost ? status_ok : lang_answer_follow(p->house.host, follow, stop, told, err);
+}
+
 static void pc_at(struct pc *p) {
     on = p;
-    spt_line_set(lang_line_to((struct lang_carrier){.carry = pc_carry, .ctx = p}));
+    spt_line_set(lang_line_to((struct lang_carrier){.carry = pc_carry, .follow = pc_follow, .ctx = p}));
 }
 
 // Play number n, as this PC's copy has it; an empty one when it has none.
@@ -583,15 +593,181 @@ static void last_resumed(void) {
     spt_rec_last_session_clear(heap, &is);
 }
 
+// --- The last session followed, and what else every PC shares
+
+struct followed {
+    struct spt_last_follow *f;
+    struct retry_ready *news;
+    enum spt_continue_mode want;
+};
+
+// --- The kept playlists (keeper.c): Spotify's answers made up, its requests that change something kept
+
+#define KEPT_RADIO "0000000000000000000009"
+#define KEPT_BIKE "0000000000000000000008"
+#define KEPT_FROM "37i9dQZF1DXcBWIGoYBM5M"
+
+static struct {
+    const char *items; // the playlist's songs, each a digit
+    struct buf changes; // "-12" for a removal, "+34" for an addition
+    int asked;
+    bool refuse, follows;
+} keeps;
+
+static void keeps_songs(struct buf *out, const char *digits, const char *before, const char *after) {
+    for (size_t i = 0; digits[i] != '\0'; i++) {
+        buf_format(out, "%s%s\"spotify:track:000000000000000000000%c\"%s", i == 0 ? "" : ",", before, digits[i],
+                   after);
+    }
+}
+
+// A song of the playlist a radio is refilled from.
+STATUS static enum status keeps_one(void *ctx, str endpoint, struct buf *out, struct error *err) {
+    (void)ctx, (void)err;
+    CHECK(str_starts_with(endpoint, STR("playlists/37i9dQZF1DXcBWIGoYBM5M/items?limit=1&offset=")));
+    buf_put(out, STR("{\"total\":7,\"items\":[{\"added_at\":\"2026-12-20T10:00:00Z\",\"track\":{\"type\":\"track\","
+                     "\"id\":\"0000000000000000000001\",\"name\":\"Song 1\",\"duration_ms\":1000,\"explicit\":false,"
+                     "\"artists\":[{\"id\":\"0000000000000000000009\",\"name\":\"Ola\"}],"
+                     "\"album\":{\"id\":\"0000000000000000000008\",\"name\":\"Rain\",\"artists\":[]}}}]}"));
+    return status_ok;
+}
+
+STATUS static enum status keeps_web(void *ctx, str method, str endpoint, bool has_body, str body, struct buf *out,
+                                    struct error *err) {
+    (void)ctx;
+    (void)has_body;
+    keeps.asked++;
+    buf_clear(out);
+    if (!str_eq(method, STR("GET"))) {
+        if (keeps.refuse) {
+            error_set(err, "made up: refused");
+            return status_failed;
+        }
+        CHECK(str_eq(endpoint, STR("playlists/" KEPT_RADIO "/items")) ||
+              str_eq(endpoint, STR("playlists/" KEPT_BIKE "/items")));
+        buf_put(&keeps.changes, str_eq(method, STR("DELETE")) ? STR("-") : STR("+"));
+        const str song = STR("spotify:track:000000000000000000000");
+        for (size_t i = 0; i + song.len < body.len; i++) {
+            if (str_starts_with(str_slice(body, i, body.len - i), song)) buf_put(&keeps.changes, str_slice(body, i + song.len, 1));
+        }
+        return status_ok;
+    }
+    if (str_starts_with(endpoint, STR("me/player/recently-played"))) {
+        // 1 played from the radio's playlist, 2 from somewhere else
+        buf_put(out, STR("{\"items\":[{\"track\":{\"uri\":\"spotify:track:0000000000000000000001\"},\"played_at\":"
+                         "\"2026-10-24T20:01:00.500Z\",\"context\":{\"uri\":\"spotify:playlist:" KEPT_RADIO "\"}},"
+                         "{\"track\":{\"uri\":\"spotify:track:0000000000000000000002\"},\"played_at\":"
+                         "\"2026-10-24T20:02:00Z\",\"context\":null}]}"));
+        return status_ok;
+    }
+    if (str_starts_with(endpoint, STR("playlists/" KEPT_FROM "/"))) return keeps_one(nullptr, endpoint, out, err);
+    buf_put(out, STR("{\"items\":["));
+    keeps_songs(out, keeps.items, "{\"item\":{\"uri\":", "}}");
+    buf_put(out, STR("]}"));
+    return status_ok;
+}
+
+STATUS static enum status keeps_radio(void *ctx, str seed_uri, struct buf *out, struct error *err) {
+    (void)ctx;
+    (void)seed_uri;
+    (void)err;
+    buf_put(out, STR("[\"0000000000000000000004\",\"0000000000000000000005\",\"0000000000000000000006\"]"));
+    return status_ok;
+}
+
+static bool keeps_followed(void *ctx, struct buf *context_uri, struct buf *song_uri) {
+    (void)ctx;
+    if (keeps.follows) {
+        buf_put(context_uri, STR("spotify:playlist:" KEPT_BIKE));
+        buf_put(song_uri, STR("spotify:track:0000000000000000000002"));
+    }
+    return keeps.follows;
+}
+
+static bool keeps_over(void *ctx) {
+    (void)ctx;
+    return false;
+}
+
+static bool keeps_plays(const char *uri) {
+    struct error err;
+    return spt_last_session_record_place(&(struct spt_last_place){.current_uri = str_from(uri)}, nullptr, &err) == status_ok;
+}
+
+static void test_keeper(void) {
+    // keeper.rs's own: the history after the mark, and the songs before the radio's
+    const str items[] = {STR("a"), STR("b"), STR("c"), STR("d"), STR("e")};
+    const struct spt_keeper_play plays[] = {{1, STR("a")}, {5, STR("c")}};
+    const struct {
+        size_t plays;
+        const int64_t *after;
+        str current;
+        const char *played;
+    } want[] = {{2, nullptr, STR(""), "10100"},
+                {2, &(const int64_t){1}, STR(""), "00100"},
+                {0, nullptr, STR("d"), "11100"},
+                {0, nullptr, STR("z"), "00000"},
+                {2, nullptr, STR("c"), "11000"}};
+    for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
+        bool played[5];
+        spt_keeper_played(items, 5, plays, want[i].plays, want[i].after, want[i].current, played);
+        for (size_t s = 0; s < 5; s++) CHECK(played[s] == (want[i].played[s] == '1'));
+    }
+
+    struct error err;
+    buf_init(&keeps.changes, heap);
+    const struct spt_kept_playlist kept[] = {
+        {.id = STR(KEPT_RADIO), .radio_from = STR(KEPT_FROM), .buffer = 5}, {.id = STR(KEPT_BIKE)}};
+    const struct spt_keeper_from from = {.a = heap, .web = keeps_web, .radio = keeps_radio,
+                                         .followed = keeps_followed, .over = keeps_over};
+    keeps.items = "12345";
+
+    // nothing plays from a kept playlist: Spotify is asked nothing
+    CHECK(spt_keeper_pass(&from, kept, 2, &err) == status_ok && keeps.asked == 0);
+
+    // the radio at 3: a removal refused is said, and made by the next pass, history and all
+    CHECK(spt_last_session_record_start(
+              &(struct spt_last_start){.context_uri = STR("spotify:playlist:" KEPT_RADIO)}, nullptr, &err) ==
+          status_ok);
+    CHECK(keeps_plays("spotify:track:0000000000000000000003"));
+    keeps.refuse = true;
+    CHECK(spt_keeper_pass(&from, kept, 2, &err) != status_ok);
+    CHECK(str_eq(error_text(&err),
+                 STR("spotify:playlist:" KEPT_RADIO " (remove played songs: made up: refused)")));
+    keeps.refuse = false;
+    // 1 and 2 go, 3 to 5 stay, and a radio's songs not there yet come until 5 are ahead: the seed 1, and 6
+    CHECK(spt_keeper_pass(&from, kept, 2, &err) == status_ok);
+    CHECK(str_eq(buf_str(&keeps.changes), STR("-12+16")));
+    struct spt_rec_kept_playlist got;
+    CHECK(spt_playlist_read(heap, kept[0].id, &got, nullptr, &err) == status_ok);
+    CHECK(got.has_kept_at && str_eq(got.kept_at, STR("spotify:track:0000000000000000000003")));
+    CHECK(got.has_history_after_ms && got.history_after_ms == 1'792'872'060'500 && got.has_last_kept_ms);
+    spt_rec_kept_playlist_clear(heap, &got);
+
+    // still at 3: nothing asked. At 4: 3 goes, and the play of 1 already acted on doesn't take the 1 that came back
+    const int asked = keeps.asked;
+    CHECK(spt_keeper_pass(&from, kept, 2, &err) == status_ok && keeps.asked == asked);
+    keeps.items = "34516";
+    buf_clear(&keeps.changes);
+    CHECK(keeps_plays("spotify:track:0000000000000000000004"));
+    CHECK(spt_keeper_pass(&from, kept, 1, &err) == status_ok);
+    CHECK(str_starts_with(buf_str(&keeps.changes), STR("-3")));
+
+    // a phone playing Bike, followed: kept by the history alone, which shows nothing from it
+    keeps.follows = true;
+    buf_clear(&keeps.changes);
+    CHECK(spt_keeper_pass(&from, kept, 2, &err) == status_ok && keeps.changes.len == 0);
+    CHECK(spt_playlist_read(heap, kept[1].id, &got, nullptr, &err) == status_ok);
+    CHECK(got.has_kept_at && !got.has_history_after_ms);
+    spt_rec_kept_playlist_clear(heap, &got);
+
+    buf_drop(&keeps.changes);
+}
+
 // --- The job's run
 
 #define TEST_SECRETS(ONE, EACH) ONE(credentials, "spotify-player/credentials")
 SECRETS_DECLARE(test, "spotify-player", TEST_SECRETS);
-
-STATUS static enum status sink_write(void *ctx, const int16_t *samples, size_t count, struct error *err) {
-    (void)ctx, (void)samples, (void)count, (void)err;
-    return status_ok;
-}
 
 struct job {
     struct spt_session_app *app;
@@ -665,10 +841,11 @@ static void test_job_ends_in_time(void) {
     const struct librespot_stand_in access = {.port = silent_port};
     const struct librespot_http_stand_in http = {.port = places_port};
     const struct librespot_dealer_stand_in dealer = {.port = places_port};
+    struct authclient_link *link = authclient_link_new(&(struct authclient_link_config){.self = STR("one")});
     const struct spt_session_app_config config = {.a = alloc_process(),
                                                   .device_name = STR("Home"),
                                                   .initial_volume = 1000,
-                                                  .sink = {.write = sink_write},
+                                                  .link = link,
                                                   .ap_stand_in = &access,
                                                   .http_stand_in = &http,
                                                   .dealer_stand_in = &dealer};
@@ -703,6 +880,7 @@ static void test_job_ends_in_time(void) {
     j.stop = retry_stop_new(); // given to it again as ix ends: it starts nothing, and returns
     job_run(&j);
     retry_stop_free(j.stop);
+    authclient_link_free(link);
     secrets_for_test(); // its save closed
 }
 
@@ -727,7 +905,8 @@ int main(void) {
     last_resumed();
     test_history_goes_on();
     CHECK(plays_there() == 9);
-    test_deleted();
+    test_deleted(); // it brings the outside files again: before the screen is another
+    test_keeper();
 
     pc_off(&pcs[1]);
     spt_line_set((struct lang_line){});

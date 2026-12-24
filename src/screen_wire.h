@@ -11,6 +11,10 @@
 // The session's port for the shared screen.
 #define SPT_SCREEN_PORT 1706
 
+// The calls to the session's holder (screen_serve.h says what each is).
+#define SPT_SCREEN_KIND "spotify-player.screen"
+#define SPT_SCREEN_SAY_KIND "spotify-player.screen-say"
+
 // A PC playing the session's audio, as the cast server knows it: its host name, its name, and
 // whether it is muted.
 #define SPT_PC_FIELDS(X)                                                                                               \
@@ -40,6 +44,20 @@ DECL_RECORD(spt_session_playback, SPT_SESSION_PLAYBACK_FIELDS);
     X(opt(raw), playback, "playback", .flags = DECL_DEFAULT)                                                           \
     X(list(record(spt_problem)), problems, "problems", .flags = DECL_DEFAULT)
 DECL_RECORD(spt_from_session, SPT_FROM_SESSION_FIELDS);
+
+// From a PC to the session: this PC takes control, or what the screen shows now (from the PC in control). The PC is
+// the one the link proves; pc says it too, as the Rust's did. Following Spotify is a call of its own
+// (session_app.h's SPT_SESSION_FOLLOW_KIND).
+#define SPT_TO_SESSION_TAKE_FIELDS(X) X(string, pc, "pc")
+DECL_RECORD(spt_to_session_take_of, SPT_TO_SESSION_TAKE_FIELDS);
+#define SPT_TO_SESSION_SCREEN_FIELDS(X)                                                                                \
+    X(string, pc, "pc")                                                                                                \
+    X(raw, screen, "screen")
+DECL_RECORD(spt_to_session_screen_of, SPT_TO_SESSION_SCREEN_FIELDS);
+#define SPT_TO_SESSION_FIELDS(X)                                                                                       \
+    X(opt(record(spt_to_session_take_of)), take, "take")                                                               \
+    X(opt(record(spt_to_session_screen_of)), screen, "screen")
+DECL_RECORD(spt_to_session, SPT_TO_SESSION_FIELDS);
 
 // From a PC to the session, each a line ending in a newline, appended to out: this PC takes
 // control; what the screen shows now (screen_json, from the PC in control); follow Spotify instead

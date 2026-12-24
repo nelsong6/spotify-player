@@ -13,6 +13,8 @@
 #include "yyjson.h"
 
 DECL_DESCRIBE(spt_radio_ids, SPT_RADIO_IDS_FIELDS);
+DECL_DESCRIBE(spt_relay_ask, SPT_RELAY_ASK_FIELDS);
+DECL_DESCRIBE(spt_relay_head, SPT_RELAY_HEAD_FIELDS);
 
 // The secret spt reads (ix/secrets' declaration, secrets/declare.h).
 #define SPT_SECRETS(ONE, EACH) ONE(relay_key, "spotify-player/relay-key")

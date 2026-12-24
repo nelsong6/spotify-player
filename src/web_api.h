@@ -93,6 +93,10 @@ STATUS enum status spt_web_search(struct spt_web *w, str query, struct spt_searc
 // its size, then up to 5 at random offsets until one is a track.
 STATUS enum status spt_web_random_playlist_track(struct spt_web *w, str playlist_id, struct spt_track *out,
                                                  struct error *err);
+// The same over any way to GET an endpoint of the Web API (the session's own, as it goes on after the end).
+typedef enum status spt_web_get_fn(void *ctx, str endpoint, struct buf *out, struct error *err);
+STATUS enum status spt_random_playlist_track(struct allocator *a, spt_web_get_fn *get, void *ctx, str playlist_id,
+                                             struct spt_track *out, struct error *err);
 // A radio's tracks, from its seed's URI: the session's radio, each track asked for alone (a
 // development-mode app is refused the batch endpoint), those that fail left out, and a track seed
 // first.

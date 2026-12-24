@@ -4,6 +4,9 @@
 DECL_DESCRIBE(spt_pc, SPT_PC_FIELDS);
 DECL_DESCRIBE(spt_session_playback, SPT_SESSION_PLAYBACK_FIELDS);
 DECL_DESCRIBE(spt_from_session, SPT_FROM_SESSION_FIELDS);
+DECL_DESCRIBE(spt_to_session_take_of, SPT_TO_SESSION_TAKE_FIELDS);
+DECL_DESCRIBE(spt_to_session_screen_of, SPT_TO_SESSION_SCREEN_FIELDS);
+DECL_DESCRIBE(spt_to_session, SPT_TO_SESSION_FIELDS);
 
 // ToSession is snake_case and externally tagged: {"take":{"pc":...}}, {"screen":{...}}, "follow".
 void spt_to_session_take(struct buf *out, str pc) {

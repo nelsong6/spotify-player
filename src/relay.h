@@ -16,6 +16,23 @@
 // The session's port for the relay.
 #define SPT_RELAY_PORT 1707
 
+// The call: its body a spt_relay_ask, its answer a spt_relay_head as a line of JSON, then the body's bytes.
+#define SPT_RELAY_KIND "spotify-player.relay"
+
+// A request: the method, the path from the relay's root ("/v1/me/", "/spt/resume"), and the JSON body, if any.
+#define SPT_RELAY_ASK_FIELDS(X)                                                                                        \
+    X(string, method, "method")                                                                                        \
+    X(string, path, "path")                                                                                            \
+    X(opt(raw), json, "json")
+DECL_RECORD(spt_relay_ask, SPT_RELAY_ASK_FIELDS);
+
+// What an answer starts with: its status ("404 Not Found"), and the Retry-After Spotify gave, in seconds.
+#define SPT_RELAY_HEAD_FIELDS(X)                                                                                       \
+    X(i64, status, "status")                                                                                           \
+    X(string, status_line, "status_line")                                                                              \
+    X(opt(i64), retry_after, "retry_after")
+DECL_RECORD(spt_relay_head, SPT_RELAY_HEAD_FIELDS);
+
 struct spt_relay {
     struct allocator *a;
     struct netclient_client *http;

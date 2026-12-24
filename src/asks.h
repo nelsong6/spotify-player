@@ -1,4 +1,4 @@
-// The play history's and the last session's database, asked (gen/history/calls.proto) over spotify-player's line
+// spotify-player's database (the play history, the last session, the shared screen, the kept playlists' marks), asked (gen/history/calls.proto) over spotify-player's line
 // (spotify_player.h's spt_line_set): from any PC, on any thread but the house's own. Each waits for its answer; stop,
 // which may be nullptr, ends that at once, as a failure.
 #ifndef SPT_ASKS_H
@@ -18,6 +18,33 @@ STATUS enum status spt_last_session_record_start(const struct spt_last_start *st
                                                  struct error *err);
 STATUS enum status spt_last_session_record_place(const struct spt_last_place *place, struct retry_stop *stop,
                                                  struct error *err);
+STATUS enum status spt_last_session_record_radio(const struct spt_saved_radio *radio, struct retry_stop *stop,
+                                                 struct error *err);
+STATUS enum status spt_last_session_record_mode(enum spt_continue_mode mode, struct retry_stop *stop, struct error *err);
+
+// The last session as it changes, whichever PC changes it: told as there is a newer one to take, on a thread of its own,
+// which takes nothing itself. Until spt_last_session_follow_end, after which told isn't called; not on that thread.
+struct spt_last_follow;
+STATUS enum status spt_last_session_follow(void (*told)(void *ctx), void *ctx, struct spt_last_follow **out,
+                                           struct error *err);
+// The newest it was told of, as spt_last_session_read gives it: asked for when that was taken already, or f is nullptr.
+STATUS enum status spt_last_session_take(struct spt_last_follow *f, struct allocator *a, struct spt_rec_last_session *out,
+                                         bool *found, struct retry_stop *stop, struct error *err);
+void spt_last_session_follow_end(struct spt_last_follow *f); // nullptr does nothing
+
+// The shared screen as it was last kept, appended: nothing when none was.
+STATUS enum status spt_screen_read(struct buf *screen_json, struct retry_stop *stop, struct error *err);
+STATUS enum status spt_screen_record(str screen_json, struct retry_stop *stop, struct error *err);
+
+// How far a kept playlist is kept, from a, for lang_clear; empty when it never was.
+STATUS enum status spt_playlist_read(struct allocator *a, str id, struct spt_rec_kept_playlist *out,
+                                     struct retry_stop *stop, struct error *err);
+STATUS enum status spt_playlist_record(str id, const struct spt_rec_kept_playlist *kept, struct retry_stop *stop,
+                                       struct error *err);
+
+// The PC the backend has given the session to, appended: nothing when none has it. For a PC that has no copy of the
+// backend's (src/cast.c).
+STATUS enum status spt_where_plays_ask(struct buf *pc, struct retry_stop *stop, struct error *err);
 // The play as it is now, a new one when key is empty: key is then the one it was given.
 STATUS enum status spt_play_keep(struct buf *key, const struct spt_rec_play *play, struct retry_stop *stop,
                                  struct error *err);

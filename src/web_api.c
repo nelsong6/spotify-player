@@ -65,11 +65,12 @@ STATUS enum status spt_web_get(struct spt_web *w, str endpoint, struct buf *out,
     return spt_web_call(w, STR("GET"), endpoint, nullptr, out, err);
 }
 
-// A JSON answer: GETs endpoint and parses it. The caller frees *doc.
-STATUS static enum status web_get_json(struct spt_web *w, str endpoint, yyjson_doc **doc, struct error *err) {
+// A JSON answer: gets endpoint and parses it. The caller frees *doc.
+STATUS static enum status web_json_of(struct allocator *a, spt_web_get_fn *get, void *ctx, str endpoint,
+                                      yyjson_doc **doc, struct error *err) {
     struct buf body;
-    buf_init(&body, w->a);
-    enum status result = spt_web_get(w, endpoint, &body, err);
+    buf_init(&body, a);
+    enum status result = get(ctx, endpoint, &body, err);
     if (result == status_ok) {
         yyjson_read_err why;
         *doc = yyjson_read_opts(body.ptr, body.len, 0, nullptr, &why);
@@ -80,6 +81,14 @@ STATUS static enum status web_get_json(struct spt_web *w, str endpoint, yyjson_d
     }
     buf_drop(&body);
     return result;
+}
+
+STATUS static enum status web_get_on(void *ctx, str endpoint, struct buf *out, struct error *err) {
+    return spt_web_get(ctx, endpoint, out, err);
+}
+
+STATUS static enum status web_get_json(struct spt_web *w, str endpoint, yyjson_doc **doc, struct error *err) {
+    return web_json_of(w->a, web_get_on, w, endpoint, doc, err);
 }
 
 // endpoint, then its query's next part.
@@ -658,12 +667,17 @@ static uint64_t web_random_below(uint64_t n) {
 
 STATUS enum status spt_web_random_playlist_track(struct spt_web *w, str playlist_id, struct spt_track *out,
                                                  struct error *err) {
+    return spt_random_playlist_track(w->a, web_get_on, w, playlist_id, out, err);
+}
+
+STATUS enum status spt_random_playlist_track(struct allocator *a, spt_web_get_fn *get, void *ctx, str playlist_id,
+                                             struct spt_track *out, struct error *err) {
     *out = (struct spt_track){0};
     struct buf endpoint;
-    buf_init(&endpoint, w->a);
+    buf_init(&endpoint, a);
     web_endpoint(&endpoint, "playlists/", playlist_id, "/items?limit=1&offset=0");
     yyjson_doc *doc = nullptr;
-    enum status result = web_get_json(w, buf_str(&endpoint), &doc, err);
+    enum status result = web_json_of(a, get, ctx, buf_str(&endpoint), &doc, err);
     uint64_t total = 0;
     if (result == status_ok) {
         yyjson_val *t = yyjson_obj_get(yyjson_doc_get_root(doc), "total");
@@ -680,12 +694,12 @@ STATUS enum status spt_web_random_playlist_track(struct spt_web *w, str playlist
         buf_clear(&endpoint);
         web_endpoint(&endpoint, "playlists/", playlist_id, "/items?limit=1&offset=");
         buf_format(&endpoint, "%llu", (unsigned long long)web_random_below(total));
-        result = web_get_json(w, buf_str(&endpoint), &doc, err);
+        result = web_json_of(a, get, ctx, buf_str(&endpoint), &doc, err);
         if (result != status_ok) break;
         size_t at = 0, max = 0;
         yyjson_val *item = nullptr;
         yyjson_arr_foreach(yyjson_obj_get(yyjson_doc_get_root(doc), "items"), at, max, item) {
-            if (!found && spt_track_from_item(item, out, w->a)) found = true;
+            if (!found && spt_track_from_item(item, out, a)) found = true;
         }
         yyjson_doc_free(doc);
     }

@@ -142,16 +142,23 @@ void spt_session_sync(struct spt_session_state *s) {
     s->seen_ns = ns;
 }
 
+void spt_radio_id(struct buf *uri, struct buf *kind, str seed_uri, str seed_name, struct allocator *a) {
+    buf_init(uri, a);
+    buf_format(uri, "radio:%.*s", (int)seed_uri.len, seed_uri.ptr);
+    buf_init(kind, a);
+    buf_format(kind, "%.*s Radio", (int)seed_name.len, seed_name.ptr);
+}
+
 // Whether the radio's tracks are the URIs, in order.
-static bool radio_is(const struct spt_saved_radio *radio, const struct spt_saved_session *session) {
-    if (radio->tracks.len != session->uris.len) return false;
+bool spt_saved_radio_is(const struct spt_saved_radio *radio, const struct buf *uris, size_t count) {
+    if (radio->tracks.len != count) return false;
     struct buf uri;
     buf_init(&uri, alloc_heap());
     bool same = true;
     for (size_t i = 0; i < radio->tracks.len && same; i++) {
         buf_clear(&uri);
         spt_id_uri(&uri, spt_id_track, buf_str(&radio->tracks.items[i].id.id));
-        same = str_eq(buf_str(&uri), buf_str(&session->uris.items[i]));
+        same = str_eq(buf_str(&uri), buf_str(&uris[i]));
     }
     buf_drop(&uri);
     return same;
@@ -181,7 +188,7 @@ void spt_session_record_start(struct spt_session_state *s, const struct spt_play
         spt_context_id_uri(&s->session.context_uri.value, &playback->context);
     }
     if (had_radio) {
-        if (radio_is(&radio, &s->session)) {
+        if (spt_saved_radio_is(&radio, s->session.uris.items, s->session.uris.len)) {
             s->session.radio.some = true;
             s->session.radio.value = radio;
         } else {

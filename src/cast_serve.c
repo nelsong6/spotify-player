@@ -1,0 +1,426 @@
+// The home cast's server on the session's PC (SES-1020's P13): snapserver's pipe stream, its stream server and its
+// tcp-control's client list, as spt-session's image ran them (snapserver.conf: pcm 44.1 kHz/16/2, buffer 600 ms,
+// send_to_muted), done over the PCs' link. See cast_serve.h.
+#include "cast_serve.h"
+
+#include "cast_os.h"
+#include "cast_wire.h"
+#include "platform/thread.h"
+#include "utils.h"
+
+#include <retry.h>
+#include <string.h>
+
+// A PC's name, as the link proves it, at most this long.
+#define SERVE_PC_MAX ((size_t)64)
+// How long a PC's stream waits for the next chunk before it looks whether the PC is still there.
+#define SERVE_LOOK_MS ((uint64_t)1000)
+
+struct serve_chunk {
+    int64_t timestamp;
+    int16_t pcm[SPT_CAST_CHUNK_FRAMES * LIBRESPOT_NUM_CHANNELS];
+};
+
+struct serve_pc {
+    bool used;
+    char name[SERVE_PC_MAX];
+    size_t len;
+    bool muted;
+    uint64_t call;       // which of its calls is the one served now: an older one ends
+    bool settings_due;   // another PC muted or unmuted it: its stream says so
+};
+
+struct spt_cast_server {
+    struct spt_cast_server_config config;
+    struct platform_mutex lock;
+    struct retry_ready *ready; // told at each chunk, each change of a PC's, and live and ending
+    struct retry_stop *stop;   // the pacing's pause, ended as the server ends
+    bool live;
+    bool ending;
+    uint64_t calls; // the calls taken so far, numbering them
+
+    // The chunks, the next to be stamped at published % SPT_CAST_RING.
+    struct serve_chunk ring[SPT_CAST_RING];
+    uint64_t published;
+    // The chunk being filled from the players' writes, and the server time its first frame plays at.
+    int16_t filling[SPT_CAST_CHUNK_FRAMES * LIBRESPOT_NUM_CHANNELS];
+    size_t filled; // samples
+    int64_t stream_us;
+    bool stream_started;
+
+    struct serve_pc pcs[SPT_CAST_PCS_MAX];
+};
+
+static int64_t serve_now(void) { return spt_cast_now_us(); }
+
+// --- The PCs playing it, told
+
+struct serve_heard {
+    char names[SPT_CAST_PCS_MAX][SERVE_PC_MAX];
+    struct spt_cast_pc pcs[SPT_CAST_PCS_MAX];
+    size_t count;
+};
+
+// With the lock held: who plays it now, copied so it is told once the lock is let go.
+static void serve_heard_copy(struct spt_cast_server *s, struct serve_heard *h) {
+    h->count = 0;
+    for (size_t i = 0; i < SPT_CAST_PCS_MAX; i++) {
+        const struct serve_pc *p = &s->pcs[i];
+        if (!p->used) continue;
+        memcpy(h->names[h->count], p->name, p->len);
+        h->pcs[h->count] = (struct spt_cast_pc){.name = {h->names[h->count], p->len}, .muted = p->muted};
+        h->count++;
+    }
+}
+
+static void serve_heard_tell(struct spt_cast_server *s, const struct serve_heard *h) {
+    str aloud[SPT_CAST_PCS_MAX];
+    size_t count = 0;
+    for (size_t i = 0; i < h->count; i++) {
+        if (!h->pcs[i].muted) aloud[count++] = h->pcs[i].name;
+    }
+    if (s->config.pcs != nullptr) s->config.pcs(s->config.ctx, h->pcs, h->count);
+    if (s->config.heard != nullptr) s->config.heard(s->config.ctx, aloud, count);
+}
+
+static struct serve_pc *serve_pc_find(struct spt_cast_server *s, str name) {
+    for (size_t i = 0; i < SPT_CAST_PCS_MAX; i++) {
+        struct serve_pc *p = &s->pcs[i];
+        if (p->used && str_eq((str){p->name, p->len}, name)) return p;
+    }
+    return nullptr;
+}
+
+// --- The sink: the players' PCM, chunked, stamped and paced
+
+static void serve_sink_start(void *ctx) { (void)ctx; }
+
+// A player paused or stopped: what is half a chunk goes out as it is (the PCs play silence after it), and the
+// next start stamps from the time it starts.
+static void serve_sink_stop(void *ctx) {
+    struct spt_cast_server *s = ctx;
+    platform_mutex_lock(&s->lock);
+    s->stream_started = false;
+    s->filled = 0;
+    platform_mutex_unlock(&s->lock);
+}
+
+// With the lock held: the chunk filled is stamped and kept for the PCs.
+static void serve_publish(struct spt_cast_server *s) {
+    struct serve_chunk *c = &s->ring[s->published % SPT_CAST_RING];
+    c->timestamp = s->stream_us;
+    memcpy(c->pcm, s->filling, sizeof c->pcm);
+    s->published++;
+    s->stream_us += SPT_CAST_CHUNK_MS * 1000;
+    s->filled = 0;
+    retry_ready_tell(s->ready);
+}
+
+// Takes the samples into chunks, and returns once what it was given is due to play: snapserver read its pipe at
+// the stream's pace, so the player's writes wait here as they waited on the pipe. Nothing is allocated.
+STATUS static enum status serve_sink_write(void *ctx, const int16_t *samples, size_t count, struct error *err) {
+    struct spt_cast_server *s = ctx;
+    const size_t chunk = SPT_CAST_CHUNK_FRAMES * LIBRESPOT_NUM_CHANNELS;
+    platform_mutex_lock(&s->lock);
+    if (s->ending) {
+        platform_mutex_unlock(&s->lock);
+        error_set(err, "the cast has ended");
+        return status_failed;
+    }
+    const int64_t now = serve_now();
+    if (!s->stream_started || s->stream_us < now) {
+        // the stream starts now, or fell behind (a load that took long): it carries on from now
+        s->stream_us = now;
+        s->stream_started = true;
+    }
+    for (size_t i = 0; i < count;) {
+        size_t take = chunk - s->filled;
+        if (take > count - i) take = count - i;
+        memcpy(&s->filling[s->filled], &samples[i], take * sizeof(int16_t));
+        s->filled += take;
+        i += take;
+        if (s->filled == chunk) serve_publish(s);
+    }
+    const int64_t ahead_us = s->stream_us - serve_now();
+    platform_mutex_unlock(&s->lock);
+    if (ahead_us > SPT_CAST_CHUNK_MS * 1000) {
+        // ahead of the clock by more than a chunk: wait until it isn't
+        if (!retry_pause(s->stop, (uint64_t)((ahead_us / 1000) - SPT_CAST_CHUNK_MS))) {
+            error_set(err, "the cast has ended");
+            return status_failed;
+        }
+    }
+    return status_ok;
+}
+
+struct librespot_sink spt_cast_server_sink(struct spt_cast_server *s) {
+    return (struct librespot_sink){
+        .ctx = s, .start = serve_sink_start, .stop = serve_sink_stop, .write = serve_sink_write};
+}
+
+// --- The calls
+
+// What a PC's stream waits for.
+struct serve_wait {
+    struct spt_cast_server *s;
+    const struct authclient_link_asked *q;
+    struct serve_pc *pc;
+    uint64_t call;
+    uint64_t next; // the next chunk it sends
+};
+
+// With the lock held: whether the stream has something to do.
+static bool serve_due_locked(const struct serve_wait *w) {
+    const struct spt_cast_server *s = w->s;
+    return s->ending || !s->live || w->pc->call != w->call || w->pc->settings_due || w->next < s->published;
+}
+
+static bool serve_due(void *ctx) {
+    struct serve_wait *w = ctx;
+    platform_mutex_lock(&w->s->lock);
+    const bool due = serve_due_locked(w);
+    platform_mutex_unlock(&w->s->lock);
+    return due || authclient_link_gone(w->q);
+}
+
+static void serve_settings(struct buf *out, bool muted) {
+    const struct spt_cast_settings settings = {
+        .buffer_ms = SPT_CAST_BUFFER_MS, .latency = 0, .muted = muted, .volume = 100};
+    spt_cast_say_settings(out, &settings, serve_now());
+}
+
+// A PC's stream: its hello and client info read, the settings and codec header sent, then each chunk as it is
+// stamped, until the PC goes, calls again, or the session stops running here.
+STATUS static enum status serve_cast(void *ctx, const struct authclient_link_asked *q, struct error *err) {
+    struct spt_cast_server *s = ctx;
+    if (q->from.len == 0 || q->from.len > SERVE_PC_MAX) {
+        error_set(err, "the cast takes a PC by its name");
+        return status_failed;
+    }
+    // the hello, then the client info with this PC's own muting (cast.c's hello)
+    bool muted = false;
+    struct spt_cast_said said;
+    buf_init(&said.id, s->config.a);
+    str body = q->body;
+    bool hello = false;
+    enum status read = status_ok;
+    while (read == status_ok && body.len > 0) {
+        struct spt_cast_header h;
+        str message_body;
+        size_t used = 0;
+        if (!spt_cast_split(body, &h, &message_body, &used)) {
+            error_set(err, "the cast's hello is cut short");
+            read = status_failed;
+            break;
+        }
+        read = spt_cast_client_said(str_slice(body, 0, used), &said, err);
+        if (read == status_ok && h.kind == SPT_CAST_HELLO) hello = true;
+        if (read == status_ok && h.kind == SPT_CAST_CLIENT_INFO) muted = said.muted;
+        body = str_slice(body, used, body.len - used);
+    }
+    buf_drop(&said.id);
+    if (read != status_ok) return status_failed;
+    if (!hello) {
+        error_set(err, "the cast takes a hello first");
+        return status_failed;
+    }
+
+    struct serve_heard heard;
+    platform_mutex_lock(&s->lock);
+    if (!s->live || s->ending) {
+        platform_mutex_unlock(&s->lock);
+        error_set(err, SPT_CAST_NOT_HERE);
+        return status_failed;
+    }
+    struct serve_pc *pc = serve_pc_find(s, q->from);
+    for (size_t i = 0; pc == nullptr && i < SPT_CAST_PCS_MAX; i++) {
+        if (!s->pcs[i].used) pc = &s->pcs[i];
+    }
+    if (pc == nullptr) {
+        platform_mutex_unlock(&s->lock);
+        error_set(err, "the cast serves %zu PCs at most", SPT_CAST_PCS_MAX);
+        return status_failed;
+    }
+    pc->used = true;
+    memcpy(pc->name, q->from.ptr, q->from.len);
+    pc->len = q->from.len;
+    pc->muted = muted;
+    pc->settings_due = false;
+    pc->call = ++s->calls;
+    struct serve_wait w = {.s = s, .q = q, .pc = pc, .call = pc->call, .next = s->published};
+    serve_heard_copy(s, &heard);
+    platform_mutex_unlock(&s->lock);
+    serve_heard_tell(s, &heard);
+    spt_log(spt_log_info, "The cast plays on %.*s%s", (int)q->from.len, q->from.ptr, muted ? " (muted)" : "");
+
+    // A frame's room, made once: a chunk's message is never longer.
+    struct buf frame;
+    buf_init(&frame, s->config.a);
+    buf_reserve(&frame, SPT_CAST_HEADER_SIZE + 12U + sizeof(s->filling));
+    serve_settings(&frame, muted);
+    bool going = authclient_link_part(q, buf_str(&frame));
+    buf_clear(&frame);
+    spt_cast_say_codec_header(&frame, (struct spt_cast_format){.rate = LIBRESPOT_SAMPLE_RATE,
+                                                           .channels = LIBRESPOT_NUM_CHANNELS, .bits = 16},
+                          serve_now());
+    going = going && authclient_link_part(q, buf_str(&frame));
+    while (going) {
+        struct error waited = {0};
+        (void)retry_ready_wait(s->ready, STR("the cast's next chunk"), SERVE_LOOK_MS, nullptr, serve_due, &w, &waited);
+        buf_clear(&frame);
+        platform_mutex_lock(&s->lock);
+        if (s->ending || !s->live || pc->call != w.call) {
+            platform_mutex_unlock(&s->lock);
+            break;
+        }
+        if (pc->settings_due) {
+            pc->settings_due = false;
+            serve_settings(&frame, pc->muted);
+        } else if (w.next < s->published) {
+            if (s->published - w.next > SPT_CAST_RING) w.next = s->published - SPT_CAST_RING;
+            const struct serve_chunk *c = &s->ring[w.next % SPT_CAST_RING];
+            spt_cast_say_chunk(&frame, c->timestamp, (str){(const char *)c->pcm, sizeof c->pcm}, serve_now());
+            w.next++;
+        }
+        platform_mutex_unlock(&s->lock);
+        if (frame.len > 0) going = authclient_link_part(q, buf_str(&frame));
+        going = going && !authclient_link_gone(q);
+    }
+    buf_drop(&frame);
+
+    platform_mutex_lock(&s->lock);
+    bool changed = false;
+    if (pc->call == w.call) {
+        // still this PC's call: it plays it no more
+        *pc = (struct serve_pc){0};
+        changed = true;
+    }
+    serve_heard_copy(s, &heard);
+    platform_mutex_unlock(&s->lock);
+    retry_ready_tell(s->ready);
+    if (changed) {
+        serve_heard_tell(s, &heard);
+        spt_log(spt_log_info, "The cast no longer plays on %.*s", (int)q->from.len, q->from.ptr);
+    }
+    return status_ok;
+}
+
+// One time request, answered as snapserver does: when it came, and this PC's clock as it answers.
+STATUS static enum status serve_time(void *ctx, const struct authclient_link_asked *q, struct error *err) {
+    struct spt_cast_server *s = ctx;
+    const int64_t received = serve_now();
+    struct spt_cast_said said;
+    buf_init(&said.id, s->config.a);
+    enum status read = spt_cast_client_said(q->body, &said, err);
+    buf_drop(&said.id);
+    if (read != status_ok) return status_failed;
+    if (said.header.kind != SPT_CAST_TIME) {
+        error_set(err, "the cast's time takes a time request");
+        return status_failed;
+    }
+    struct buf out;
+    buf_init(&out, s->config.a);
+    spt_cast_time_answer(&out, &said.header, received, serve_now());
+    (void)authclient_link_part(q, buf_str(&out));
+    buf_drop(&out);
+    return status_ok;
+}
+
+// A PC's muting, as it chose it.
+STATUS static enum status serve_info(void *ctx, const struct authclient_link_asked *q, struct error *err) {
+    struct spt_cast_server *s = ctx;
+    struct spt_cast_said said;
+    buf_init(&said.id, s->config.a);
+    enum status read = spt_cast_client_said(q->body, &said, err);
+    buf_drop(&said.id);
+    if (read != status_ok) return status_failed;
+    if (said.header.kind != SPT_CAST_CLIENT_INFO) {
+        error_set(err, "the cast's client info takes a client info");
+        return status_failed;
+    }
+    struct serve_heard heard;
+    platform_mutex_lock(&s->lock);
+    struct serve_pc *pc = serve_pc_find(s, q->from);
+    const bool changed = pc != nullptr && pc->muted != said.muted;
+    if (changed) pc->muted = said.muted;
+    serve_heard_copy(s, &heard);
+    platform_mutex_unlock(&s->lock);
+    if (pc == nullptr) {
+        error_set(err, "%.*s isn't playing the session", (int)q->from.len, q->from.ptr);
+        return status_failed;
+    }
+    if (changed) serve_heard_tell(s, &heard);
+    return status_ok;
+}
+
+bool spt_cast_server_mute(struct spt_cast_server *s, str pc, bool muted) {
+    struct serve_heard heard;
+    platform_mutex_lock(&s->lock);
+    struct serve_pc *p = serve_pc_find(s, pc);
+    bool changed = false;
+    if (p != nullptr) {
+        changed = p->muted != muted;
+        p->muted = muted;
+        p->settings_due = true;
+    }
+    serve_heard_copy(s, &heard);
+    platform_mutex_unlock(&s->lock);
+    retry_ready_tell(s->ready);
+    if (changed) serve_heard_tell(s, &heard);
+    return p != nullptr;
+}
+
+// --- Its life
+
+STATUS enum status spt_cast_server_start(const struct spt_cast_server_config *config, struct spt_cast_server **out,
+                                         struct error *err) {
+    if (config->link == nullptr) {
+        error_set(err, "the cast is served over the PCs' link, and there is none");
+        return status_failed;
+    }
+    struct spt_cast_server *s = alloc_c_malloc(config->a, sizeof *s, ALLOC_SITE);
+    memset(s, 0, sizeof *s);
+    s->config = *config;
+    platform_mutex_init(&s->lock);
+    s->ready = retry_ready_new_on(config->a);
+    s->stop = retry_stop_new();
+    authclient_link_answer(config->link, STR(SPT_CAST_KIND), serve_cast, s);
+    authclient_link_answer(config->link, STR(SPT_CAST_TIME_KIND), serve_time, s);
+    authclient_link_answer(config->link, STR(SPT_CAST_INFO_KIND), serve_info, s);
+    *out = s;
+    return status_ok;
+}
+
+void spt_cast_server_live(struct spt_cast_server *s, bool live) {
+    platform_mutex_lock(&s->lock);
+    s->live = live;
+    if (!live) {
+        s->stream_started = false;
+        s->filled = 0;
+    }
+    platform_mutex_unlock(&s->lock);
+    retry_ready_tell(s->ready);
+}
+
+void spt_cast_server_end(struct spt_cast_server *s) {
+    platform_mutex_lock(&s->lock);
+    s->ending = true;
+    platform_mutex_unlock(&s->lock);
+    retry_stop_now(s->stop);
+    retry_ready_tell(s->ready);
+    // authclient_link_answer returns once no call is in the handler it replaces
+    authclient_link_answer(s->config.link, STR(SPT_CAST_KIND), nullptr, nullptr);
+    authclient_link_answer(s->config.link, STR(SPT_CAST_TIME_KIND), nullptr, nullptr);
+    authclient_link_answer(s->config.link, STR(SPT_CAST_INFO_KIND), nullptr, nullptr);
+    retry_stop_free(s->stop);
+    retry_ready_free(s->ready);
+    platform_mutex_finish(&s->lock);
+    alloc_c_free(s->config.a, s, ALLOC_SITE);
+}
+
+bool spt_cast_server_is_live(struct spt_cast_server *s) {
+    platform_mutex_lock(&s->lock);
+    const bool live = s->live && !s->ending;
+    platform_mutex_unlock(&s->lock);
+    return live;
+}

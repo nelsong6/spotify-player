@@ -75,5 +75,9 @@ void spt_session_record_radio(struct spt_session_state *s, str uri, str kind, st
 void spt_session_cycle_continue_mode(struct spt_session_state *s);
 // Takes in the file when another instance wrote it since this one last did.
 void spt_session_sync(struct spt_session_state *s);
+// Whether the radio's tracks are the URIs of a playback of tracks, in order.
+bool spt_saved_radio_is(const struct spt_saved_radio *radio, const struct buf *uris, size_t count);
+// A radio page's name, from its seed: "radio:<uri>" and "<name> Radio" (radio_id).
+void spt_radio_id(struct buf *uri, struct buf *kind, str seed_uri, str seed_name, struct allocator *a);
 
 #endif
