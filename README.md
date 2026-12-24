@@ -1,5 +1,9 @@
 # spotify_player
 
+This branch, `serve-over-the-link`, holds the PC that plays serving the others itself over ix's link (cast, relay, shared screen), with the
+doors to spt.home.romaine.life gone. It was written for the session's lease on the log and must be rebuilt on the backend's job, which
+main has in the lease's place; it waits for the switch-over, when ix plays the music itself.
+
 ## Table of Contents
 
 - [Introduction](#introduction)
