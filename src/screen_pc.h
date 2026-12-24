@@ -12,6 +12,7 @@
 #include "platform/thread.h"
 #include "retry.h"
 #include "problem.h"
+#include "session_where.h"
 #include "screen_wire.h"
 
 // The PCs playing the session's audio.
@@ -27,6 +28,11 @@ struct spt_screen_hooks {
 
 struct spt_screen_link {
     struct allocator *a;
+    // ix's own session (spt_screen_init_own): the screen comes as the answer to a call over the PCs' link, and neither
+    // server, port nor stream is used.
+    bool own;
+    struct spt_cast_session session; // the PCs' link, and where the session runs
+    struct retry_stop *asks;         // where the follower asks for the session's PC
     struct spt_state *state;
     struct spt_client *client;
     struct spt_screen_hooks hooks;
@@ -42,6 +48,10 @@ struct spt_screen_link {
     bool settled;
     // Whether the session's screen has come since this window opened, and whether he went to another page before.
     bool heard, went;
+    struct buf holder; // the own way's: the PC last asked for the screen, the follower's to change
+    bool take_due; // and this PC took control, and the session hasn't been told yet
+    bool calling; // and the follower is in call, the screen's
+    struct authclient_link_call call;
     bool has_stream;
     struct platform_stream stream;
     struct spt_pc_list pcs;
@@ -61,6 +71,9 @@ void spt_screen_init(struct spt_screen_link *l, struct spt_state *state, struct 
 // A link to host at port, as pc (tests).
 void spt_screen_init_at(struct spt_screen_link *l, struct spt_state *state, struct spt_client *client, str host,
                         uint16_t port, str pc, struct allocator *a);
+// A link to ix's own session, as pc.
+void spt_screen_init_own(struct spt_screen_link *l, struct spt_state *state, struct spt_client *client,
+                         struct spt_cast_session session, str pc, struct allocator *a);
 // Connects in the background, reconnecting every 2 s, and sends the screen while in control.
 STATUS enum status spt_screen_start(struct spt_screen_link *l, struct error *err);
 // Stops the threads and lets go of the link.
