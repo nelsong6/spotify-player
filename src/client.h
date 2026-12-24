@@ -141,6 +141,9 @@ struct spt_client {
     struct platform_queue *queue; // struct spt_client_request *
     struct platform_thread **workers;
     size_t worker_count;
+    // Songs and albums for the queue have one worker of their own: they get there in the order they were picked.
+    struct platform_queue *to_queue; // struct spt_client_request *
+    struct platform_thread *queue_worker;
     // The requests sent that change something (a play, an add, a delete) and aren't done: an end waits for them.
     atomic_uint changing;
     struct retry_ready *changed; // told as one is done

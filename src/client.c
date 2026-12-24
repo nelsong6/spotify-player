@@ -1607,10 +1607,9 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
 
 // --- The request loop ----------------------------------------------------------------------------------
 
-static void client_work(void *arg) {
-    struct spt_client *c = arg;
+static void client_work_on(struct spt_client *c, struct platform_queue *queue) {
     struct spt_client_request *r = nullptr;
-    while (platform_queue_recv(c->queue, (void *)&r)) {
+    while (platform_queue_recv(queue, (void *)&r)) {
         struct spt_state *s = c->state;
         str action = spt_client_request_action(r);
         struct buf debug;
@@ -1655,9 +1654,25 @@ static void client_work(void *arg) {
     }
 }
 
+static void client_work(void *arg) {
+    struct spt_client *c = arg;
+    client_work_on(c, c->queue);
+}
+
+static void client_queue_work(void *arg) {
+    struct spt_client *c = arg;
+    client_work_on(c, c->to_queue);
+}
+
 STATUS enum status spt_client_start(struct spt_client *c, size_t workers, struct error *err) {
     c->queue = platform_queue_new(c->a, sizeof(struct spt_client_request *));
+    c->to_queue = platform_queue_new(c->a, sizeof(struct spt_client_request *));
     c->workers = (struct platform_thread **)alloc_c_malloc(c->a, workers * sizeof c->workers[0], ALLOC_SITE);
+    if (platform_thread_start(client_queue_work, c, 0, "spt client queue", &c->queue_worker, err) != status_ok) {
+        c->queue_worker = nullptr;
+        spt_client_stop(c);
+        return status_failed;
+    }
     for (size_t i = 0; i < workers; i++) {
         if (platform_thread_start(client_work, c, 0, "spt client", &c->workers[i], err) != status_ok) {
             spt_client_stop(c);
@@ -1683,7 +1698,9 @@ void spt_client_send(struct spt_client *c, struct spt_client_request *r) {
         spt_changes_asked(&c->state->changes, action);
     }
     if (loads) spt_loads_asked(&c->state->loads, buf_str(&key));
-    if (c->queue == nullptr || !platform_queue_send(c->queue, (void *)&owned)) {
+    const bool queues = owned->kind == spt_request_add_playable_to_queue || owned->kind == spt_request_add_album_to_queue;
+    struct platform_queue *to = queues ? c->to_queue : c->queue;
+    if (to == nullptr || !platform_queue_send(to, (void *)&owned)) {
         if (changes) {
             atomic_fetch_sub(&c->changing, 1);
             spt_changes_over(&c->state->changes, action);
@@ -1705,6 +1722,7 @@ void spt_client_stop(struct spt_client *c) {
     if (c->queue == nullptr) return;
     atomic_store(&c->stopping, true);
     platform_queue_close(c->queue);
+    platform_queue_close(c->to_queue);
     struct error late;
     if (retry_ready_wait(c->changed, STR("what was asked for last"), CLIENT_LAST_CHANGES_MS, nullptr,
                          client_changes_done, c, &late) != status_ok) {
@@ -1712,12 +1730,16 @@ void spt_client_stop(struct spt_client *c) {
     }
     spt_relay_stop(&c->relay);
     for (size_t i = 0; i < c->worker_count; i++) platform_thread_join(c->workers[i]);
+    if (c->queue_worker != nullptr) platform_thread_join(c->queue_worker);
     // the queue outlasts the follow, which sends to it (closed, it takes nothing)
     if (c->keep_follow != nullptr) spt_last_session_follow_end(c->keep_follow);
     c->keep_follow = nullptr;
     if (c->workers != nullptr) alloc_c_free(c->a, (void *)c->workers, ALLOC_SITE);
     platform_queue_unref(c->queue);
+    platform_queue_unref(c->to_queue);
     c->queue = nullptr;
+    c->to_queue = nullptr;
+    c->queue_worker = nullptr;
     c->workers = nullptr;
     c->worker_count = 0;
 }
