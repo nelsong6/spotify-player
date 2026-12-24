@@ -12,6 +12,7 @@
 #include "netclient.h"
 #include "platform/thread.h"
 #include "secrets.h"
+#include "session_where.h"
 
 // The session's port for the relay.
 #define SPT_RELAY_PORT 1707
@@ -35,6 +36,10 @@ DECL_RECORD(spt_relay_head, SPT_RELAY_HEAD_FIELDS);
 
 struct spt_relay {
     struct allocator *a;
+    // ix's own session (spt_relay_init_own): each request a call over the PCs' link, and none of the HTTP below.
+    bool own;
+    struct spt_cast_session session; // the PCs' link, and where the session runs
+    struct retry_stop *stop;         // spt_relay_stop's: ends the calls, the tries and the waits a rate limit asks for
     struct netclient_client *http;
     struct netclient_cancel *cancel; // ends its requests where they are (spt_relay_stop)
     struct buf base; // "http://<host>:1707"
@@ -59,6 +64,9 @@ void spt_relay_base_url(struct buf *out, str cast_server);
 // A relay at base (spt_relay_base_url), its key ix/secrets'. Its requests may wait 3 minutes for an
 // answer: the session holds one while Spotify has asked it to wait.
 void spt_relay_init(struct spt_relay *r, str base, struct allocator *a);
+// A relay to ix's own session (spt_cast_session_ix), or a test's: a request is a call to the PC the session is on,
+// which the link proves this PC to, so it has no address or key.
+void spt_relay_init_own(struct spt_relay *r, struct spt_cast_session session, struct allocator *a);
 void spt_relay_drop(struct spt_relay *r);
 // Gives up every request on its way and any after it, from any thread: spt is ending.
 void spt_relay_stop(struct spt_relay *r);

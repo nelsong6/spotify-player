@@ -1,6 +1,7 @@
 // The Web API calls a PC makes (client/mod.rs), through the session's relay.
 #include "web_api.h"
 
+#include "budget.h"
 #include "platform/core.h"
 #include "ui.h"
 #include "utils.h"
@@ -16,12 +17,47 @@ DECL_DESCRIBE(spt_web_device_list, SPT_WEB_DEVICE_LIST_FIELDS);
 
 #define WEB_PAGE_LIMIT ((size_t)50)
 #define WEB_MAX_PARALLEL ((size_t)4)
+// The longest a page's request, or a key's, waits out a rate limit of ix's own session.
+#define WEB_HELD_MS ((uint64_t)2 * 60 * 1000)
 
 static str web_str(yyjson_val *v) {
     return yyjson_is_str(v) ? (str){yyjson_get_str(v), yyjson_get_len(v)} : (str){0};
 }
 
 // --- Requests ----------------------------------------------------------------------------------------
+
+// A request to ix's own session, whose answer to a rate limit is a 429 with the time left (budget.h).
+STATUS static enum status web_send_own(struct spt_web *w, str method, str endpoint, str path, const str *json,
+                                       struct spt_relay_answer *out, struct error *err) {
+    // A refusal for the rate limit is waited out as it asks, and the request sent again. What changes his library or
+    // playlists waits as long as that takes; a page or a key press isn't worth more than WEB_HELD_MS, and says so.
+    const bool keeps = method.len > 0 && !str_eq(method, STR("GET")) && !str_starts_with(endpoint, STR("me/player"));
+    const uint64_t until = platform_timer_ms() + WEB_HELD_MS;
+    enum status result = status_ok;
+    for (;;) {
+        result = spt_relay_send(w->relay, method, path, json, out, err);
+        if (result != status_ok || out->status != 429) break;
+        const uint64_t seconds = spt_web_held_s(out->has_retry_after, out->retry_after_s);
+        spt_relay_answer_drop(out);
+        if (!keeps && platform_timer_ms() + seconds * 1000 > until) {
+            struct buf wait;
+            buf_init(&wait, w->a);
+            spt_ui_duration(&wait, seconds);
+            error_set(err, "Spotify's rate limit holds the session's requests: %.*s left", (int)wait.len, wait.ptr);
+            buf_drop(&wait);
+            result = status_failed;
+            break;
+        }
+        spt_log(spt_log_warn, "Spotify's rate limit holds /v1/%.*s; it is sent again in %llu s", (int)endpoint.len,
+                endpoint.ptr, (unsigned long long)seconds);
+        if (!retry_pause(w->relay->stop, seconds * 1000)) {
+            error_set(err, "stopped while Spotify's rate limit held it");
+            result = status_failed;
+            break;
+        }
+    }
+    return result;
+}
 
 STATUS enum status spt_web_call(struct spt_web *w, str method, str endpoint, const str *json, struct buf *out,
                                 struct error *err) {
@@ -31,7 +67,8 @@ STATUS enum status spt_web_call(struct spt_web *w, str method, str endpoint, con
     buf_put(&path, endpoint);
     struct spt_relay_answer answer;
     struct error why;
-    enum status result = spt_relay_send(w->relay, method, buf_str(&path), json, &answer, &why);
+    enum status result = w->relay->own ? web_send_own(w, method, endpoint, buf_str(&path), json, &answer, &why)
+                                       : spt_relay_send(w->relay, method, buf_str(&path), json, &answer, &why);
     buf_drop(&path);
     if (result != status_ok) {
         error_set(err, "http error: request: %s", why.text);
@@ -50,6 +87,13 @@ STATUS enum status spt_web_call(struct spt_web *w, str method, str endpoint, con
         // Spotify's reason, in its body's error.message ("Player command failed: Restriction violated")
         yyjson_doc *doc = yyjson_read(answer.body.ptr, answer.body.len, 0);
         str said = web_str(yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(doc), "error"), "message"));
+        if (w->relay->own) {
+            // as ix's own session passes it on: "Response status code: 403 Forbidden: Restriction violated"
+            const str body = buf_str(&answer.body), head = STR("Response status code: ");
+            said = str_starts_with(body, head) ? str_slice(body, head.len, body.len - head.len) : (str){0};
+            const size_t colon = str_find(said, STR(": "));
+            said = colon < said.len ? str_slice(said, colon + 2, said.len - colon - 2) : (str){0};
+        }
         error_set(err, "http error: status code %.*s%s%.*s", (int)answer.status_line.len, answer.status_line.ptr,
                   said.len > 0 ? ": " : "", (int)said.len, said.len > 0 ? said.ptr : "");
         yyjson_doc_free(doc);
