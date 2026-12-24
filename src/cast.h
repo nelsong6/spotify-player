@@ -35,7 +35,7 @@ enum spt_cast_output_choice : uint8_t {
 struct spt_cast {
     struct allocator *a;
     struct buf server;
-    struct buf cache_folder;
+    struct buf state_folder;
     struct buf host;
     struct buf version;
     struct spt_cast_devices devices;
@@ -66,13 +66,13 @@ struct spt_cast {
     struct platform_thread *vis_thread;
 };
 
-// The cast to configs' cast_server, keeping its choices in the cache folder. version goes to the
+// The cast to configs' cast_server, keeping its choices in spt_cli_state_folder. version goes to the
 // cast server in the hello.
 void spt_cast_init(struct spt_cast *c, const struct spt_configs *configs, str version, struct spt_cast_hooks hooks,
                    struct allocator *a);
-// The same, with every outside part named: the server, the cache folder, this PC's name and its
+// The same, with every outside part named: the server, the choices' folder, this PC's name and its
 // audio outputs (a test's).
-void spt_cast_init_at(struct spt_cast *c, str server, str cache_folder, str host, str version,
+void spt_cast_init_at(struct spt_cast *c, str server, str state_folder, str host, str version,
                       struct spt_cast_devices devices, struct spt_cast_hooks hooks, struct allocator *a);
 // Attaches to the session: connects to the cast server and plays its audio, in the background.
 STATUS enum status spt_cast_start(struct spt_cast *c, struct error *err);

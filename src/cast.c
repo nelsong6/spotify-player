@@ -2,6 +2,7 @@
 #include "cast.h"
 
 #include "cast_os.h"
+#include "cli.h"
 #include "spt_doors.h"
 #include "platform/core.h"
 #include "platform/file.h"
@@ -24,9 +25,9 @@
 #define CAST_WRITE_MS ((uint64_t)5000)
 #define CAST_CONNECT_MS ((uint64_t)5000)
 #define CAST_READ_SIZE ((size_t)65536)
-// The outputs chosen on this PC to play besides the default, in the PC's own cache folder.
+// The outputs chosen on this PC to play besides the default (spt_cli_state_folder).
 #define CAST_CHOSEN_OUTPUTS_FILE "outputs.json"
-// Whether play here is off on this PC, kept across restarts, in the PC's own cache folder.
+// Whether play here is off on this PC, kept across restarts (spt_cli_state_folder).
 #define CAST_PLAY_HERE_FILE "play_here_off.json"
 
 // Why a connection ended: what it was doing (empty for nothing to add) and the root of it.
@@ -41,17 +42,17 @@ static void cast_fail(struct cast_failure *f, const char *context) {
     buf_put(&f->context, (str){context, strlen(context)});
 }
 
-// --- The cache files ------------------------------------------------------------------------------------
+// --- The files of what was chosen ------------------------------------------------------------------------------------
 
-static void cast_cache_path(struct spt_cast *c, struct buf *out, const char *name) {
-    platform_path_join(out, buf_str(&c->cache_folder), (str){name, strlen(name)});
+static void cast_state_path(struct spt_cast *c, struct buf *out, const char *name) {
+    platform_path_join(out, buf_str(&c->state_folder), (str){name, strlen(name)});
 }
 
 // The file's JSON, or nullptr when it isn't there or won't read (logged).
 static yyjson_doc *cast_load(struct spt_cast *c, const char *name) {
     struct buf path;
     buf_init(&path, c->a);
-    cast_cache_path(c, &path, name);
+    cast_state_path(c, &path, name);
     yyjson_doc *doc = nullptr;
     if (platform_file_exists(buf_str(&path))) {
         struct buf json;
@@ -82,7 +83,7 @@ static void cast_load_muted(struct spt_cast *c) {
     } else {
         struct buf path;
         buf_init(&path, c->a);
-        cast_cache_path(c, &path, CAST_PLAY_HERE_FILE);
+        cast_state_path(c, &path, CAST_PLAY_HERE_FILE);
         spt_log(spt_log_warn, "Failed to read %.*s: expected a boolean", (int)path.len, path.ptr);
         buf_drop(&path);
     }
@@ -105,7 +106,7 @@ static void cast_load_chosen(struct spt_cast *c) {
     } else {
         struct buf path;
         buf_init(&path, c->a);
-        cast_cache_path(c, &path, CAST_CHOSEN_OUTPUTS_FILE);
+        cast_state_path(c, &path, CAST_CHOSEN_OUTPUTS_FILE);
         spt_log(spt_log_warn, "Failed to read %.*s: expected a sequence of strings", (int)path.len, path.ptr);
         buf_drop(&path);
     }
@@ -115,7 +116,7 @@ static void cast_load_chosen(struct spt_cast *c) {
 static void cast_save(struct spt_cast *c, const char *name, str json) {
     struct buf path;
     buf_init(&path, c->a);
-    cast_cache_path(c, &path, name);
+    cast_state_path(c, &path, name);
     struct error err = {0};
     if (platform_file_write(buf_str(&path), json, &err) != status_ok) {
         spt_log(spt_log_warn, "Failed to save %.*s: %s", (int)path.len, path.ptr, err.text);
@@ -142,13 +143,13 @@ static void cast_save_chosen(struct spt_cast *c) {
 
 // --- Setting up and ending ------------------------------------------------------------------------------
 
-void spt_cast_init_at(struct spt_cast *c, str server, str cache_folder, str host, str version,
+void spt_cast_init_at(struct spt_cast *c, str server, str state_folder, str host, str version,
                       struct spt_cast_devices devices, struct spt_cast_hooks hooks, struct allocator *a) {
     *c = (struct spt_cast){.a = a, .devices = devices, .hooks = hooks};
     buf_init(&c->server, a);
     buf_put(&c->server, server);
-    buf_init(&c->cache_folder, a);
-    buf_put(&c->cache_folder, cache_folder);
+    buf_init(&c->state_folder, a);
+    buf_put(&c->state_folder, state_folder);
     buf_init(&c->host, a);
     buf_put(&c->host, host);
     buf_init(&c->version, a);
@@ -186,13 +187,25 @@ void spt_cast_init_at(struct spt_cast *c, str server, str cache_folder, str host
     platform_buf_list_init(&c->outputs.chosen, a);
 }
 
+// The folder of what was chosen, made here.
+static void cast_state_folder(struct buf *out, str cache) {
+    struct error err = {0};
+    if (spt_cli_state_folder(out, cache, &err) != status_ok || platform_dir_create_all(buf_str(out), &err) != status_ok) {
+        spt_log(spt_log_warn, "Failed to make the folder of what was chosen on this PC: %s", err.text);
+    }
+}
+
 void spt_cast_init(struct spt_cast *c, const struct spt_configs *configs, str version, struct spt_cast_hooks hooks,
                    struct allocator *a) {
     struct buf host;
     buf_init(&host, a);
     platform_hostname(&host);
-    spt_cast_init_at(c, configs->app.cast_server, buf_str(&configs->cache_folder), buf_str(&host), version,
+    struct buf state;
+    buf_init(&state, a);
+    cast_state_folder(&state, buf_str(&configs->cache_folder));
+    spt_cast_init_at(c, configs->app.cast_server, buf_str(&state), buf_str(&host), version,
                      spt_cast_os_devices(a), hooks, a);
+    buf_drop(&state);
     buf_drop(&host);
 }
 
@@ -259,7 +272,7 @@ void spt_cast_drop(struct spt_cast *c) {
     retry_ready_free(c->stopped);
     platform_mutex_finish(&c->stop_lock);
     buf_drop(&c->server);
-    buf_drop(&c->cache_folder);
+    buf_drop(&c->state_folder);
     buf_drop(&c->host);
     buf_drop(&c->version);
 }

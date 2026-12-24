@@ -204,6 +204,9 @@ void spt_cli_line_drop(struct spt_cli_line *line);
 
 // The default cache folder, under the home folder.
 STATUS enum status spt_cli_default_cache_folder(struct buf *out, struct error *err);
+// Where what was chosen on this PC is kept, with cache as the cache folder: ix's own place for such on Linux
+// (ix.md 7.1), which no cleaner empties. On Windows, and with a cache folder of its own (-C), cache itself.
+STATUS enum status spt_cli_state_folder(struct buf *out, str cache, struct error *err);
 
 // What a subcommand prints and its exit code.
 struct spt_cli_output {

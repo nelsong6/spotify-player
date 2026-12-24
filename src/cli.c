@@ -211,6 +211,21 @@ STATUS enum status spt_cli_default_cache_folder(struct buf *out, struct error *e
     return cli_home_folder(out, ".cache/spotify-player", err);
 }
 
+STATUS enum status spt_cli_state_folder(struct buf *out, str cache, struct error *err) {
+#ifndef _WIN32
+    struct buf own;
+    buf_init(&own, out->a);
+    enum status st = spt_cli_default_cache_folder(&own, err);
+    bool usual = st == status_ok && str_eq(buf_str(&own), cache);
+    buf_drop(&own);
+    if (st != status_ok) return st;
+    if (usual) return cli_home_folder(out, ".local/state/ix/spotify-player", err);
+#endif
+    (void)err;
+    buf_put(out, cache);
+    return status_ok;
+}
+
 // clap's error for the id_or_name or content_id group, none of whose flags was given.
 static void cli_group_missing(struct spt_cli_line *line, const char *group) {
     line->exit = true;
