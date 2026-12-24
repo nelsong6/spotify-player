@@ -9,6 +9,10 @@
 //   the rest only where ix has none, and again, nothing; a number that would be ix's own takes nothing more in;
 // - the first PC off, as a power cut leaves it: the second resumes the last session where it was, marks the play left
 //   playing cut_off, and numbers on;
+// - the last session followed: another PC's change is told of, and taken; the shared screen kept;
+// - the next radio once the playback ran out (radio_next.c), what Spotify says made up: none when the mode is Stop or
+//   something plays; else seeded by a song of the playlist, or by the song that ended, recorded and loaded; and a
+//   PC's window that takes it in from the record, its page moved on from the radio before;
 // - the kept playlists (keeper.c), what Spotify says made up: what was played leaves one, and a radio's is refilled;
 // - a play deleted from the app, asked first, and every play of a song;
 // - the job's run, with nobody listening where Spotify would be: each ends within the second it has.
@@ -20,6 +24,7 @@
 #include "history.h"
 #include "keeper.h"
 #include "platform.h"
+#include "radio_next.h"
 #include "session_app.h"
 #include "spotify_player.h"
 
@@ -601,6 +606,211 @@ struct followed {
     enum spt_continue_mode want;
 };
 
+static void followed_told(void *ctx) {
+    retry_ready_tell(((struct followed *)ctx)->news);
+}
+
+// What a window takes as it is told: until it has the mode wanted.
+static bool followed_shows(void *ctx) {
+    const struct followed *w = ctx;
+    struct spt_rec_last_session is;
+    bool found = false;
+    struct error err;
+    CHECK(spt_last_session_take(w->f, heap, &is, &found, nullptr, &err) == status_ok && found);
+    const bool shows = spt_last_continue_mode(is.continue_mode) == w->want;
+    spt_rec_last_session_clear(heap, &is);
+    return shows;
+}
+
+// Another PC sets what plays once the playback runs out, and this one's window is told.
+static void test_followed(void) {
+    struct error err;
+    struct followed w = {.news = retry_ready_new(), .want = spt_continue_song_radio};
+    CHECK(spt_last_session_follow(followed_told, &w, &w.f, &err) == status_ok);
+    CHECK(retry_ready_wait(w.news, STR("the last session"), 10000, nullptr, followed_shows, &w, &err) == status_ok);
+    w.want = spt_continue_stop;
+    CHECK(spt_last_session_record_mode(spt_continue_stop, nullptr, &err) == status_ok);
+    CHECK(retry_ready_wait(w.news, STR("the mode set"), 10000, nullptr, followed_shows, &w, &err) == status_ok);
+    CHECK(spt_last_session_record_mode(spt_continue_song_radio, nullptr, &err) == status_ok); // as it was
+    spt_last_session_follow_end(w.f);
+    retry_ready_free(w.news);
+}
+
+static void test_screen_kept(void) {
+    struct error err;
+    struct buf screen;
+    buf_init(&screen, heap);
+    CHECK(spt_screen_read(&screen, nullptr, &err) == status_ok);
+    CHECK(str_eq(buf_str(&screen), STR("{\"page\":\"made up\"}"))); // spt-session's, as a release's files brought it
+    buf_clear(&screen);
+    CHECK(spt_screen_record(STR("{\"made\":\"up\"}"), nullptr, &err) == status_ok);
+    CHECK(spt_screen_read(&screen, nullptr, &err) == status_ok);
+    CHECK(str_eq(buf_str(&screen), STR("{\"made\":\"up\"}")));
+    // no backend gives anything out here: no PC has the session, and it is no failure
+    buf_clear(&screen);
+    CHECK(spt_where_plays_ask(&screen, nullptr, &err) == status_ok && screen.len == 0);
+    buf_drop(&screen);
+}
+
+// --- The next radio
+
+static struct {
+    enum spt_next_now now;
+    int loads, asked;
+    bool no_radio;
+    struct buf loaded; // the tracks' last characters, in order
+} next;
+
+static enum spt_next_now next_now(void *ctx) {
+    (void)ctx;
+    return next.now;
+}
+
+STATUS static enum status next_web(void *ctx, str endpoint, struct buf *out, struct error *err) {
+    (void)ctx, (void)err;
+    next.asked++;
+    CHECK(str_starts_with(endpoint, STR("playlists/37i9dQZF1DXcBWIGoYBM5M/items?limit=1&offset=")));
+    buf_put(out, STR("{\"total\":7,\"items\":[{\"added_at\":\"2026-12-20T10:00:00Z\",\"track\":{\"type\":\"track\","
+                     "\"id\":\"0000000000000000000001\",\"name\":\"Song 1\",\"duration_ms\":1000,\"explicit\":false,"
+                     "\"artists\":[{\"id\":\"0000000000000000000009\",\"name\":\"Ola\"}],"
+                     "\"album\":{\"id\":\"0000000000000000000008\",\"name\":\"Rain\",\"artists\":[]}}}]}"));
+    return status_ok;
+}
+
+// Song n by its id's last character; the fourth is the first one's other release, and the fifth has no details.
+STATUS static enum status next_song(void *ctx, const struct librespot_spotify_uri *track, struct buf *out,
+                                    struct error *err) {
+    (void)ctx;
+    const unsigned n = track->id[15];
+    if (n == 5) {
+        error_set(err, "made up: no such song");
+        return status_failed;
+    }
+    buf_format(out,
+               "{\"type\":\"track\",\"id\":\"000000000000000000000%u\",\"name\":\"Song %u\",\"duration_ms\":1000,"
+               "\"explicit\":true,\"artists\":[{\"id\":\"0000000000000000000009\",\"name\":\"Ola\"}],"
+               "\"album\":{\"id\":\"0000000000000000000008\",\"name\":\"Rain\",\"album_type\":\"single\","
+               "\"release_date\":\"2020-01-02\",\"artists\":[{\"id\":\"0000000000000000000009\","
+               "\"name\":\"Ola\"}]}}",
+               n, n == 4 ? 1 : n);
+    return status_ok;
+}
+
+STATUS static enum status next_ids(void *ctx, str seed_uri, struct buf *out, struct error *err) {
+    (void)ctx, (void)seed_uri;
+    if (next.no_radio) {
+        error_set(err, "made up: no station");
+        return status_failed;
+    }
+    buf_put(out, STR("[\"0000000000000000000002\",\"0000000000000000000001\",\"0000000000000000000004\","
+                     "\"0000000000000000000005\",\"0000000000000000000003\"]"));
+    return status_ok;
+}
+
+STATUS static enum status next_load(void *ctx, const struct librespot_load_request *load, struct error *err) {
+    (void)ctx, (void)err;
+    next.loads++;
+    CHECK(load->is_tracks && load->start_playing && load->seek_to == 0);
+    buf_clear(&next.loaded);
+    for (size_t i = 0; i < load->track_count; i++) {
+        CHECK(load->tracks[i].len == 36 && str_starts_with(load->tracks[i], STR("spotify:track:")));
+        buf_put_byte(&next.loaded, load->tracks[i].ptr[load->tracks[i].len - 1]);
+    }
+    return status_ok;
+}
+
+STATUS static enum status kept_read(void *ctx, struct spt_saved_session *out, bool *found, struct allocator *a,
+                                    struct error *err) {
+    (void)ctx;
+    struct spt_rec_last_session got;
+    CHECK(spt_last_session_read(heap, &got, found, nullptr, err) == status_ok);
+    spt_last_session_saved(&got, out, a);
+    spt_rec_last_session_clear(heap, &got);
+    return status_ok;
+}
+
+static bool page_shows(struct spt_state *s, const char *uri) {
+    const struct spt_page *page = spt_ui_current_page(&s->ui);
+    return page->context.some && page->context.value.context_page_type.browsing &&
+           page->context.value.context_page_type.id.tracks.some &&
+           str_eq(buf_str(&page->context.value.context_page_type.id.tracks.value.uri), str_from(uri));
+}
+
+// With the last session as it is, whatever it is.
+static void test_next_radio(void) {
+    struct error err;
+    buf_init(&next.loaded, heap);
+    const struct spt_next_from from = {.a = heap, .now = next_now, .web = next_web, .song = next_song,
+                                       .radio = next_ids, .load = next_load};
+    const str three = STR("spotify:track:0000000000000000000003"), playlist = STR("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M");
+    CHECK(spt_last_session_record_start(&(struct spt_last_start){.context_uri = playlist}, nullptr, &err) ==
+          status_ok);
+
+    // something plays: nothing to do. Stop: nothing either.
+    next.now = spt_next_playing;
+    CHECK(spt_next_radio(&from, three, &err) == status_ok && next.loads == 0);
+    next.now = spt_next_silent;
+    CHECK(spt_last_session_record_mode(spt_continue_stop, nullptr, &err) == status_ok);
+    CHECK(spt_next_radio(&from, three, &err) == status_ok && next.loads == 0 && next.asked == 0);
+
+    // Playlist radio: a random song of the playlist it played, first and without its other release.
+    CHECK(spt_last_session_record_mode(spt_continue_playlist_radio, nullptr, &err) == status_ok);
+    CHECK(spt_next_radio(&from, three, &err) == status_ok);
+    CHECK(next.loads == 1 && next.asked == 2 && str_eq(buf_str(&next.loaded), STR("123")));
+    struct spt_rec_last_session got;
+    bool found = false;
+    CHECK(spt_last_session_read(heap, &got, &found, nullptr, &err) == status_ok && found);
+    CHECK(!got.has_context_uri && got.uris.len == 3 && got.radio != nullptr && got.radio->tracks.len == 3);
+    CHECK(str_eq(got.radio->uri, STR("radio:spotify:track:0000000000000000000001")));
+    CHECK(str_eq(got.radio->kind, STR("Song 1 Radio")) && str_eq(got.radio->source_playlist, playlist));
+    CHECK(got.radio->tracks.items[1].explicit && str_eq(got.radio->tracks.items[1].album->typ, STR("single")));
+    spt_rec_last_session_clear(heap, &got);
+
+    // A window opened now starts on its page, with its tracks.
+    struct spt_configs configs;
+    CHECK(spt_configs_load(&configs, nullptr, STR("spt-next-test-not-there"), heap, &err) == status_ok);
+    struct spt_state state;
+    spt_state_init(&state, &configs, heap);
+    struct spt_client client = {.a = heap, .state = &state, .keep.read = kept_read};
+    CHECK(spt_client_take_session(&client, true, &err) == status_ok);
+    CHECK(page_shows(&state, "radio:spotify:track:0000000000000000000001"));
+    CHECK(state.session.session.radio.value.tracks.len == 3 &&
+          state.session.session.radio.value.tracks.items[1].album.value.typ.value == spt_album_type_single);
+
+    // Song radio: the song that ended; the playlist it all came from is kept. The window moves on to its page.
+    CHECK(spt_last_session_record_mode(spt_continue_song_radio, nullptr, &err) == status_ok);
+    CHECK(spt_next_radio(&from, three, &err) == status_ok);
+    CHECK(next.loads == 2 && next.asked == 2 && str_eq(buf_str(&next.loaded), STR("3214")));
+    CHECK(spt_client_take_session(&client, false, &err) == status_ok);
+    CHECK(page_shows(&state, "radio:spotify:track:0000000000000000000003") && state.ui.screen.history.len == 2);
+    CHECK(state.session.session.continue_mode == spt_continue_song_radio);
+    CHECK(str_eq(buf_str(&state.session.session.radio.value.source_playlist.value), playlist));
+
+    // No station: it fails, saying why, and the record stays.
+    next.no_radio = true;
+    CHECK(spt_next_radio(&from, three, &err) != status_ok && str_eq(error_text(&err), STR("made up: no station")));
+    CHECK(next.loads == 2);
+
+    // A radio page a PC made is kept when the playback is its tracks, and only then.
+    struct spt_saved_radio *radio = &state.session.session.radio.value;
+    buf_clear(&radio->kind);
+    buf_put(&radio->kind, STR("Renamed Radio"));
+    CHECK(spt_last_session_record_radio(radio, nullptr, &err) == status_ok);
+    CHECK(spt_client_take_session(&client, false, &err) == status_ok);
+    CHECK(str_eq(buf_str(&state.session.session.radio.value.kind), STR("Renamed Radio")));
+    CHECK(spt_last_session_record_start(&(struct spt_last_start){.context_uri = playlist}, nullptr, &err) ==
+          status_ok);
+    CHECK(spt_last_session_record_radio(&state.session.session.radio.value, nullptr, &err) == status_ok);
+    CHECK(spt_client_take_session(&client, false, &err) == status_ok);
+    CHECK(!state.session.session.radio.some && str_eq(buf_str(&state.session.session.context_uri.value), playlist));
+
+    spt_state_drop(&state);
+    spt_configs_drop(&configs);
+    buf_drop(&next.loaded);
+}
+
+// --- The stored credentials, and the pause when nobody plays it aloud
+
 // --- The kept playlists (keeper.c): Spotify's answers made up, its requests that change something kept
 
 #define KEPT_RADIO "0000000000000000000009"
@@ -619,17 +829,6 @@ static void keeps_songs(struct buf *out, const char *digits, const char *before,
         buf_format(out, "%s%s\"spotify:track:000000000000000000000%c\"%s", i == 0 ? "" : ",", before, digits[i],
                    after);
     }
-}
-
-// A song of the playlist a radio is refilled from.
-STATUS static enum status keeps_one(void *ctx, str endpoint, struct buf *out, struct error *err) {
-    (void)ctx, (void)err;
-    CHECK(str_starts_with(endpoint, STR("playlists/37i9dQZF1DXcBWIGoYBM5M/items?limit=1&offset=")));
-    buf_put(out, STR("{\"total\":7,\"items\":[{\"added_at\":\"2026-12-20T10:00:00Z\",\"track\":{\"type\":\"track\","
-                     "\"id\":\"0000000000000000000001\",\"name\":\"Song 1\",\"duration_ms\":1000,\"explicit\":false,"
-                     "\"artists\":[{\"id\":\"0000000000000000000009\",\"name\":\"Ola\"}],"
-                     "\"album\":{\"id\":\"0000000000000000000008\",\"name\":\"Rain\",\"artists\":[]}}}]}"));
-    return status_ok;
 }
 
 STATUS static enum status keeps_web(void *ctx, str method, str endpoint, bool has_body, str body, struct buf *out,
@@ -660,7 +859,7 @@ STATUS static enum status keeps_web(void *ctx, str method, str endpoint, bool ha
                          "\"2026-10-24T20:02:00Z\",\"context\":null}]}"));
         return status_ok;
     }
-    if (str_starts_with(endpoint, STR("playlists/" KEPT_FROM "/"))) return keeps_one(nullptr, endpoint, out, err);
+    if (str_starts_with(endpoint, STR("playlists/" KEPT_FROM "/"))) return next_web(nullptr, endpoint, out, err);
     buf_put(out, STR("{\"items\":["));
     keeps_songs(out, keeps.items, "{\"item\":{\"uri\":", "}}");
     buf_put(out, STR("]}"));
@@ -906,6 +1105,9 @@ int main(void) {
     test_history_goes_on();
     CHECK(plays_there() == 9);
     test_deleted(); // it brings the outside files again: before the screen is another
+    test_followed();
+    test_screen_kept();
+    test_next_radio();
     test_keeper();
 
     pc_off(&pcs[1]);
