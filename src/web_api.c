@@ -1,6 +1,7 @@
 // The Web API calls a PC makes (client/mod.rs), through the session's relay.
 #include "web_api.h"
 
+#include "budget.h"
 #include "platform/core.h"
 #include "ui.h"
 #include "utils.h"
@@ -16,6 +17,8 @@ DECL_DESCRIBE(spt_web_device_list, SPT_WEB_DEVICE_LIST_FIELDS);
 
 #define WEB_PAGE_LIMIT ((size_t)50)
 #define WEB_MAX_PARALLEL ((size_t)4)
+// The longest a page's request, or a key's, waits out a rate limit.
+#define WEB_HELD_MS ((uint64_t)2 * 60 * 1000)
 
 static str web_str(yyjson_val *v) {
     return yyjson_is_str(v) ? (str){yyjson_get_str(v), yyjson_get_len(v)} : (str){0};
@@ -31,28 +34,46 @@ STATUS enum status spt_web_call(struct spt_web *w, str method, str endpoint, con
     buf_put(&path, endpoint);
     struct spt_relay_answer answer;
     struct error why;
-    enum status result = spt_relay_send(w->relay, method, buf_str(&path), json, &answer, &why);
+    // A refusal for the rate limit is waited out as it asks, and the request sent again. What changes his library or
+    // playlists waits as long as that takes; a page or a key press isn't worth more than WEB_HELD_MS, and says so.
+    const bool keeps = method.len > 0 && !str_eq(method, STR("GET")) && !str_starts_with(endpoint, STR("me/player"));
+    const uint64_t until = platform_timer_ms() + WEB_HELD_MS;
+    enum status result = status_ok;
+    for (;;) {
+        result = spt_relay_send(w->relay, method, buf_str(&path), json, &answer, &why);
+        if (result != status_ok || answer.status != 429) break;
+        const uint64_t seconds = spt_web_held_s(answer.has_retry_after, answer.retry_after_s);
+        spt_relay_answer_drop(&answer);
+        if (!keeps && platform_timer_ms() + seconds * 1000 > until) {
+            struct buf wait;
+            buf_init(&wait, w->a);
+            spt_ui_duration(&wait, seconds);
+            error_set(&why, "Spotify's rate limit holds the session's requests: %.*s left", (int)wait.len, wait.ptr);
+            buf_drop(&wait);
+            result = status_failed;
+            break;
+        }
+        spt_log(spt_log_warn, "Spotify's rate limit holds /v1/%.*s; it is sent again in %llu s", (int)endpoint.len,
+                endpoint.ptr, (unsigned long long)seconds);
+        if (!retry_pause(w->relay->stop, seconds * 1000)) {
+            error_set(&why, "stopped while Spotify's rate limit held it");
+            result = status_failed;
+            break;
+        }
+    }
     buf_drop(&path);
     if (result != status_ok) {
         error_set(err, "http error: request: %s", why.text);
         return status_failed;
     }
     if (answer.status < 200 || answer.status > 299) {
-        if (answer.status == 429 && answer.has_retry_after) { // the session sends nothing until then
-            struct buf wait;
-            buf_init(&wait, w->a);
-            spt_ui_duration(&wait, answer.retry_after_s);
-            error_set(err, "http error: status code 429 Too Many Requests: %.*s left", (int)wait.len, wait.ptr);
-            buf_drop(&wait);
-            spt_relay_answer_drop(&answer);
-            return status_failed;
-        }
-        // Spotify's reason, in its body's error.message ("Player command failed: Restriction violated")
-        yyjson_doc *doc = yyjson_read(answer.body.ptr, answer.body.len, 0);
-        str said = web_str(yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(doc), "error"), "message"));
+        // Spotify's reason, as the session passes it on: "Response status code: 403 Forbidden: Restriction violated"
+        const str body = buf_str(&answer.body), head = STR("Response status code: ");
+        str said = str_starts_with(body, head) ? str_slice(body, head.len, body.len - head.len) : (str){0};
+        const size_t colon = str_find(said, STR(": "));
+        said = colon < said.len ? str_slice(said, colon + 2, said.len - colon - 2) : (str){0};
         error_set(err, "http error: status code %.*s%s%.*s", (int)answer.status_line.len, answer.status_line.ptr,
                   said.len > 0 ? ": " : "", (int)said.len, said.len > 0 ? said.ptr : "");
-        yyjson_doc_free(doc);
         spt_relay_answer_drop(&answer);
         return status_failed;
     }
@@ -65,11 +86,12 @@ STATUS enum status spt_web_get(struct spt_web *w, str endpoint, struct buf *out,
     return spt_web_call(w, STR("GET"), endpoint, nullptr, out, err);
 }
 
-// A JSON answer: GETs endpoint and parses it. The caller frees *doc.
-STATUS static enum status web_get_json(struct spt_web *w, str endpoint, yyjson_doc **doc, struct error *err) {
+// A JSON answer: gets endpoint and parses it. The caller frees *doc.
+STATUS static enum status web_json_of(struct allocator *a, spt_web_get_fn *get, void *ctx, str endpoint,
+                                      yyjson_doc **doc, struct error *err) {
     struct buf body;
-    buf_init(&body, w->a);
-    enum status result = spt_web_get(w, endpoint, &body, err);
+    buf_init(&body, a);
+    enum status result = get(ctx, endpoint, &body, err);
     if (result == status_ok) {
         yyjson_read_err why;
         *doc = yyjson_read_opts(body.ptr, body.len, 0, nullptr, &why);
@@ -80,6 +102,14 @@ STATUS static enum status web_get_json(struct spt_web *w, str endpoint, yyjson_d
     }
     buf_drop(&body);
     return result;
+}
+
+STATUS static enum status web_get_on(void *ctx, str endpoint, struct buf *out, struct error *err) {
+    return spt_web_get(ctx, endpoint, out, err);
+}
+
+STATUS static enum status web_get_json(struct spt_web *w, str endpoint, yyjson_doc **doc, struct error *err) {
+    return web_json_of(w->a, web_get_on, w, endpoint, doc, err);
 }
 
 // endpoint, then its query's next part.
@@ -658,12 +688,17 @@ static uint64_t web_random_below(uint64_t n) {
 
 STATUS enum status spt_web_random_playlist_track(struct spt_web *w, str playlist_id, struct spt_track *out,
                                                  struct error *err) {
+    return spt_random_playlist_track(w->a, web_get_on, w, playlist_id, out, err);
+}
+
+STATUS enum status spt_random_playlist_track(struct allocator *a, spt_web_get_fn *get, void *ctx, str playlist_id,
+                                             struct spt_track *out, struct error *err) {
     *out = (struct spt_track){0};
     struct buf endpoint;
-    buf_init(&endpoint, w->a);
+    buf_init(&endpoint, a);
     web_endpoint(&endpoint, "playlists/", playlist_id, "/items?limit=1&offset=0");
     yyjson_doc *doc = nullptr;
-    enum status result = web_get_json(w, buf_str(&endpoint), &doc, err);
+    enum status result = web_json_of(a, get, ctx, buf_str(&endpoint), &doc, err);
     uint64_t total = 0;
     if (result == status_ok) {
         yyjson_val *t = yyjson_obj_get(yyjson_doc_get_root(doc), "total");
@@ -680,12 +715,12 @@ STATUS enum status spt_web_random_playlist_track(struct spt_web *w, str playlist
         buf_clear(&endpoint);
         web_endpoint(&endpoint, "playlists/", playlist_id, "/items?limit=1&offset=");
         buf_format(&endpoint, "%llu", (unsigned long long)web_random_below(total));
-        result = web_get_json(w, buf_str(&endpoint), &doc, err);
+        result = web_json_of(a, get, ctx, buf_str(&endpoint), &doc, err);
         if (result != status_ok) break;
         size_t at = 0, max = 0;
         yyjson_val *item = nullptr;
         yyjson_arr_foreach(yyjson_obj_get(yyjson_doc_get_root(doc), "items"), at, max, item) {
-            if (!found && spt_track_from_item(item, out, w->a)) found = true;
+            if (!found && spt_track_from_item(item, out, a)) found = true;
         }
         yyjson_doc_free(doc);
     }

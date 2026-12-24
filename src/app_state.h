@@ -39,8 +39,8 @@ struct spt_state {
     bool screen_came; // the session's screen has been shown here
 };
 
-// A PC's state: the UI, an empty player, the library from the cache folder, and the session file
-// configs name. configs outlives it.
+// A PC's state: the UI, an empty player, the library from the cache folder, and nothing of the session yet. configs
+// outlives it.
 void spt_state_init(struct spt_state *s, const struct spt_configs *configs, struct allocator *a);
 void spt_state_drop(struct spt_state *s);
 

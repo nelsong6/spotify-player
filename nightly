@@ -1,4 +1,2 @@
 # The tests that run at night, not in every build: the slow ones, and whole apps run through.
-world_test
-# pcs_test: the plays brought in once, and a PC that dies with a song playing. Up to 44 fsyncs one after another.
-pcs_test
+pages_test

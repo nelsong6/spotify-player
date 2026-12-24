@@ -106,12 +106,7 @@ static int run_app(struct spt_run_hooks hooks, const struct spt_configs *configs
     if (!run_claim_here(hooks, w, &lock)) return 1;
     struct error err;
     struct spt_app app;
-    if (places != nullptr && places->relay.len > 0) {
-        spt_app_init_at(&app, configs, places->relay, alloc_heap());
-    } else {
-        spt_app_init(&app, configs, alloc_heap());
-    }
-    if (places != nullptr) app.screen_port = places->screen;
+    spt_app_init(&app, configs, alloc_heap());
     str path = places != nullptr ? places->save : STR("");
     if (spt_app_save(&app, path, run_restores(w, path), &err) != status_ok) {
         spt_log(spt_log_error, "Failed to open the save: %s", err.text);

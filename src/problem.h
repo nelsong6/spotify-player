@@ -67,6 +67,15 @@ uint64_t spt_problems_version(void);
 // Drops the list, as the program ends.
 void spt_problems_finish(void);
 
+// The session's own list, on the PC holding it: its problems go to every PC over the shared screen. told is called
+// after each change, on the thread that made it (nullptr: no more); the list goes as the session stops here.
+void spt_session_problem_set(enum spt_problem_kind kind, str text);
+void spt_session_problem_wait(enum spt_problem_kind kind, str text, uint64_t duration_ms);
+void spt_session_problem_clear(enum spt_problem_kind kind);
+void spt_session_problems_current(struct spt_problems *out, struct allocator *a);
+void spt_session_problems_watch(void (*told)(void *ctx), void *ctx);
+void spt_session_problems_finish(void);
+
 // The time now, in milliseconds since the Unix epoch, as the problems keep it.
 int64_t spt_problem_now_ms(void);
 

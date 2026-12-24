@@ -1,4 +1,5 @@
-// spotify-player's database (backend plan 5.8's records): the radio's play history and its last session, kept by ix's
+// spotify-player's database (backend plan 5.8's records): the radio's play history, its last session, the screen
+// every window shares and how far the kept playlists are, kept by ix's
 // backend on the PCs that hold its databases. Opened as ix starts, as the kb's is (ix/kb's kb_database.h); every PC asks
 // it by spotify-player's named calls alone (spotify_player.h's spt_line_set).
 #ifndef SPT_DATABASE_H

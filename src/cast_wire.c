@@ -309,3 +309,120 @@ void spt_cast_client_info(struct buf *out, bool muted, int64_t now) {
     wire_json_frame(out, SPT_CAST_CLIENT_INFO, now, buf_str(&json));
     buf_drop(&json);
 }
+
+// --- The server's side (SES-1020's P13): what snapserver sent, now sent by the session over the PCs' link ----------
+
+void spt_cast_say_settings(struct buf *out, const struct spt_cast_settings *s, int64_t now) {
+    struct buf json;
+    buf_init(&json, out->a);
+    struct decl_json_writer w;
+    decl_json_writer_init(&w, &json, decl_json_compact);
+    decl_json_object_begin(&w);
+    decl_json_key(&w, STR("bufferMs"));
+    decl_json_i64(&w, s->buffer_ms);
+    decl_json_key(&w, STR("latency"));
+    decl_json_i64(&w, s->latency);
+    decl_json_key(&w, STR("muted"));
+    decl_json_bool(&w, s->muted);
+    decl_json_key(&w, STR("volume"));
+    decl_json_i64(&w, s->volume);
+    decl_json_object_end(&w);
+    wire_json_frame(out, SPT_CAST_SERVER_SETTINGS, now, buf_str(&json));
+    buf_drop(&json);
+}
+
+// snapserver's pcm codec header: "pcm", then a 44-byte RIFF WAVE header with no data.
+void spt_cast_say_codec_header(struct buf *out, struct spt_cast_format f, int64_t now) {
+    struct buf body;
+    buf_init(&body, out->a);
+    wire_put_u32(&body, 3);
+    buf_put(&body, STR("pcm"));
+    wire_put_u32(&body, 44);
+    const uint32_t frame_bytes = (uint32_t)f.channels * (uint32_t)(f.bits / 8U);
+    buf_put(&body, STR("RIFF"));
+    wire_put_u32(&body, 36);
+    buf_put(&body, STR("WAVEfmt "));
+    wire_put_u32(&body, 16);
+    wire_put_u16(&body, 1); // PCM
+    wire_put_u16(&body, f.channels);
+    wire_put_u32(&body, f.rate);
+    wire_put_u32(&body, f.rate * frame_bytes);
+    wire_put_u16(&body, (uint16_t)frame_bytes);
+    wire_put_u16(&body, f.bits);
+    buf_put(&body, STR("data"));
+    wire_put_u32(&body, 0);
+    spt_cast_frame(out, SPT_CAST_CODEC_HEADER, 0, now, buf_str(&body));
+    buf_drop(&body);
+}
+
+void spt_cast_say_chunk(struct buf *out, int64_t timestamp, str pcm, int64_t now) {
+    if (pcm.len > UINT32_MAX - 12U) fault("cast: a chunk is too long");
+    int32_t sec = 0, usec = 0;
+    wire_split(timestamp, &sec, &usec);
+    struct spt_cast_header h = {.kind = SPT_CAST_WIRE_CHUNK, .sent = now, .size = (uint32_t)pcm.len + 12U};
+    spt_cast_header_write(&h, out);
+    wire_put_u32(out, (uint32_t)sec);
+    wire_put_u32(out, (uint32_t)usec);
+    wire_put_u32(out, (uint32_t)pcm.len);
+    buf_put(out, pcm);
+}
+
+void spt_cast_time_answer(struct buf *out, const struct spt_cast_header *request, int64_t received, int64_t now) {
+    int32_t sec = 0, usec = 0;
+    wire_split(received - request->sent, &sec, &usec);
+    struct spt_cast_header h = {
+        .kind = SPT_CAST_TIME, .refers_to = request->id, .sent = now, .received = received, .size = 8};
+    spt_cast_header_write(&h, out);
+    wire_put_u32(out, (uint32_t)sec);
+    wire_put_u32(out, (uint32_t)usec);
+}
+
+// The two fields the server reads of what a client says: its hello's ID, and its client info's muting.
+#define SPT_CAST_HELLO_SAID_FIELDS(X) X(string, id, "ID")
+DECL_RECORD(spt_cast_hello_said, SPT_CAST_HELLO_SAID_FIELDS);
+DECL_DESCRIBE(spt_cast_hello_said, SPT_CAST_HELLO_SAID_FIELDS);
+#define SPT_CAST_INFO_SAID_FIELDS(X) X(bool, muted, "muted")
+DECL_RECORD(spt_cast_info_said, SPT_CAST_INFO_SAID_FIELDS);
+DECL_DESCRIBE(spt_cast_info_said, SPT_CAST_INFO_SAID_FIELDS);
+
+enum status spt_cast_client_said(str bytes, struct spt_cast_said *out, struct error *err) {
+    out->header = (struct spt_cast_header){};
+    out->muted = false;
+    buf_clear(&out->id);
+    struct spt_cast_header h;
+    str body;
+    size_t used = 0;
+    if (!spt_cast_split(bytes, &h, &body, &used) || used != bytes.len) {
+        error_set(err, "not one whole Snapcast message");
+        return status_failed;
+    }
+    out->header = h;
+    struct wire_cursor c = {.buf = body};
+    switch (h.kind) {
+    case SPT_CAST_HELLO: {
+        str json;
+        if (wire_sized(&c, &json, err) != status_ok) return status_failed;
+        struct spt_cast_hello_said hello = {};
+        if (decl_json_read(&spt_cast_hello_said_decl, json, &hello, out->id.a, err) != status_ok) return status_failed;
+        buf_clear(&out->id);
+        buf_put(&out->id, buf_str(&hello.id));
+        decl_drop(&spt_cast_hello_said_decl, &hello);
+        if (out->id.len == 0) {
+            error_set(err, "the hello names no ID");
+            return status_failed;
+        }
+        return status_ok;
+    }
+    case SPT_CAST_CLIENT_INFO: {
+        str json;
+        if (wire_sized(&c, &json, err) != status_ok) return status_failed;
+        struct spt_cast_info_said info = {};
+        if (decl_json_read(&spt_cast_info_said_decl, json, &info, out->id.a, err) != status_ok) return status_failed;
+        out->muted = info.muted;
+        decl_drop(&spt_cast_info_said_decl, &info);
+        return status_ok;
+    }
+    case SPT_CAST_TIME: return status_ok;
+    default: error_set(err, "a client sends no message of type %u", (unsigned)h.kind); return status_failed;
+    }
+}

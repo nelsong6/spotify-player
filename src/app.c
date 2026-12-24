@@ -50,12 +50,6 @@ void spt_app_init(struct spt_app *app, const struct spt_configs *configs, struct
     app_events(app);
 }
 
-void spt_app_init_at(struct spt_app *app, const struct spt_configs *configs, str base, struct allocator *a) {
-    app_init(app, configs, a);
-    spt_client_init_at(&app->client, &app->state, base, a);
-    app_events(app);
-}
-
 // The events still queued, given back.
 static void app_drain(struct spt_app *app) {
     struct tui_event ev;
@@ -93,7 +87,7 @@ STATUS enum status spt_app_start(struct spt_app *app, struct error *err) {
     // a PC shows the library's copy on disk and loads each part when its page opens (the watcher)
     struct spt_client_request r = {.kind = spt_request_get_current_user};
     spt_client_send(&app->client, &r);
-    // The session file may be on the NAS, so a worker reads it: the screen is drawn without it.
+    // A worker reads the session file: the screen is drawn without it.
     r = (struct spt_client_request){.kind = spt_request_show_saved_radio};
     spt_client_send(&app->client, &r);
     struct error why;
@@ -116,7 +110,6 @@ STATUS enum status spt_app_attach(struct spt_app *app, struct error *err) {
         return status_failed;
     }
     spt_screen_init(&app->screen, &app->state, &app->client, app->a);
-    if (app->screen_port != 0) app->screen.port = app->screen_port;
     app->has_screen = true;
     app->events.screen = &app->screen;
     if (spt_screen_start(&app->screen, &why) != status_ok) {
