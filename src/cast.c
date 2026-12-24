@@ -187,30 +187,11 @@ void spt_cast_init_at(struct spt_cast *c, str server, str state_folder, str host
     platform_buf_list_init(&c->outputs.chosen, a);
 }
 
-// The folder of what was chosen, made here; what the cache folder had of it is taken once, and stays there too.
-static void cast_state_folder(struct buf *out, str cache, struct allocator *a) {
+// The folder of what was chosen, made here.
+static void cast_state_folder(struct buf *out, str cache) {
     struct error err = {0};
     if (spt_cli_state_folder(out, cache, &err) != status_ok || platform_dir_create_all(buf_str(out), &err) != status_ok) {
         spt_log(spt_log_warn, "Failed to make the folder of what was chosen on this PC: %s", err.text);
-        return;
-    }
-    if (str_eq(buf_str(out), cache)) return;
-    static const char *const names[] = {CAST_PLAY_HERE_FILE, CAST_CHOSEN_OUTPUTS_FILE};
-    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
-        struct buf from, to, json;
-        buf_init(&from, a);
-        buf_init(&to, a);
-        buf_init(&json, a);
-        platform_path_join(&from, cache, str_from(names[i]));
-        platform_path_join(&to, buf_str(out), str_from(names[i]));
-        if (!platform_file_exists(buf_str(&to)) && platform_file_exists(buf_str(&from)) &&
-            (platform_file_read(buf_str(&from), &json, &err) != status_ok ||
-             platform_file_replace(buf_str(&to), buf_str(&json), &err) != status_ok)) {
-            spt_log(spt_log_warn, "Failed to take over %.*s: %s", (int)from.len, from.ptr, err.text);
-        }
-        buf_drop(&json);
-        buf_drop(&to);
-        buf_drop(&from);
     }
 }
 
@@ -221,7 +202,7 @@ void spt_cast_init(struct spt_cast *c, const struct spt_configs *configs, str ve
     platform_hostname(&host);
     struct buf state;
     buf_init(&state, a);
-    cast_state_folder(&state, buf_str(&configs->cache_folder), a);
+    cast_state_folder(&state, buf_str(&configs->cache_folder));
     spt_cast_init_at(c, configs->app.cast_server, buf_str(&state), buf_str(&host), version,
                      spt_cast_os_devices(a), hooks, a);
     buf_drop(&state);
