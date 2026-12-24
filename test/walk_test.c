@@ -4,6 +4,7 @@
 #include "check.h"
 #include "client.h"
 #include "events.h"
+#include "platform/core.h"
 #include "platform/system.h"
 #include "problem.h"
 #include "relay.h"

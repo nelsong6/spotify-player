@@ -1,2 +1,1 @@
 # The tests that run at night, not in every build: the slow ones, and whole apps run through.
-world_test
