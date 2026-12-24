@@ -150,13 +150,13 @@ STATUS enum status spt_web_session_call(struct librespot_http *h, str client_id,
     }
     if (result == status_ok) {
         const size_t had = out->len;
-        bool unauthorized = false;
+        struct librespot_web_refusal refusal;
         result = librespot_web_api_request(h, buf_str(&t.access_token), method, endpoint, has_body, body, out,
-                                           &unauthorized, err);
-        if (result != status_ok && unauthorized && web_token_refresh(h, client_id, &t, a, err) == status_ok) {
+                                           &refusal, err);
+        if (result != status_ok && refusal.status == 401 && web_token_refresh(h, client_id, &t, a, err) == status_ok) {
             out->len = had;
             result = librespot_web_api_request(h, buf_str(&t.access_token), method, endpoint, has_body, body, out,
-                                               &unauthorized, err);
+                                               &refusal, err);
         }
     }
     decl_drop(&spt_web_token_decl, &t);
