@@ -196,6 +196,8 @@ static void cast_state_folder(struct buf *out, str cache) {
     if (spt_cli_state_folder(out, cache, &err) != status_ok || platform_dir_create_all(buf_str(out), &err) != status_ok) {
         spt_log(spt_log_warn, "Failed to make the folder of what was chosen on this PC: %s", err.text);
     }
+}
+
 // A PC that keeps a copy of the backend's knows who has the session; one that doesn't asks one that does.
 static str cast_where_holder(void *ctx, struct retry_stop *stop) {
     (void)ctx;
