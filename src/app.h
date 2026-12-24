@@ -47,6 +47,7 @@ struct spt_app {
     struct lang_world *world;
     // The page watcher's last step, on the monotonic clock.
     uint64_t last_watch_ms;
+    struct tui_native *pane; // the native pane it draws in; null for a console
     bool mouse_captured;
     // The screen last drawn, as lines of text (the Rust's state.screen, which the CLI reads).
     struct platform_mutex screen_lock;
