@@ -377,8 +377,8 @@ STATUS static enum status clis_playback_metadata(struct spt_cli_server *s, struc
     return result;
 }
 
-// Command::Volume's percent: an offset is added to the volume as the Rust's i8 sum did (wrapping, as
-// a release build does), and no less than 0.
+// Command::Volume's percent: an offset is added to the volume, no less than 0 and no more
+// than 100.
 STATUS static enum status clis_volume(const struct clis_playback *playback, const struct spt_cli_request *r,
                                       uint8_t *out, struct error *err) {
     if (!playback->has) {
@@ -391,9 +391,8 @@ STATUS static enum status clis_volume(const struct clis_playback *playback, cons
     }
     int64_t percent = r->number;
     if (r->flag) {
-        uint8_t sum = (uint8_t)((uint8_t)playback->metadata.volume + (uint8_t)(int8_t)r->number);
-        int8_t wrapped = (int8_t)sum;
-        percent = wrapped < 0 ? 0 : wrapped;
+        percent += playback->metadata.volume;
+        percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
     }
     if (percent < 0 || percent > UINT8_MAX) {
         error_set(err, "out of range integral type conversion attempted");

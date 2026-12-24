@@ -547,8 +547,8 @@ static void events_volume(struct spt_event *c, int32_t offset) {
     if (!c->s->player.has_buffered || !c->s->player.buffered.has_volume) return;
     int32_t volume = (int32_t)c->s->player.buffered.volume + offset;
     if (volume > 100) volume = 100;
-    // a volume below zero wraps as the Rust's `as u8` does
-    struct spt_player_request p = {.kind = spt_player_volume, .volume = (uint8_t)(uint32_t)volume};
+    if (volume < 0) volume = 0;
+    struct spt_player_request p = {.kind = spt_player_volume, .volume = (uint8_t)volume};
     spt_event_send_player(c, &p);
 }
 
