@@ -104,6 +104,7 @@ struct spt_owner {
 };
 extern const struct decl_type spt_owner_decl;
 
+// page tells one reading of its songs from the next (a move goes by the places of one); no file holds it.
 #define SPT_PLAYLIST_FIELDS(X)                                                                                         \
     X(custom(spt_playlist_id), id, "id")                                                                               \
     X(bool, collaborative, "collaborative")                                                                            \
@@ -111,7 +112,8 @@ extern const struct decl_type spt_owner_decl;
     X(custom(spt_owner), owner, "owner")                                                                               \
     X(string, desc, "desc")                                                                                            \
     X(usize, current_folder_id, "current_folder_id", .flags = DECL_DEFAULT)                                            \
-    X(string, snapshot_id, "snapshot_id")
+    X(string, snapshot_id, "snapshot_id")                                                                              \
+    X(u64, page, "page", .flags = DECL_SKIP)
 DECL_RECORD(spt_playlist, SPT_PLAYLIST_FIELDS);
 
 #define SPT_SHOW_FIELDS(X)                                                                                             \

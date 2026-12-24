@@ -888,7 +888,10 @@ STATUS static enum status client_get_context(struct spt_client *c, const struct 
     enum status result = status_ok;
     str the_id = spt_context_id_id(id);
     switch (spt_context_id_kind(id)) {
-    case spt_context_playlist: result = spt_web_playlist_context(&c->web, the_id, &context, err); break;
+    case spt_context_playlist:
+        result = spt_web_playlist_context(&c->web, the_id, &context, err);
+        if (result == status_ok) context.playlist.page = atomic_fetch_add(&c->pages, 1) + 1;
+        break;
     case spt_context_album: result = spt_web_album_context(&c->web, the_id, &context, err); break;
     case spt_context_artist:
         result = spt_web_artist_context(&c->web, the_id, client_configs(c)->app.sort_artist_albums_by_type, &context,
@@ -1201,6 +1204,19 @@ STATUS static enum status client_delete_from_playlist(struct spt_client *c, str 
 
 STATUS static enum status client_reorder(struct spt_client *c, const struct spt_client_request *r, struct error *err) {
     str playlist_id = buf_str(&r->id);
+    // The page it went by is let go, as after a refused change before it: its places would be another song's.
+    struct buf uri;
+    buf_init(&uri, c->a);
+    spt_id_uri(&uri, spt_id_playlist, playlist_id);
+    spt_state_lock(c->state);
+    const struct spt_context *page = spt_cache_get(&c->state->data.caches.context, buf_str(&uri), client_now());
+    const bool stands = page != nullptr && page->kind == spt_context_playlist && page->playlist.page == r->page;
+    spt_state_unlock(c->state);
+    buf_drop(&uri);
+    if (!stands) {
+        error_set(err, "the playlist is being read anew");
+        return status_failed;
+    }
     str snapshot = r->snapshot_id.some ? buf_str(&r->snapshot_id.value) : (str){0};
     const enum status result =
         spt_web_playlist_reorder(&c->web, playlist_id, r->insert_index, r->range_start,

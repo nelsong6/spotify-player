@@ -85,7 +85,7 @@ DECL_CHOICE(spt_client_request_kind, SPT_CLIENT_REQUEST_KINDS);
 // - text: the query (Search) or the playlist's name (CreatePlaylist); desc its description.
 // - flag: muted (MutePc) or public (CreatePlaylist); collab (CreatePlaylist).
 // - insert_index, range_start, range_length, snapshot_id: ReorderPlaylistItems, by the tracks' places in the playlist
-//   (spt_track's). The page has moved them already.
+//   (spt_track's) on that page of it (spt_playlist's), which has moved them already.
 // - item: AddToLibrary's item, as a context of its kind (a track in tracks, a playlist, album,
 //   artist or show in its field); item_id: DeleteFromLibrary's.
 // - player: Player's request; playback: FollowSessionPlayback's, and progress_ahead_ms how far a
@@ -101,6 +101,7 @@ DECL_CHOICE(spt_client_request_kind, SPT_CLIENT_REQUEST_KINDS);
     X(bool, flag, "flag", .flags = DECL_DEFAULT)                                                                       \
     X(bool, collab, "collab", .flags = DECL_DEFAULT)                                                                   \
     X(usize, insert_index, "insert_index", .flags = DECL_DEFAULT)                                                      \
+    X(u64, page, "page", .flags = DECL_DEFAULT)                                                                        \
     X(usize, range_start, "range_start", .flags = DECL_DEFAULT)                                                        \
     X(opt(usize), range_length, "range_length")                                                                        \
     X(opt(string), snapshot_id, "snapshot_id")                                                                         \
@@ -152,6 +153,7 @@ struct spt_client {
     struct platform_thread **workers;
     size_t worker_count;
     struct spt_client_lane lanes[spt_lane_count];
+    atomic_uint_least64_t pages; // the playlists' pages read so far
     // The requests sent that change something (a play, an add, a delete) and aren't done: an end waits for them.
     atomic_uint changing;
     struct retry_ready *changed; // told as one is done

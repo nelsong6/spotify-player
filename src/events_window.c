@@ -422,7 +422,8 @@ static bool evwin_in_playlist_order(const struct spt_track *tracks, size_t len) 
 // handle_playlist_modify_command: moving the track up or down, and its actions with
 // DeleteFromPlaylist.
 static bool evwin_playlist_modify(struct spt_event *c, const struct evwin_selection *sel, str playlist_id,
-                                   struct spt_track *tracks, struct spt_command command) {
+                                   struct spt_context *page, struct spt_command command) {
+    struct spt_track *tracks = page->tracks.items;
     bool up = command.kind == spt_command_move_playlist_item_up;
     if (up || command.kind == spt_command_move_playlist_item_down) {
         bool moves = up ? sel->source > 0 : sel->source + 1 < sel->source_len;
@@ -448,6 +449,7 @@ static bool evwin_playlist_modify(struct spt_event *c, const struct evwin_select
         buf_put(&r.id, playlist_id);
         r.insert_index = tracks[other].place;
         r.range_start = moving.place;
+        r.page = page->playlist.page;
         spt_event_send(c, &r);
         moving.place = tracks[other].place;
         tracks[at] = tracks[other];
@@ -500,6 +502,8 @@ static void evwin_play_tracks(struct spt_event *c, const struct spt_context_id *
     evwin_play(c, &start);
 }
 
+static struct spt_context *evwin_context(struct spt_event *c, const struct spt_context_id *id);
+
 // handle_command_for_track_table_window: tracks is the table's whole list, filtered here by the
 // search popup's query.
 STATUS static enum status evwin_track_table(struct spt_event *c, struct spt_command command,
@@ -517,9 +521,9 @@ STATUS static enum status evwin_track_table(struct spt_event *c, struct spt_comm
     if (context != nullptr && context->playlist.some) {
         str playlist_id = buf_str(&context->playlist.value.id);
         struct evwin_selection sel = {.visible = id, .source = source, .source_len = len, .track = selected};
-        size_t all = 0;
-        struct spt_track *own = spt_app_data_context_tracks(&c->s->data, context, &all, c->now_ms);
-        if (all == len && evwin_modifiable(c, playlist_id) && evwin_playlist_modify(c, &sel, playlist_id, own, command)) {
+        struct spt_context *page = evwin_context(c, context);
+        if (page != nullptr && page->kind == spt_context_playlist && page->tracks.len == len &&
+            evwin_modifiable(c, playlist_id) && evwin_playlist_modify(c, &sel, playlist_id, page, command)) {
             *handled = true;
             return status_ok;
         }
