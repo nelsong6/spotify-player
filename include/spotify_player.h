@@ -16,6 +16,10 @@
 // spt's name in the world's app table.
 #define SPT_APP "spt"
 
+// Which session this build plays: ix's own (session_app.h), on the PC the backend gives it to, or, while false, the
+// one on the home cluster (the settings' cast_server). They are never both on: Nelson says when it is turned.
+#define SPT_OWN_SESSION false
+
 // spt's entry in the world's app table for a person's words, for both of its faces (lib.rs's run): args are the count
 // words after its name, as spt's command line takes them (a subcommand, -C).
 // - In the one process (entry started it on a thread whose World is w: lang_world_current() == w),

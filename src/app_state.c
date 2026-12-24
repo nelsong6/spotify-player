@@ -1,6 +1,8 @@
 // The app's shared state (state/mod.rs).
 #include "app_state.h"
 
+#include "spotify_player.h"
+
 void spt_state_init(struct spt_state *s, const struct spt_configs *configs, struct allocator *a) {
     *s = (struct spt_state){.a = a, .configs = configs};
     platform_mutex_init(&s->lock);
@@ -13,7 +15,7 @@ void spt_state_init(struct spt_state *s, const struct spt_configs *configs, stru
     struct buf path;
     buf_init(&path, a);
     str session_file = configs->app.session_file;
-    spt_session_path(&path, session_file, buf_str(&configs->cache_folder));
+    if (!SPT_OWN_SESSION) spt_session_path(&path, session_file, buf_str(&configs->cache_folder));
     spt_session_state_init(&s->session, buf_str(&path), a);
     buf_drop(&path);
     spt_request_tracker_init(&s->requests, a);

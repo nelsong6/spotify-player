@@ -95,7 +95,7 @@ static struct serve_pc *serve_pc_find(struct spt_cast_server *s, str name) {
 
 static void serve_sink_start(void *ctx) { (void)ctx; }
 
-// A player paused or stopped: what is half a chunk goes out as it is (the PCs play silence after it), and the
+// A player paused or stopped: what is half a chunk, 20 ms at most, is dropped (the PCs play silence there), and the
 // next start stamps from the time it starts.
 static void serve_sink_stop(void *ctx) {
     struct spt_cast_server *s = ctx;

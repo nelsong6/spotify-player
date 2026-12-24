@@ -23,6 +23,7 @@ struct spt_sign_in {
     uint64_t begun, known; // the renewals: how many began, and the last whose outcome its callers may have
     bool runs;             // one is under way, or has still to reach home
     bool closed;           // none begins
+    uint64_t given_ms;     // when the job was said to be free to go, and none begins for SIGN_IN_GIVEN_MS; 0: it wasn't
     struct buf stale;      // the token refused that the one under way replaces
     bool failed;           // the last known, and why
     struct error why;
@@ -83,6 +84,15 @@ STATUS static enum status sign_in_ask(struct spt_sign_in *s, struct spt_web_toke
     return result;
 }
 
+// How long the backend has to take the job once it may go. A job that is still here then wasn't taken, and its session
+// renews again; one that was taken has ended its run here, which closes it for good (spt_sign_in_closes).
+#define SIGN_IN_GIVEN_MS 15000U
+
+// With the lock held: whether none may begin.
+static bool sign_in_closed(const struct spt_sign_in *s) {
+    return s->closed || (s->given_ms != 0 && platform_timer_ms() - s->given_ms < SIGN_IN_GIVEN_MS);
+}
+
 // Whether the renewal goes on to ask Spotify: with the newest token, unless none is needed any more or none may begin.
 STATUS static enum status sign_in_first(struct spt_sign_in *s, struct spt_web_token *t, struct allocator *a, bool *asks,
                                         struct error *err) {
@@ -90,7 +100,7 @@ STATUS static enum status sign_in_first(struct spt_sign_in *s, struct spt_web_to
         return status_failed;
     }
     platform_mutex_lock(&s->lock);
-    const bool closed = s->closed;
+    const bool closed = sign_in_closed(s);
     const bool stale = s->stale.len > 0 && str_eq(buf_str(&t->access_token), buf_str(&s->stale));
     platform_mutex_unlock(&s->lock);
     if (!stale && !spt_web_token_expired(t, platform_unix_ms())) {
@@ -180,7 +190,7 @@ STATUS enum status spt_sign_in_renew(struct spt_sign_in *s, str stale, struct re
     struct sign_in_look l = {.s = s};
     while (l.renewal == 0) {
         platform_mutex_lock(&s->lock);
-        if (s->closed) {
+        if (sign_in_closed(s)) {
             platform_mutex_unlock(&s->lock);
             error_set(err, "the session stopped here");
             return status_failed;
@@ -226,7 +236,7 @@ STATUS enum status spt_sign_in_renew(struct spt_sign_in *s, str stale, struct re
 bool spt_sign_in_may_end(struct spt_sign_in *s) {
     platform_mutex_lock(&s->lock);
     const bool may = !s->runs;
-    s->closed = s->closed || may;
+    if (may) s->given_ms = platform_timer_ms();
     platform_mutex_unlock(&s->lock);
     return may;
 }
@@ -240,6 +250,7 @@ void spt_sign_in_closes(struct spt_sign_in *s) {
 void spt_sign_in_opens(struct spt_sign_in *s) {
     platform_mutex_lock(&s->lock);
     s->closed = false;
+    s->given_ms = 0;
     platform_mutex_unlock(&s->lock);
 }
 

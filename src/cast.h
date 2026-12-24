@@ -7,6 +7,7 @@
 #include "cast_output.h"
 #include "config.h"
 #include "platform/ipc.h"
+#include "session_where.h"
 
 #include <retry.h>
 
@@ -34,6 +35,12 @@ enum spt_cast_output_choice : uint8_t {
 // The cast, from spt_cast_init until spt_cast_drop. It stays where it was made: its threads hold it.
 struct spt_cast {
     struct allocator *a;
+    // ix's own session (spt_cast_init_own): the stream is a call over the PCs' link, and neither server nor writer is used.
+    bool own;
+    struct spt_cast_session session;
+    struct authclient_link_call *call; // the stream's, while it is made, and the PC it went to: writer_lock's
+    struct buf holder;
+    struct retry_stop *asks; // where it asks for the session's PC
     struct buf server;
     struct buf state_folder;
     struct buf host;
@@ -74,6 +81,9 @@ void spt_cast_init(struct spt_cast *c, const struct spt_configs *configs, str ve
 // audio outputs (a test's).
 void spt_cast_init_at(struct spt_cast *c, str server, str state_folder, str host, str version,
                       struct spt_cast_devices devices, struct spt_cast_hooks hooks, struct allocator *a);
+// The same from ix's own session.
+void spt_cast_init_own(struct spt_cast *c, struct spt_cast_session session, str state_folder, str host, str version,
+                       struct spt_cast_devices devices, struct spt_cast_hooks hooks, struct allocator *a);
 // Attaches to the session: connects to the cast server and plays its audio, in the background.
 STATUS enum status spt_cast_start(struct spt_cast *c, struct error *err);
 // Ends the threads and lets everything go.

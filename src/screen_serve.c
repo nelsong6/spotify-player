@@ -19,6 +19,7 @@ struct spt_screen_server {
     struct platform_thread *keeper;
     bool live;
     bool ending;
+    bool kept; // ending, and the last screen kept or given up on
     uint64_t runs;    // how many times it went live: a stream is of one of them
     uint64_t version; // of what the PCs are shown
     struct spt_from_session shown;
@@ -151,7 +152,13 @@ static void screen_keeper(void *arg) {
         if (keep && s->config.keep(s->config.ctx, buf_str(&screen), &err) != status_ok) {
             spt_log(spt_log_warn, "The shared screen wasn't kept: %s", err.text);
         }
-        if (ending) break;
+        if (ending) {
+            platform_mutex_lock(&s->lock);
+            s->kept = true;
+            platform_mutex_unlock(&s->lock);
+            retry_ready_tell(s->ready);
+            break;
+        }
         if (keep) (void)retry_pause(s->stop, SPT_SCREEN_KEEP_MS);
     }
     buf_drop(&screen);
@@ -244,12 +251,30 @@ STATUS enum status spt_screen_server_start(const struct spt_screen_server_config
     return status_ok;
 }
 
-void spt_screen_server_end(struct spt_screen_server *s) {
+static bool screen_was_kept(void *ctx) {
+    struct spt_screen_server *s = ctx;
+    platform_mutex_lock(&s->lock);
+    const bool kept = s->kept;
+    platform_mutex_unlock(&s->lock);
+    return kept;
+}
+
+static void screen_ending(struct spt_screen_server *s) {
     platform_mutex_lock(&s->lock);
     s->ending = true;
     platform_mutex_unlock(&s->lock);
     retry_stop_now(s->stop);
     retry_ready_tell(s->ready);
+}
+
+void spt_screen_server_ends(struct spt_screen_server *s, uint64_t ms) {
+    screen_ending(s);
+    struct error late; // the keeper says why it couldn't
+    (void)retry_ready_wait(s->ready, STR("the last screen to be kept"), ms, nullptr, screen_was_kept, s, &late);
+}
+
+void spt_screen_server_end(struct spt_screen_server *s) {
+    screen_ending(s);
     // authclient_link_answer returns once no call is in the handler it replaces
     authclient_link_answer(s->config.link, STR(SPT_SCREEN_KIND), nullptr, nullptr);
     authclient_link_answer(s->config.link, STR(SPT_SCREEN_SAY_KIND), nullptr, nullptr);

@@ -5,12 +5,15 @@
 #include <secrets/declare.h>
 
 #include "base/codec.h"
+#include "cast_serve.h"
 #include "library.h"
 #include "netclient.h"
 #include "spt_doors.h"
 #include "platform/core.h"
 #include "utils.h"
 #include "yyjson.h"
+
+#include <string.h>
 
 DECL_DESCRIBE(spt_radio_ids, SPT_RADIO_IDS_FIELDS);
 DECL_DESCRIBE(spt_relay_ask, SPT_RELAY_ASK_FIELDS);
@@ -63,11 +66,31 @@ void spt_relay_init(struct spt_relay *r, str base, struct allocator *a) {
     platform_mutex_init(&r->lock);
 }
 
+void spt_relay_init_own(struct spt_relay *r, struct spt_cast_session session, struct allocator *a) {
+    *r = (struct spt_relay){
+        .a = a,
+        .own = true,
+        .session = session,
+        .reconnect_ms = RELAY_RECONNECT_MS,
+        .reconnect_interval_ms = RELAY_RECONNECT_INTERVAL_MS,
+        .stop = retry_stop_new(),
+    };
+}
+
 void spt_relay_stop(struct spt_relay *r) {
+    if (r->own) {
+        retry_stop_now(r->stop);
+        return;
+    }
     netclient_cancel_cancel(r->cancel);
 }
 
 void spt_relay_drop(struct spt_relay *r) {
+    if (r->own) {
+        retry_stop_free(r->stop);
+        *r = (struct spt_relay){0};
+        return;
+    }
     netclient_cancel_unref(r->cancel);
     netclient_client_free(r->http);
     buf_drop(&r->base);
@@ -186,8 +209,127 @@ STATUS static enum status relay_send_once(struct spt_relay *r, const struct netc
     return retry_run(&plan, netclient_cancel_stop(r->cancel), relay_try_once, &t, err);
 }
 
+// --- ix's own session: a call to the PC it is on (relay_serve.c answers it) -----------------------------
+
+// The call's answer: the head's line, then the body.
+STATUS static enum status relay_read_answer(struct allocator *a, str got, struct spt_relay_answer *out,
+                                            struct error *err) {
+    size_t end = str_find(got, STR("\n"));
+    if (end >= got.len) {
+        error_set(err, "the session's answer has no head");
+        return status_failed;
+    }
+    struct spt_relay_head head = {0};
+    if (decl_json_read(&spt_relay_head_decl, str_slice(got, 0, end), &head, a, err) != status_ok) {
+        return status_failed;
+    }
+    if (head.status < 100 || head.status > 999) {
+        error_set(err, "the session answered the status %lld", (long long)head.status);
+        decl_drop(&spt_relay_head_decl, &head);
+        return status_failed;
+    }
+    *out = (struct spt_relay_answer){.status = (uint16_t)head.status,
+                                     .has_retry_after = head.retry_after.some && head.retry_after.value >= 0};
+    if (out->has_retry_after) out->retry_after_s = (uint64_t)head.retry_after.value;
+    buf_init(&out->status_line, a);
+    buf_put(&out->status_line, buf_str(&head.status_line));
+    buf_init(&out->body, a);
+    buf_put(&out->body, str_slice(got, end + 1, got.len - end - 1));
+    decl_drop(&spt_relay_head_decl, &head);
+    return status_ok;
+}
+
+// One try of a send, for ix/retry.
+struct relay_own_try {
+    struct spt_relay *r;
+    str body;
+    bool get;
+    struct spt_relay_answer *out;
+};
+
+// The session's PC isn't there, or runs it no more: what a handover or a restart passes through.
+static enum retry_try relay_unreached(const struct error *why) {
+    spt_log(spt_log_info, "The session is out of reach; trying again: %s", why->text);
+    return retry_again;
+}
+
+static enum retry_try relay_own_try_once(void *context, uint32_t attempt, struct error *err) {
+    (void)attempt;
+    const struct relay_own_try *t = context;
+    const struct spt_cast_session *s = &t->r->session;
+    if (s->link == nullptr) {
+        error_set(err, "this ix has no link to the PCs");
+        return retry_refused;
+    }
+    struct buf holder;
+    buf_init(&holder, t->r->a);
+    buf_put(&holder, s->where(s->ctx, t->r->stop));
+    enum retry_try result = retry_done;
+    if (holder.len == 0) {
+        error_set(err, "no PC holds the session");
+        result = relay_unreached(err);
+    } else if (!authclient_link_up(s->link, buf_str(&holder))) {
+        error_set(err, "%.*s, which holds the session, is out of reach", (int)holder.len, holder.ptr);
+        result = relay_unreached(err);
+    } else {
+        struct buf got;
+        buf_init(&got, t->r->a);
+        struct authclient_link_call call = {.pc = buf_str(&holder),
+                                            .kind = STR(SPT_RELAY_KIND),
+                                            .body = t->body,
+                                            .answer = &got,
+                                            .timeout_ms = RELAY_TIMEOUT_MS,
+                                            .stop = t->r->stop};
+        if (authclient_link_ask(s->link, &call, err) != status_ok) {
+            // refused by a PC that no longer holds it, it did nothing; any other failure may have done it
+            const bool undone = str_find(error_text(err), STR(SPT_CAST_NOT_HERE)) < error_text(err).len;
+            if (undone || t->get) {
+                result = relay_unreached(err);
+            } else {
+                const struct error why = *err;
+                error_set(err, SPT_RELAY_UNANSWERED "%s", why.text);
+                result = retry_refused;
+            }
+        } else if (relay_read_answer(t->r->a, buf_str(&got), t->out, err) != status_ok) {
+            result = retry_refused;
+        }
+        buf_drop(&got);
+    }
+    buf_drop(&holder);
+    return result;
+}
+
+STATUS static enum status relay_own_send(struct spt_relay *r, str method, str path, const str *json,
+                                  struct spt_relay_answer *out, struct error *err) {
+    const bool get = method.len == 0 || str_eq(method, STR("GET"));
+    struct spt_relay_ask ask = {.json.some = json != nullptr};
+    buf_init(&ask.method, r->a);
+    buf_put(&ask.method, get ? STR("GET") : method);
+    buf_init(&ask.path, r->a);
+    buf_put(&ask.path, path);
+    if (json != nullptr) {
+        buf_init(&ask.json.value, r->a);
+        buf_put(&ask.json.value, *json);
+    }
+    struct buf body;
+    buf_init(&body, r->a);
+    decl_json_write(&spt_relay_ask_decl, &ask, decl_json_compact, &body);
+    decl_drop(&spt_relay_ask_decl, &ask);
+    struct relay_own_try t = {.r = r, .body = buf_str(&body), .get = get, .out = out};
+    const struct retry_plan plan = {.what = STR("the session"),
+                                    .limit_ms = r->reconnect_ms,
+                                    .first_pause_ms = r->reconnect_interval_ms,
+                                    .steady = true};
+    enum status result = retry_run(&plan, r->stop, relay_own_try_once, &t, err);
+    buf_drop(&body);
+    return result;
+}
+
+// --- The session on the home cluster --------------------------------------------------------------------
+
 STATUS enum status spt_relay_send(struct spt_relay *r, str method, str path, const str *json,
                                   struct spt_relay_answer *out, struct error *err) {
+    if (r->own) return relay_own_send(r, method, path, json, out, err);
     struct buf url;
     buf_init(&url, r->a);
     buf_put(&url, buf_str(&r->base));
