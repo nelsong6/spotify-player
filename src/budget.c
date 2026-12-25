@@ -153,6 +153,7 @@ static void budget_keep(struct spt_budget *b, str key, str body) {
 // changed: spt changed something on Spotify: the kept answers it may have changed are forgotten, those under the
 // changed resource ("playlists/<id>", "me/tracks") and the list of playlists.
 static void budget_changed(struct spt_budget *b, str key) {
+    if (str_starts_with(key, STR("me/player"))) return; // a pause changes nothing of the library
     const str library = STR("me/library");
     if (str_starts_with(key, library)) {
         budget_forget(b, STR("me/"), STR("me/"));
@@ -278,8 +279,16 @@ static uint64_t budget_refused_ms(const struct spt_budget *b, uint64_t now) {
     return b->refused_until_ms > now ? b->refused_until_ms - now : 0;
 }
 
+// In the order of their times: a press goes before the GETs whose turn is still to come.
 static void budget_sent_put(struct budget_sent *s, uint64_t ms) {
-    s->ms[s->at] = ms;
+    size_t at = s->at;
+    for (size_t i = 0; i < s->count && i + 1 < SPT_BUDGET_SENT_MAX; i++) {
+        const size_t before = (at + SPT_BUDGET_SENT_MAX - 1) % SPT_BUDGET_SENT_MAX;
+        if (s->ms[before] <= ms) break;
+        s->ms[at] = s->ms[before];
+        at = before;
+    }
+    s->ms[at] = ms;
     s->at = (s->at + 1) % SPT_BUDGET_SENT_MAX;
     if (s->count < SPT_BUDGET_SENT_MAX) s->count++;
 }
@@ -309,8 +318,9 @@ static uint64_t budget_next_ms(const struct spt_budget *b, const struct budget_s
 STATUS static enum status budget_turn(struct spt_budget *b, const struct spt_budget_ask *q, struct retry_stop *stop,
                                       struct librespot_web_refusal *refusal, struct error *err) {
     const uint64_t now = platform_timer_ms();
-    // Pause, next, louder: never held behind what the windows ask by themselves.
-    const bool press = !str_eq(q->method, STR("GET"));
+    // Pause, next, louder: never held behind what the windows ask by themselves. Nor is where to play, asked first when a
+    // song is started while nothing is loaded.
+    const bool press = !str_eq(q->method, STR("GET")) || str_eq(q->endpoint, STR("me/player/devices"));
     platform_mutex_lock(&b->lock);
     uint64_t refused = budget_refused_ms(b, now);
     const uint64_t at = budget_next_ms(b, press ? &b->pressed : &b->sent, now);
@@ -518,7 +528,8 @@ STATUS enum status spt_budget_call(struct spt_budget *b, const struct spt_budget
         result = budget_get(b, q, buf_str(&key), stop, out, refusal, err);
     } else {
         result = budget_send(b, q, stop, out, refusal, err);
-        if (result == status_ok) {
+        // without an answer it may have been done all the same
+        if (result == status_ok || refusal->status == 0 || refusal->status >= 500) {
             platform_mutex_lock(&b->lock);
             budget_changed(b, buf_str(&key));
             platform_mutex_unlock(&b->lock);

@@ -154,6 +154,7 @@ struct spt_client {
     size_t worker_count;
     struct spt_client_lane lanes[spt_lane_count];
     atomic_uint_least64_t pages; // the playlists' pages read so far
+    atomic_uint volumes; // sent and not taken by their worker yet: only the newest of them is told
     // The requests sent that change something (a play, an add, a delete) and aren't done: an end waits for them.
     atomic_uint changing;
     struct retry_ready *changed; // told as one is done

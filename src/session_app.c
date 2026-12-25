@@ -613,14 +613,18 @@ static void app_library_take(struct spt_session_app *app, int64_t name) {
     buf_init(&text, app->a);
     size_t count = 0;
     struct error err;
-    if (platform_file_read(path, &text, &err) != status_ok ||
-        spt_budget_kept_take(app->budget, name, buf_str(&text), &count, &err) != status_ok) {
+    const bool there = platform_file_read(path, &text, &err) == status_ok;
+    if (!there || spt_budget_kept_take(app->budget, name, buf_str(&text), &count, &err) != status_ok) {
         spt_log(spt_log_info, "The library is asked for anew, as the last session's answers aren't here: %s",
                 error_text(&err).ptr);
     } else {
         spt_log(spt_log_info, "The session goes on with %zu of the library's answers", count);
     }
     buf_drop(&text);
+    // they serve once: what this session changes isn't in them, should it crash
+    if (there && platform_file_remove(path, &err) != status_ok) {
+        spt_log(spt_log_warn, "The library's answers stay in their file: %s", error_text(&err).ptr);
+    }
 }
 
 // What the next session takes along, on whichever PC and after a release: its volume, and what was asked of Spotify's Web
