@@ -203,6 +203,10 @@ struct app_run {
     struct platform_thread *spirc_thread, *events_thread;
     struct spt_play_report_post post;
     struct spt_play_report report;
+    // The plays' reports (struct buf), sent by a thread of their own: the events' records don't wait for Spotify.
+    struct platform_queue *reports;
+    struct platform_thread *reports_thread;
+    uint32_t goodbyes; // under the app's lock: of Spirc's loop and the reports' thread, those that still run
     struct spt_history history;
     struct retry_stop *stop; // ends what waits on its behalf, as it stops: its login, a request's turn, a rate limit
     struct retry_stop *asks; // cuts short what it asks of the database to record how it ends
@@ -388,6 +392,33 @@ static void app_ended(struct app_run *r, const struct librespot_player_event *e)
     if (stopped || e->kind == librespot_player_end_of_track) (void)platform_queue_send(r->ended, &e->track_id);
 }
 
+STATUS static enum status app_report(void *ctx, str event, struct error *err) {
+    struct app_run *r = ctx;
+    struct buf report;
+    buf_init(&report, r->app->a);
+    buf_put(&report, event);
+    if (platform_queue_send(r->reports, &report)) return status_ok;
+    buf_drop(&report);
+    error_set(err, "the session has stopped");
+    return status_failed;
+}
+
+static void app_reports_run(void *arg) {
+    struct app_run *r = arg;
+    struct buf report;
+    while (platform_queue_recv(r->reports, &report)) {
+        struct error err;
+        if (spt_play_report_post(&r->post, buf_str(&report), &err) != status_ok) {
+            spt_log(spt_log_warn, "Spotify wasn't told of a play: %s", error_text(&err).ptr);
+        }
+        buf_drop(&report);
+    }
+    platform_mutex_lock(&r->app->lock);
+    r->goodbyes--;
+    platform_mutex_unlock(&r->app->lock);
+    retry_ready_tell(r->app->told);
+}
+
 // The player's events, as streaming.rs's player_event_task takes them.
 static void app_events_run(void *arg) {
     struct app_run *r = arg;
@@ -566,6 +597,7 @@ static void app_spirc_run(void *arg) {
     struct spt_session_app *app = r->app;
     librespot_spirc_run(r->spirc);
     platform_mutex_lock(&app->lock);
+    r->goodbyes--;
     if (!r->ending) { // its connection ended of itself
         app->lost = r->turn;
         app->moved++;
@@ -715,6 +747,13 @@ static void app_run_free(struct app_run *r) {
         librespot_player_free(r->along_player);
     }
     spt_history_stop(&r->history);
+    if (r->reports_thread != nullptr) {
+        platform_queue_close(r->reports);
+        platform_thread_join(r->reports_thread);
+    }
+    if (r->reports != nullptr) {
+        platform_queue_unref(r->reports);
+    }
     if (r->events != nullptr) {
         platform_queue_unref(r->events);
     }
@@ -744,7 +783,6 @@ static void app_run_free(struct app_run *r) {
                                 r->app, &waited) != status_ok) {
             spt_log(spt_log_warn, "%s", waited.text);
         }
-        if (r->carried_thread != nullptr) app_carried_keep(r, true); // nothing asks Spotify any more
     }
     platform_mutex_lock(&r->app->lock); // nothing is left to cut short
     r->app->cut = nullptr;
@@ -1249,7 +1287,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
     spt_history_init(&r->history, a, r->asks, buf_str(&app->release));
     r->post = (struct spt_play_report_post){.limit_ms = 10000, .a = a};
     spt_play_report_init(&r->report, a, buf_str(&r->device_id),
-                         (struct spt_play_report_send){.ctx = &r->post, .send = spt_play_report_post});
+                         (struct spt_play_report_send){.ctx = r, .send = app_report});
 
     struct librespot_credentials stored, reusable;
     librespot_credentials_init(&stored, a);
@@ -1401,6 +1439,11 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
         result = platform_thread_start(app_next_run, r, 0, "spt session next", &r->next_thread, err);
     }
     if (result == status_ok) {
+        r->reports = platform_queue_new(a, sizeof(struct buf));
+        r->goodbyes = 2;
+        result = platform_thread_start(app_reports_run, r, 0, "spt session reports", &r->reports_thread, err);
+    }
+    if (result == status_ok) {
         result = platform_thread_start(app_events_run, r, 0, "spt session events", &r->events_thread, err);
     }
     if (result == status_ok) {
@@ -1428,10 +1471,47 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
     return status_ok;
 }
 
-// Stops at once: the music, then where it was recorded while Spirc shuts down (disconnected, its state deleted), then
-// everything let go.
-static void app_run_stop(struct app_run *r) {
+static void app_cut(struct spt_session_app *app) {
+    platform_mutex_lock(&app->lock);
+    if (app->cut != nullptr) {
+        retry_stop_now(app->cut->stop);
+        retry_stop_now(app->cut->asks);
+        librespot_http_stop(app->cut->http);
+    }
+    if (app->cut_run != nullptr) {
+        // a Spirc that hasn't had its connection takes no shutdown: its session ended, any order ends its loop
+        struct error err;
+        librespot_session_shutdown(app->cut_run->session);
+        (void)librespot_spirc_command(app->cut_run->spirc,
+                                      &(struct librespot_spirc_order){.kind = librespot_spirc_pause}, &err);
+    }
+    platform_mutex_unlock(&app->lock);
+}
+
+static bool app_goodbyes_through(void *ctx) {
+    const struct app_run *r = ctx;
+    platform_mutex_lock(&r->app->lock);
+    const bool through = r->goodbyes == 0;
+    platform_mutex_unlock(&r->app->lock);
+    return through;
+}
+
+// The turn's job run returns (app_turn_end).
+static void app_turn_over(struct spt_session_app *app, uint64_t turn) {
+    platform_mutex_lock(&app->lock);
+    app->stopped = turn;
+    app->runs = false;
+    platform_mutex_unlock(&app->lock);
+    retry_ready_tell(app->told);
+}
+
+// Stops at once: the music, then all that the next session goes on from is recorded, while Spirc shuts down (disconnected,
+// its state deleted). Then the turn is over, as every app of ix stands still in a release until it is, and the databases
+// may be let go of next. What Spotify is still told, some 350 ms, keeps only this thread waiting, which lets go of the
+// rest after it.
+static void app_run_stop(struct app_run *r, uint64_t turn) {
     struct spt_session_app *app = r->app;
+    const uint64_t from = platform_timer_ms();
     struct buf uri;
     buf_init(&uri, app->a);
     platform_mutex_lock(&app->lock);
@@ -1463,9 +1543,26 @@ static void app_run_stop(struct app_run *r) {
         spt_log(spt_log_warn, "Where the session stopped wasn't recorded: %s", error_text(&err).ptr);
     }
     buf_drop(&uri);
+    platform_queue_close(r->cluster);
+    platform_thread_join(r->follow_thread);
+    r->follow_thread = nullptr;
+    librespot_player_stop(r->along_player); // a song it was just given to play along
+    platform_queue_close(r->events);
+    platform_thread_join(r->events_thread);
+    r->events_thread = nullptr;
+    spt_history_stop(&r->history);
+    platform_thread_join(r->carried_thread);
+    r->carried_thread = nullptr;
+    app_carried_keep(r, true);
+    app_turn_over(app, turn);
+    spt_log(spt_log_info, "The session stopped here");
+    platform_queue_close(r->reports);
+    if (retry_ready_wait_until(app->told, STR("Spotify's answers to the session's goodbye"), from + APP_STOP_MS, nullptr,
+                               app_goodbyes_through, r, &err) != status_ok) {
+        app_cut(app);
+    }
     platform_thread_join(r->spirc_thread);
     app_run_free(r);
-    spt_log(spt_log_info, "The session stopped here");
 }
 
 // What the PCs reach of the session: r, or, nullptr, none of it any more. Then their streams end, and they ask for the
@@ -1509,16 +1606,13 @@ static void app_start(struct spt_session_app *app, uint64_t turn) {
 }
 
 static void app_stop(struct spt_session_app *app, uint64_t turn) {
-    if (app->run != nullptr) {
-        app_serve(app, nullptr);
-        app_run_stop(app->run);
-        app->run = nullptr;
+    if (app->run == nullptr) {
+        app_turn_over(app, turn);
+        return;
     }
-    platform_mutex_lock(&app->lock);
-    app->stopped = turn;
-    app->runs = false;
-    platform_mutex_unlock(&app->lock);
-    retry_ready_tell(app->told);
+    app_serve(app, nullptr);
+    app_run_stop(app->run, turn);
+    app->run = nullptr;
 }
 
 static void app_control_run(void *arg) {
@@ -1599,23 +1693,6 @@ static bool app_over(void *ctx) {
     const bool is = app->over;
     platform_mutex_unlock(&app->lock);
     return is;
-}
-
-static void app_cut(struct spt_session_app *app) {
-    platform_mutex_lock(&app->lock);
-    if (app->cut != nullptr) {
-        retry_stop_now(app->cut->stop);
-        retry_stop_now(app->cut->asks);
-        librespot_http_stop(app->cut->http);
-    }
-    if (app->cut_run != nullptr) {
-        // a Spirc that hasn't had its connection takes no shutdown: its session ended, any order ends its loop
-        struct error err;
-        librespot_session_shutdown(app->cut_run->session);
-        (void)librespot_spirc_command(app->cut_run->spirc,
-                                      &(struct librespot_spirc_order){.kind = librespot_spirc_pause}, &err);
-    }
-    platform_mutex_unlock(&app->lock);
 }
 
 // Ends the turn that runs, waiting APP_END_MS at most, or (job) not at all for a start that will never play. A start under
