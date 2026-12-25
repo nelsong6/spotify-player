@@ -8,6 +8,7 @@
 
 #include "base/dates.h"
 #include "platform/core.h"
+#include "platform/secret.h"
 #include "problem.h"
 #include "sign_in.h"
 #include "utils.h"
@@ -125,7 +126,7 @@ STATUS static enum status web_send(void *ctx, const struct spt_budget_ask *q, st
 STATUS enum status spt_web_session_call(const struct spt_web_session *w, str method, str endpoint, bool has_body,
                                         str body, struct buf *out, struct librespot_web_refusal *refusal,
                                         struct error *err) {
-    struct allocator *a = alloc_heap();
+    struct allocator *a = platform_secret_heap(); // the token's copies: in no crash dump
     *refusal = (struct librespot_web_refusal){};
     struct spt_web_token t = {};
     enum status result = web_token_now(w, STR(""), &t, a, err);
