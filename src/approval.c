@@ -161,7 +161,9 @@ STATUS enum status spt_approval_ask(struct spt_approval *out, struct retry_stop 
     platform_mutex_lock(&approval_turn);
     enum status st = approval_random(&out->verifier, err);
     if (st == status_ok) st = approval_random(&w.state, err);
-    if (st == status_ok) st = approval_wait_for(&w, buf_str(&out->verifier), stop, err);
+    if (st == status_ok && !approval_over(&w)) { // else a later ask came meanwhile, which opens the page
+        st = approval_wait_for(&w, buf_str(&out->verifier), stop, err);
+    }
     platform_mutex_unlock(&approval_turn);
     if (st == status_ok && w.back && w.code.len == 0) {
         error_set(err, "it wasn't given (%.*s)", (int)w.why.len, w.why.ptr);
