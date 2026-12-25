@@ -285,9 +285,10 @@ struct tui_rect spt_ui_playback(struct tui_frame *f, const struct spt_view *v, s
         const struct spt_playable *item = &player->playback.item;
         struct tui_rect split[2];
         TUI_SPLIT(a, inner, tui_vertical, split, TUI_FILL(0), TUI_LENGTH(1));
-        if (player->has_buffered) {
+        struct spt_playback_metadata shown; // also with none loaded here: what the session sent
+        if (spt_player_metadata(player, &shown, a)) {
             struct tui_text text;
-            playback_text(f, v, item, &player->buffered, &text);
+            playback_text(f, v, item, &shown, &text);
             struct tui_paragraph p = tui_paragraph(&text);
             tui_paragraph_render(&p, split[0], f->buffer);
         }
