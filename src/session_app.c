@@ -1351,9 +1351,9 @@ STATUS static enum status app_start_load(struct app_run *r, const struct spt_las
     return librespot_spirc_command(r->spirc, &order, err);
 }
 
-// A PC starts a playback, told as Spotify's Web API is (PUT me/player/play): a context or songs, and the one to begin with.
-// It is loaded here where load says so, else Spotify has the session play it; the last session is that one from here on. One
-// that names neither resumes, and starts none.
+// A PC starts a playback, told as Spotify's Web API is (PUT me/player/play): a context or songs, and the one to begin with. It
+// is loaded where load says so, else written down: the last session is that one from here on. One that names neither resumes,
+// and starts none.
 STATUS static enum status app_start_of(struct app_run *r, str json, bool load, bool unheard, struct error *err) {
     struct alloc_arena arena;
     alloc_arena_init(&arena, r->app->a);
@@ -1378,12 +1378,7 @@ STATUS static enum status app_start_of(struct app_run *r, str json, bool load, b
     (void)decl_json_str_of(decl_json_get(decl_json_get(root, STR("offset")), STR("uri")), &song);
     enum status st = status_ok;
     if (start.is_tracks || decl_json_str_of(decl_json_get(root, STR("context_uri")), &start.context_uri)) {
-        if (load) st = app_start_load(r, &start, song, unheard, err);
-        struct error why;
-        if (st == status_ok && spt_last_session_record_start(&start, r->asks, &why) != status_ok) {
-            spt_log(spt_log_warn, "The playback a PC started wasn't kept: %s", error_text(&why).ptr);
-        }
-        app_shown_changed(r);
+        st = load ? app_start_load(r, &start, song, unheard, err) : spt_last_session_record_start(&start, r->asks, err);
     }
     strs_drop(&uris);
     decl_json_doc_drop(&doc);
@@ -2071,6 +2066,16 @@ static bool app_relay_live(void *ctx) {
     return spt_cast_server_is_live(app->cast);
 }
 
+// A PC has started a playback: it is written down before the PC hears that it has, as a radio's page is written right after,
+// and on the asker's own thread, as the databases may be waited for and the control thread has the next press to do.
+static void app_started(struct app_run *r, str json) {
+    struct error err;
+    if (app_start_of(r, json, false, false, &err) != status_ok) {
+        spt_log(spt_log_warn, "The playback a PC started wasn't kept: %s", error_text(&err).ptr);
+    }
+    app_shown_changed(r);
+}
+
 // The run the PCs' requests go on, held until app_web_done: nullptr, saying so, when the session isn't here. Several
 // go on it at once, and it isn't freed while one does (app_run_free).
 static struct app_run *app_web_run(struct spt_session_app *app, struct error *err) {
@@ -2125,10 +2130,7 @@ STATUS static enum status app_relay_web(void *ctx, str method, str endpoint, con
         spt_web_session_call(&web, method, endpoint, body, json != nullptr ? *json : STR(""), out, refusal, err);
     if (st == status_ok && json != nullptr && str_eq(method, STR("PUT")) &&
         str_starts_with(endpoint, STR("me/player/play"))) {
-        struct error why;
-        if (app_start_of(r, *json, false, false, &why) != status_ok) {
-            spt_log(spt_log_warn, "The playback a PC started doesn't read, so it isn't kept: %s", error_text(&why).ptr);
-        }
+        app_started(r, *json);
     }
     app_web_done(app);
     return st;
@@ -2195,6 +2197,13 @@ STATUS static enum status app_relay_steer(void *ctx, str what, enum spt_steered 
                           .until_ms = platform_timer_ms() + SPT_STEER_MS - 500};
     const enum status st = app_relay_ask(ctx, app_msg_steer, &ask);
     *how = ask.how;
+    const str starts = STR(SPT_STEER_START);
+    struct error gone;
+    struct app_run *r = st == status_ok && str_starts_with(what, starts) ? app_web_run(ctx, &gone) : nullptr;
+    if (r != nullptr) {
+        app_started(r, str_slice(what, starts.len, what.len - starts.len));
+        app_web_done(ctx);
+    }
     return st;
 }
 
