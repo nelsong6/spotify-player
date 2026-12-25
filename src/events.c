@@ -1019,6 +1019,31 @@ STATUS static enum status events_key(struct spt_event *c, struct tui_key_event e
     return status_ok;
 }
 
+// Whether what is typed goes into a field: the search page's, or a popup's.
+static bool events_typing(struct spt_event *c) {
+    struct spt_ui_state *ui = c->ui;
+    if (ui->local_popup != spt_popup_shared) return false;
+    if (!ui->screen.popup.some) {
+        const struct spt_page *page = spt_ui_current_page(ui);
+        return page->search.some && page->search.value.state.focus == spt_search_focus_input;
+    }
+    const struct spt_popup *p = &ui->screen.popup.value;
+    return p->search.some || p->user_playlist_list.some || p->playlist_create.some || p->command_palette.some;
+}
+
+// A paste, into the field that is typed in: each character as its key, what ends a line as a space.
+STATUS static enum status events_paste(struct spt_event *c, str text, struct error *err) {
+    while (text.len > 0 && (unsigned char)text.ptr[text.len - 1] <= ' ') text.len--;
+    for (size_t at = 0; at < text.len && events_typing(c);) {
+        size_t n = 0;
+        const uint32_t ch = utf8_decode(text, at, &n);
+        at += n;
+        const uint32_t typed = ch < ' ' || ch == 0x7f ? ' ' : ch;
+        if (events_key(c, tui_key_new(tui_char(typed), 0), err) != status_ok) return status_failed;
+    }
+    return status_ok;
+}
+
 // --- The mouse ---------------------------------------------------------------------------------------------
 
 // handle_mouse_event: scrolling changes the volume (when the app says so), and a click on the
@@ -1076,7 +1101,7 @@ static void events_after(struct spt_events *e, struct spt_event *c) {
 }
 
 void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint64_t now_ms) {
-    bool input = event->kind == tui_event_key || event->kind == tui_event_mouse;
+    bool input = event->kind == tui_event_key || event->kind == tui_event_mouse || event->kind == tui_event_paste;
     if (input && e->screen != nullptr && spt_screen_is_locked(e->screen)) {
         // while another PC is in control, space takes control and nothing else does anything
         const struct tui_key_event *k = &event->key;
@@ -1087,7 +1112,8 @@ void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint
         return;
     }
     // a key let go, or the mouse passing over, is no press
-    const bool pressed = (event->kind == tui_event_key && event->key.kind == tui_key_press) ||
+    const bool pressed = event->kind == tui_event_paste ||
+                         (event->kind == tui_event_key && event->key.kind == tui_key_press) ||
                          (event->kind == tui_event_mouse && event->mouse.kind != tui_mouse_moved &&
                           event->mouse.kind != tui_mouse_up);
     if (pressed && e->screen != nullptr) spt_screen_pressed(e->screen);
@@ -1106,9 +1132,9 @@ void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint
         // only a press, so a key isn't handled again as it repeats or is let go
         if (event->key.kind == tui_key_press) result = events_key(&c, event->key, &err);
         break;
+    case tui_event_paste: result = events_paste(&c, buf_str(&event->paste), &err); break;
     case tui_event_focus_gained:
     case tui_event_focus_lost:
-    case tui_event_paste:
     case tui_event_clipboard: break;
     }
     const bool went = pages != s->ui.screen.history.len || page != spt_page_type(spt_ui_current_page(&s->ui));
