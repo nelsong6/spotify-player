@@ -8,6 +8,7 @@
 #include "last_session.h"
 
 #include <retry.h>
+#include <wad_born.h>
 
 #include "history/types.h"
 
@@ -65,5 +66,7 @@ struct spt_rec_bring_outside_ask;
 struct spt_rec_brought_outside;
 STATUS enum status spt_outside_ask(const struct spt_rec_bring_outside_ask *ask, struct spt_rec_brought_outside *out,
                                    struct error *err);
+// born.c: spt_session_born without the sign-ins, which need this PC's secrets.
+STATUS enum status spt_born_records(str born, struct wad_born_came *came, struct error *err);
 
 #endif

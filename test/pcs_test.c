@@ -423,7 +423,7 @@ static void outside_comes(str born, size_t put, size_t same) {
     struct error err = {};
     struct wad_born_came came;
     wad_born_came_init(&came);
-    CHECK(spt_session_born(born, &came, &err) == status_ok);
+    CHECK(spt_born_records(born, &came, &err) == status_ok);
     CHECK(came.records == 7 && came.put == put && came.same == same && came.kept == 1);
     CHECK(str_eq(buf_str(&came.said), STR("kept ix's own: the last session, the outside one differs\n")));
     wad_born_came_drop(&came);
@@ -453,7 +453,7 @@ static void test_outside(void) {
     born_lay(buf_str(&born), WAD_BORN_SPT_PLAY, &plays);
     struct wad_born_came came;
     wad_born_came_init(&came);
-    CHECK(spt_session_born(buf_str(&born), &came, &err) != status_ok && came.records == 0 && plays_there() == 8);
+    CHECK(spt_born_records(buf_str(&born), &came, &err) != status_ok && came.records == 0 && plays_there() == 8);
     wad_born_came_drop(&came);
     platform_path_join(&path, buf_str(&born), STR(WAD_BORN_SPT_PLAY));
     CHECK(platform_file_exists(buf_str(&path))); // nothing of it is lost

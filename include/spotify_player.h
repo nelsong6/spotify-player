@@ -59,6 +59,8 @@ void spt_session_part_stop(void);
 // spotify brings (ix/wad's wad_bring.h) in the files it wrote in born (<home>\house\born\spotify-player.*), put in
 // that database over the line: every play once, the rest only where ix has none of its own, and each read back. Asked
 // again, it goes on where it stopped and puts nothing twice. Not on the house's own thread.
+// With SPT_OWN_SESSION its two sign-ins last, from this PC's memory (ix/secrets' secrets_laid_take), and failed until ix
+// has both.
 STATUS enum status spt_session_born(str born, struct wad_born_came *came, struct error *err);
 
 #endif
