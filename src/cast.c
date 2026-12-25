@@ -86,7 +86,7 @@ static void cast_load_muted(struct spt_cast *c) {
     if (doc == nullptr) return;
     yyjson_val *root = yyjson_doc_get_root(doc);
     if (yyjson_is_bool(root)) {
-        atomic_store(&c->mute.muted, yyjson_get_bool(root));
+        atomic_store(&c->muted, yyjson_get_bool(root));
     } else {
         struct buf path;
         buf_init(&path, c->a);
@@ -161,9 +161,7 @@ void spt_cast_init_at(struct spt_cast *c, str server, str state_folder, str host
     buf_put(&c->host, host);
     buf_init(&c->version, a);
     buf_put(&c->version, version);
-    atomic_init(&c->mute.muted, false);
-    atomic_init(&c->mute.following, false);
-    atomic_init(&c->mute.play_followed, false);
+    atomic_init(&c->muted, false);
     atomic_init(&c->next_id, 1);
     spt_cast_clock_init(&c->clock);
     c->changes = platform_queue_new(a, sizeof(struct spt_cast_event));
@@ -185,7 +183,7 @@ void spt_cast_init_at(struct spt_cast *c, str server, str state_folder, str host
         .devices = devices,
         .feed = &c->feed,
         .clock = &c->clock,
-        .mute = &c->mute,
+        .muted = &c->muted,
         .now_us = spt_cast_now_us,
         .played = c->played,
         .changes = c->changes,
@@ -430,7 +428,7 @@ static bool cast_handle(struct spt_cast *c, const struct spt_cast_header *header
         // The server's answer to the hello carries the muting it stored, which this PC's own choice
         // replaces; any later settings come from another PC muting or unmuting this one.
         if (*hello_answered) {
-            atomic_store(&c->mute.muted, s->muted);
+            atomic_store(&c->muted, s->muted);
             spt_drawn_changed();
             cast_save_muted(c, s->muted);
         }
@@ -625,7 +623,7 @@ static void cast_connect(struct spt_cast *c, struct cast_failure *f) {
         if (said == status_ok) {
             // this PC's choice to play aloud or not outlasts reconnects; the server's stored one doesn't
             buf_clear(&msg);
-            spt_cast_client_info(&msg, atomic_load(&c->mute.muted), spt_cast_now_us());
+            spt_cast_client_info(&msg, atomic_load(&c->muted), spt_cast_now_us());
             said = cast_write_locked(c, buf_str(&msg), &f->root);
         }
         buf_drop(&msg);
@@ -773,7 +771,7 @@ static void cast_own_connect(struct spt_cast *c, struct cast_failure *f) {
     buf_init(&hello, c->a);
     // the hello and this PC's own muting, which outlasts reconnects; the session's stored one doesn't
     spt_cast_hello(&hello, buf_str(&c->host), buf_str(&c->host), buf_str(&c->version), spt_cast_now_us());
-    spt_cast_client_info(&hello, atomic_load(&c->mute.muted), spt_cast_now_us());
+    spt_cast_client_info(&hello, atomic_load(&c->muted), spt_cast_now_us());
 
     struct cast_sync sync = {.c = c, .answers = platform_queue_new(c->a, sizeof(uint8_t))};
     struct cast_own_receive r = {.c = c, .answers = sync.answers, .f = f};
@@ -951,17 +949,11 @@ STATUS enum status spt_cast_start(struct spt_cast *c, struct error *err) {
 
 // --- What the app asks of it ----------------------------------------------------------------------------
 
-bool spt_cast_is_listening(struct spt_cast *c) { return c != nullptr && !spt_cast_mute_silent(&c->mute); }
+bool spt_cast_is_listening(struct spt_cast *c) { return c != nullptr && !atomic_load(&c->muted); }
 
 void spt_cast_toggle_listening(struct spt_cast *c) {
     if (c == nullptr) return;
-    if (atomic_load(&c->mute.following)) {
-        bool play = !atomic_fetch_xor(&c->mute.play_followed, true);
-        spt_log(spt_log_info, "Cast: %s what the session follows", play ? "playing here" : "silent here for");
-        if (play && atomic_load(&c->mute.muted)) spt_cast_set_muted(c, false);
-        return;
-    }
-    spt_cast_set_muted(c, !atomic_load(&c->mute.muted));
+    spt_cast_set_muted(c, !atomic_load(&c->muted));
 }
 
 void spt_cast_output_names(struct spt_cast *c, struct platform_buf_list *out) {
@@ -1027,20 +1019,11 @@ void spt_cast_leave(struct spt_cast *c) {
 
 void spt_cast_set_muted(struct spt_cast *c, bool muted) {
     if (c == nullptr) return;
-    atomic_store(&c->mute.muted, muted);
+    atomic_store(&c->muted, muted);
     spt_drawn_changed();
     cast_save_muted(c, muted);
     spt_log(spt_log_info, "Cast: %s", muted ? "play here off" : "play here on");
     cast_send_client_info(c, muted);
 }
 
-void spt_cast_set_following(struct spt_cast *c, bool following) {
-    if (c == nullptr) return;
-    const bool was = atomic_exchange(&c->mute.following, following);
-    if (!was && following) atomic_store(&c->mute.play_followed, false);
-    if (was != following) spt_drawn_changed();
-}
-
 void spt_cast_mute_hook(void *ctx, bool muted) { spt_cast_set_muted(ctx, muted); }
-
-void spt_cast_following_hook(void *ctx, bool following) { spt_cast_set_following(ctx, following); }

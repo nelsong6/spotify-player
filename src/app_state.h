@@ -19,8 +19,6 @@
 struct spt_state_hooks {
     // The playback was set, and whether it plays (a waiting release hears of a stop or pause).
     void (*playback_set)(void *ctx, bool playing);
-    // The session follows something playing elsewhere (cast::set_following).
-    void (*following)(void *ctx, bool following);
     void *ctx;
 };
 
