@@ -98,8 +98,18 @@ struct spt_playback_metadata {
 void spt_playback_metadata_of(const struct spt_playback *p, struct spt_playback_metadata *out, struct allocator *a);
 void spt_playback_metadata_drop(struct spt_playback_metadata *m);
 
+// What he asks for with one key after another (the volume, a seek): each key counts from the last one's value, not from
+// what the session has answered, and the one request that waits for its turn takes the newest.
+struct spt_player_wish {
+    bool some;
+    bool waiting; // a request not taken up yet will carry value
+    int64_t value;
+};
+
 struct spt_player_state {
     struct allocator *a;
+    struct spt_player_wish volume;
+    struct spt_player_wish seek; // in ms, in what plays now
     // Whether a playback was ever read (Spotify's answer may be none): before, the window shows
     // it loading.
     bool playback_fetched;
@@ -127,6 +137,12 @@ void spt_player_set_queue(struct spt_player_state *p, bool has, struct spt_queue
 bool spt_player_is_playing(const struct spt_player_state *p);
 // Where in the item it is now: the progress Spotify gave and, while playing, the time since.
 bool spt_player_progress_ms(const struct spt_player_state *p, uint64_t now_ms, int64_t *ms);
+// The wish's value, taken up by the request that carries it; asked, the request's own, when none waits.
+int64_t spt_player_wish_take(struct spt_player_wish *w, int64_t asked);
+// That request is over: the next key counts from what plays again, unless one came meanwhile.
+void spt_player_wish_over(struct spt_player_wish *w);
+// A seek went through: it is at position now.
+void spt_player_sought(struct spt_player_state *p, int64_t position_ms, uint64_t now_ms);
 // What plays now, or nullptr.
 const struct spt_playable *spt_player_currently_playing(const struct spt_player_state *p);
 // The metadata shown: the buffered one, else the playback's. False without a playback.
