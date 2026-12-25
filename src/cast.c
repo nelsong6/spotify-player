@@ -703,11 +703,12 @@ static void cast_own_sync_time(void *arg) {
         buf_clear(&got);
         spt_cast_time_request(&msg, id, spt_cast_now_us());
         struct error err = {0};
-        if (cast_ask(s->c, SPT_CAST_TIME_KIND, buf_str(&msg), &got, &err) != status_ok) break;
-        if (!cast_time_answered(s->c, buf_str(&got))) break;
-        sent++;
-        if (sent >= CAST_QUICK_SYNCS && !cast_pause(s->c, CAST_TIME_SYNC_MS, true)) break;
-        if (sent < CAST_QUICK_SYNCS && !cast_pause(s->c, 0, true)) break;
+        // One that has no answer is asked again: without them this PC's clock drifts from the session's for as long as the
+        // connection lasts, and its sound from the other PCs'.
+        const bool answered = cast_ask(s->c, SPT_CAST_TIME_KIND, buf_str(&msg), &got, &err) == status_ok &&
+                              cast_time_answered(s->c, buf_str(&got));
+        if (answered) sent++;
+        if (!cast_pause(s->c, answered && sent < CAST_QUICK_SYNCS ? 0 : CAST_TIME_SYNC_MS, true)) break;
     }
     buf_drop(&got);
     buf_drop(&msg);
@@ -787,6 +788,7 @@ static void cast_own_connect(struct spt_cast *c, struct cast_failure *f) {
 
     platform_mutex_lock(&c->writer_lock);
     bool stopping = cast_stopping(c);
+    const bool same = str_eq(buf_str(&c->holder), where); // said already: while a PC is away it is called every 2 s
     if (!stopping) {
         buf_clear(&c->holder);
         buf_put(&c->holder, where);
@@ -797,7 +799,7 @@ static void cast_own_connect(struct spt_cast *c, struct cast_failure *f) {
     if (stopping) {
         error_set(&f->root, "stopping");
     } else {
-        spt_log(spt_log_info, "Calling the session on %.*s for its audio", (int)where.len, where.ptr);
+        if (!same) spt_log(spt_log_info, "Calling the session on %.*s for its audio", (int)where.len, where.ptr);
         spt_cast_clock_reset(&c->clock);
         spt_cast_feed_clear(&c->feed);
         platform_mutex_lock(&c->stop_lock);
@@ -846,7 +848,7 @@ static void cast_connection_run(void *arg) {
     str server = buf_str(&c->server);
     uint64_t there = platform_timer_ms(); // when the session was there last, or this began
     bool said = false;                    // that it isn't, since then
-    struct spt_tries tries;               // the cluster's
+    struct spt_tries tries;               // why it isn't, each reason said once
     spt_tries_init(&tries, c->a);
     while (!cast_stopping(c)) {
         const uint64_t from = platform_timer_ms();
@@ -869,7 +871,9 @@ static void cast_connection_run(void *arg) {
             if (f.context.len > 0) buf_format(&text, "%.*s: ", (int)f.context.len, f.context.ptr);
             buf_format(&text, "%s", f.root.text);
             if (c->own) {
-                spt_log(spt_log_warn, "The cast from the session ended: %.*s", (int)text.len, text.ptr);
+                if (spt_tries_new(&tries, buf_str(&text))) {
+                    spt_log(spt_log_warn, "The cast from the session ended: %.*s", (int)text.len, text.ptr);
+                }
                 buf_clear(&text);
                 buf_format(&text,
                            f.unreached ? "No sound from the music session: %s; still trying"
