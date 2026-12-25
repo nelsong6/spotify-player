@@ -428,7 +428,7 @@ static void app_events_run(void *arg) {
         platform_mutex_lock(&app->lock);
         // a song that stops as it plays, as when another device takes over: the event doesn't say where it was
         const bool cut = e.kind == librespot_player_stopped && r->placed && r->place.state == spt_rec_session_playing;
-        struct spt_last_place cut_at = spt_last_place_later(&r->place, platform_timer_ms() - r->place_ms);
+        struct spt_last_place cut_at = spt_last_place_cut(&r->place, platform_timer_ms() - r->place_ms);
         const bool shown = spt_shown_told(&r->shown, &e, platform_unix_ms());
         platform_mutex_unlock(&app->lock);
         struct alloc_arena arena;

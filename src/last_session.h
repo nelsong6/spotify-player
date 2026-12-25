@@ -56,6 +56,9 @@ bool spt_last_place_of(const struct librespot_player_event *e, enum spt_rec_sess
 
 // Where a song last recorded at last is since_ms later: further on in it while it plays, else where it was.
 struct spt_last_place spt_last_place_later(const struct spt_last_place *last, uint64_t since_ms);
+// Where a song that was cut short then stands, as when another device takes over: paused, or the next session, hours
+// later, would play it by itself.
+struct spt_last_place spt_last_place_cut(const struct spt_last_place *last, uint64_t since_ms);
 
 // --- What the history and the play report say of a play (history.rs's describe, play_report's context)
 
