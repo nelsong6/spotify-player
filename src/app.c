@@ -12,6 +12,7 @@
 #include "buildinfo.h"
 #include "drawn.h"
 #include "platform/core.h"
+#include "platform/environment.h"
 #include "platform/system.h"
 #include "platform/tty.h"
 #include "problem.h"
@@ -142,12 +143,13 @@ uint64_t spt_app_watch(struct spt_app *app, uint64_t now_ms) {
 }
 
 // A PC that only hears the session has an update of its ix wait for the song's end or a pause too, as the session's own
-// PC does (not_yet.h), which speaks for itself. The wait ends HOUSE_JOB_NOT_YET_MS after the song's start, whatever
-// plays. Where the session moves to another PC or from one in a song, the song counts as begun then for the one that
-// waits next. Looked at in each turn of the loop: all it goes by wakes that, which PC has the session among it (its first
-// word to the shared screen). When it has to be looked at again, if nothing changes before.
+// PC does (not_yet.h), which speaks for itself; one where nobody is signed in hears nothing. The wait ends
+// HOUSE_JOB_NOT_YET_MS after the song's start, whatever plays. Where the session moves to another PC or from one in a
+// song, the song counts as begun then for the one that waits next. Looked at in each turn of the loop: all it goes by
+// wakes that, which PC has the session among it (its first word to the shared screen). When it has to be looked at
+// again, if nothing changes before.
 static uint64_t app_song_heard(struct spt_app *app, uint64_t now_ms) {
-    const bool here = app->has_cast && spt_cast_is_listening(&app->cast) &&
+    const bool here = app->has_cast && spt_cast_is_listening(&app->cast) && !platform_desktop_away() &&
                       !house_backend_pc_holds(STR(HOUSE_BACKEND_JOB_SPOTIFY), nullptr);
     spt_state_lock(&app->state);
     const bool plays = here && spt_player_is_playing(&app->state.player);
