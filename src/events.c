@@ -723,7 +723,7 @@ static bool events_jump_to_playing(struct spt_event *c) {
     struct spt_page *page = spt_ui_current_page(c->ui);
     if (!page->context.some || !page->context.value.id.some) return true;
     size_t len = 0;
-    struct spt_track *tracks = spt_app_data_context_tracks(&c->s->data, &page->context.value.id.value, &len, c->now_ms);
+    struct spt_track *tracks = spt_app_data_context_tracks(&c->s->data, &page->context.value.id.value, &len);
     struct buf uri;
     buf_init(&uri, &c->scratch.base);
     for (size_t i = 0; i < len; i++) {

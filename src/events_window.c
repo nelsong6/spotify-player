@@ -571,7 +571,7 @@ static struct spt_context *evwin_context(struct spt_event *c, const struct spt_c
     struct buf uri;
     buf_init(&uri, &c->scratch.base);
     spt_context_id_uri(&uri, id);
-    return spt_cache_get(&c->s->data.caches.context, buf_str(&uri), c->now_ms);
+    return spt_cache_shown(&c->s->data.caches.context, buf_str(&uri));
 }
 
 // The artist page's focus, false when the page has no artist window state.
@@ -676,7 +676,7 @@ enum status spt_event_focused_context_command(struct spt_event *c, struct spt_co
     bool sorts = evwin_sort_order(command, &order);
     if (sorts || command.kind == spt_command_reverse_track_order) {
         size_t len = 0;
-        struct spt_track *tracks = spt_app_data_context_tracks(&c->s->data, id, &len, c->now_ms);
+        struct spt_track *tracks = spt_app_data_context_tracks(&c->s->data, id, &len);
         if (tracks != nullptr && sorts) {
             spt_stable_sort(tracks, len, sizeof *tracks, evwin_compare_tracks, &order, &c->scratch.base);
         } else if (tracks != nullptr) {

@@ -219,7 +219,7 @@ STATUS static enum status clis_random_track(struct spt_cli_server *s, str playli
         bool cached = false;
         spt_state_lock(state);
         size_t len = 0;
-        struct spt_track *tracks = spt_app_data_context_tracks(&state->data, &context, &len, platform_timer_ms());
+        struct spt_track *tracks = spt_app_data_context_tracks(&state->data, &context, &len);
         if (tracks != nullptr) {
             cached = true;
             if (len > 0) {

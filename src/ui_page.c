@@ -456,7 +456,7 @@ static void page_context(struct tui_frame *f, const struct spt_view *v, bool act
     struct buf uri;
     buf_init(&uri, a);
     spt_context_id_uri(&uri, &cv->id.value);
-    const struct spt_context *c = spt_cache_get(&data->caches.context, buf_str(&uri), v->mono_ms);
+    const struct spt_context *c = spt_cache_shown(&data->caches.context, buf_str(&uri));
     if (c == nullptr) {
         page_awaited(f, v, buf_str(&uri), page_loading_text(f, &cv->id.value), rect);
         return;
@@ -584,8 +584,8 @@ static void page_search(struct tui_frame *f, const struct spt_view *v, bool acti
     struct spt_memory_caches *caches = &v->state->data.caches;
     enum spt_search_focus focus = sv->state.focus;
     str query = buf_str(&sv->current_query);
-    const struct spt_search_entry *entry = spt_cache_get(&caches->search, query, v->mono_ms);
-    const struct spt_search_results *results = spt_search_results(caches, query, v->mono_ms);
+    const struct spt_search_entry *entry = spt_cache_shown(&caches->search, query);
+    const struct spt_search_results *results = spt_search_results(caches, query);
 
     rect = spt_ui_block(f, v, STR("Search"), TUI_BORDER_ALL, rect);
     str status = {0};
