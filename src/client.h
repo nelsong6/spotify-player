@@ -112,7 +112,8 @@ DECL_CHOICE(spt_client_request_kind, SPT_CLIENT_REQUEST_KINDS);
     X(opt(record(spt_item_id)), item_id, "item_id")                                                                    \
     X(opt(record(spt_player_request)), player, "player")                                                               \
     X(opt(record(spt_session_playback)), playback, "playback")                                                         \
-    X(i64, progress_ahead_ms, "progress_ahead_ms", .flags = DECL_DEFAULT)
+    X(i64, progress_ahead_ms, "progress_ahead_ms", .flags = DECL_DEFAULT)                                              \
+    X(u64, number, "number", .flags = DECL_SKIP) // its id in the state's requests, once it is taken up
 DECL_RECORD(spt_client_request, SPT_CLIENT_REQUEST_FIELDS);
 
 // What the request does, as the screen names it ("skip to the next song"), for one a person asked

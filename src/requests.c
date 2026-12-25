@@ -36,6 +36,12 @@ uint64_t spt_request_start(struct spt_request_tracker *t, str request, str actio
     return r->id;
 }
 
+void spt_request_shows(struct spt_request_tracker *t, uint64_t id) {
+    for (size_t i = 0; i < t->in_flight_len; i++) {
+        if (t->in_flight[i].id == id) t->in_flight[i].action = (str){0};
+    }
+}
+
 void spt_request_finish(struct spt_request_tracker *t, uint64_t id, bool failed, str error) {
     size_t at = 0;
     while (at < t->in_flight_len && t->in_flight[at].id != id) at++;

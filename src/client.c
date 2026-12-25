@@ -1001,6 +1001,16 @@ STATUS static enum status client_saved_shows(struct spt_client *c, struct error 
     return status_ok;
 }
 
+// --- Contexts and radios ---------------------------------------------------------------------------
+
+static void client_tracks_context(struct spt_context *out, struct spt_track_list *tracks, str desc,
+                                  struct allocator *a) {
+    *out = (struct spt_context){.kind = spt_context_tracks};
+    client_swap_lists(&out->tracks, &tracks->items);
+    buf_init(&out->desc, a);
+    buf_put(&out->desc, desc);
+}
+
 // The liked tracks read so far, shown on their page: at first, and as often as they are twice as many as it shows (one
 // from before shows more). Over as it is put there, as the page isn't loaded yet. Under the lock.
 static void client_show_liked(struct spt_client *c, const struct spt_track_list *tracks, size_t total) {
@@ -1017,75 +1027,83 @@ static void client_show_liked(struct spt_client *c, const struct spt_track_list 
     decl_drop(&spt_context_decl, &context);
 }
 
-// The liked tracks, kept in the user data and its file as well as returned. They are asked for from the newest on until
-// the count says that the others are those known from before: one request, as a rule. The first time they are read to
-// the end, 50 a request and ten requests in half a minute, so what is here is shown meanwhile.
-STATUS static enum status client_liked_tracks(struct spt_client *c, struct spt_track_list *tracks, struct error *err) {
-    *tracks = (struct spt_track_list){0};
+// The liked tracks' page, and with it the user data's and its file. They are asked for from the newest on until the
+// count says that the others are those known from before: one request, as a rule. The first time they are read to the
+// end, 50 a request and ten requests in half a minute, so what is here is shown meanwhile, and nobody waits any longer
+// for request (its id in the state's requests).
+STATUS static enum status client_get_liked(struct spt_client *c, uint64_t request, struct error *err) {
     struct spt_state *s = c->state;
     struct spt_user_data *data = &s->data.user_data;
-    size_t left_out = 0;
-    bool known = false, whole = false;
+    struct spt_track_list tracks = {0};
+    size_t left_out = 0, total = 0;
+    bool known = false, whole = false, moved = false;
     enum status result = status_ok;
     spt_state_lock(s);
-    c->liked = tracks;
+    if (c->liked != nullptr) { // they are being read: their page gets them
+        spt_state_unlock(s);
+        return status_ok;
+    }
+    c->liked = &tracks;
     while (!known && !whole) {
-        const size_t from = tracks->items.len + left_out;
+        const size_t from = tracks.items.len + left_out;
         spt_state_unlock(s);
         struct spt_liked_page page;
         result = spt_web_liked_page(&c->web, from, &page, err);
         spt_state_lock(s);
         if (result != status_ok) break;
-        if (tracks->items.len + left_out != from) { // liked or unliked here meanwhile: this may begin wrong
+        if (tracks.items.len + left_out != from) { // liked or unliked here meanwhile: this may begin wrong
             decl_drop(&spt_track_list_decl, &page.tracks);
+            total = 0;
             continue;
         }
+        moved = moved || (total != 0 && page.total != total); // elsewhere: one can have slipped past between two pages
+        total = page.total;
         for (size_t i = 0; i < page.tracks.items.len; i++) {
-            *DECL_PUSH(tracks->items, c->a) = page.tracks.items.items[i];
+            *DECL_PUSH(tracks.items, c->a) = page.tracks.items.items[i];
             page.tracks.items.items[i] = (struct spt_track){0};
         }
         decl_drop(&spt_track_list_decl, &page.tracks);
         left_out += page.left_out;
         whole = page.last;
-        known = !whole && spt_user_data_liked_now(data, tracks->items.items, tracks->items.len, page.total);
-        if (!whole && !known) client_show_liked(c, tracks, page.total);
+        known = !whole && !moved && spt_user_data_liked_now(data, tracks.items.items, tracks.items.len, total);
+        if (!whole && !known) {
+            client_show_liked(c, &tracks, total);
+            spt_request_shows(&s->requests, request);
+        }
     }
     c->liked = nullptr;
-    if (whole) spt_user_data_liked_all(data, tracks->items.items, tracks->items.len, left_out);
-    decl_drop(&spt_track_list_decl, tracks);
+    // with one more left out than there is, the count doesn't agree the next time, and they are read whole again
+    if (whole) spt_user_data_liked_all(data, tracks.items.items, tracks.items.len, left_out + (moved ? 1 : 0));
+    decl_drop(&spt_track_list_decl, &tracks);
     if (result == status_ok) {
-        spt_user_data_liked(data, tracks, c->a);
+        spt_user_data_liked(data, &tracks, c->a);
+        struct spt_context context;
+        client_tracks_context(&context, &tracks, STR("User's liked tracks"), c->a);
+        spt_cache_insert(&s->data.caches.context, STR(SPT_USER_LIKED_TRACKS_URI), &context, SPT_TTL_MS, client_now());
+        decl_drop(&spt_context_decl, &context);
         client_store(c, spt_file_cache_saved_tracks, "saved tracks");
     }
     spt_state_unlock(s);
     return result;
 }
 
-// --- Contexts and radios ---------------------------------------------------------------------------
-
-static void client_tracks_context(struct spt_context *out, struct spt_track_list *tracks, str desc,
-                                  struct allocator *a) {
-    *out = (struct spt_context){.kind = spt_context_tracks};
-    client_swap_lists(&out->tracks, &tracks->items);
-    buf_init(&out->desc, a);
-    buf_put(&out->desc, desc);
-}
-
 STATUS enum status spt_web_radio_tracks(struct spt_web *w, str seed_uri, struct spt_track_list *out,
                                         struct error *err);
 
-STATUS static enum status client_get_context(struct spt_client *c, const struct spt_context_id *id,
+STATUS static enum status client_get_context(struct spt_client *c, const struct spt_context_id *id, uint64_t request,
                                              struct error *err) {
     struct spt_state *s = c->state;
     struct buf uri;
     buf_init(&uri, c->a);
     spt_context_id_uri(&uri, id);
-    // the liked tracks are always fetched, to keep the user data's in step
-    bool liked = str_eq(buf_str(&uri), STR(SPT_USER_LIKED_TRACKS_URI));
+    if (str_eq(buf_str(&uri), STR(SPT_USER_LIKED_TRACKS_URI))) { // always, to keep the user data's in step
+        buf_drop(&uri);
+        return client_get_liked(c, request, err);
+    }
     spt_state_lock(s);
     bool cached = spt_cache_get(&s->data.caches.context, buf_str(&uri), client_now()) != nullptr;
     spt_state_unlock(s);
-    if (cached && !liked) {
+    if (cached) {
         buf_drop(&uri);
         return status_ok;
     }
@@ -1114,9 +1132,6 @@ STATUS static enum status client_get_context(struct spt_client *c, const struct 
             if (result == status_ok) {
                 client_tracks_context(&context, &tracks, STR("User's recently played tracks"), c->a);
             }
-        } else if (liked) {
-            result = client_liked_tracks(c, &tracks, err);
-            if (result == status_ok) client_tracks_context(&context, &tracks, STR("User's liked tracks"), c->a);
         } else if (tracks_uri.len >= 6 && str_eq(str_slice(tracks_uri, 0, 6), STR("radio:"))) {
             result = spt_web_radio_tracks(&c->web, str_slice(tracks_uri, 6, tracks_uri.len - 6), &tracks, err);
             if (result == status_ok) client_tracks_context(&context, &tracks, buf_str(&id->tracks.value.kind), c->a);
@@ -1769,7 +1784,7 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
             error_set(err, "no context");
             return status_failed;
         }
-        result = client_get_context(c, &r->context.value, err);
+        result = client_get_context(c, &r->context.value, r->number, err);
         break;
     case spt_request_search: result = client_search(c, buf_str(&r->text), err); break;
     case spt_request_add_playable_to_queue: result = spt_web_add_to_queue(&c->web, buf_str(&r->uri), nullptr, err); break;
@@ -1835,7 +1850,7 @@ static void client_work_on(struct spt_client *c, struct platform_queue *queue) {
         buf_init(&debug, c->a);
         decl_json_write(&spt_client_request_decl, r, decl_json_compact, &debug);
         spt_state_lock(s);
-        uint64_t id = spt_request_start(&s->requests, buf_str(&debug), action);
+        const uint64_t id = r->number = spt_request_start(&s->requests, buf_str(&debug), action);
         spt_state_unlock(s);
         buf_drop(&debug);
         struct error err;
