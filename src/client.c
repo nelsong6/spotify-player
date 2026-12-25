@@ -710,8 +710,9 @@ STATUS static enum status client_follow(struct spt_client *c, const struct spt_s
     spt_player_set_queue(&s->player, has_queue, &queue);
     bool new_playback = client_apply_playback(s, has_playback, &playback);
     s->player.following = pushed->following;
-    if (pushed->left_off || pushed->following) {
-        // nothing of ours is loaded on Spotify, so play resumes the saved session, taking control back
+    if (pushed->following || (pushed->left_off && !c->relay.own)) {
+        // nothing of ours is loaded on Spotify, so play resumes the saved session, taking control back; ix's own does
+        // that itself, whatever is pressed
         if (s->player.has_buffered) spt_playback_metadata_drop(&s->player.buffered);
         s->player.has_buffered = false;
     }
