@@ -7,6 +7,7 @@
 #include "drawn.h"
 #include "spt_doors.h"
 #include "platform/core.h"
+#include "platform/environment.h"
 #include "platform/file.h"
 #include "platform/system.h"
 #include "problem.h"
@@ -455,6 +456,11 @@ static bool cast_handle(struct spt_cast *c, const struct spt_cast_header *header
         break;
     }
     case spt_cast_wire_chunk:
+        if (platform_desktop_away()) { // the session counts it out 30 s later, and pauses if nobody else listens
+            cast_fail(f, "");
+            error_set(&f->root, "nobody is signed in to this PC");
+            return false;
+        }
         if (spt_cast_clock_is_synced(&c->clock)) {
             int64_t now = spt_cast_clock_server_now(&c->clock, spt_cast_now_us());
             spt_cast_feed_push_chunk(&c->feed, m->timestamp, m->payload, now, platform_timer_ms());
@@ -851,6 +857,13 @@ static void cast_connection_run(void *arg) {
     struct spt_tries tries;               // why it isn't, each reason said once
     spt_tries_init(&tries, c->a);
     while (!cast_stopping(c)) {
+        if (platform_desktop_away()) { // no speaker, and nobody to hear one, until somebody signs in
+            spt_problem_clear(spt_problem_audio);
+            (void)cast_pause(c, CAST_RECONNECT_MS, false);
+            there = platform_timer_ms();
+            said = false;
+            continue;
+        }
         const uint64_t from = platform_timer_ms();
         buf_clear(&f.context);
         f.root = (struct error){0};
