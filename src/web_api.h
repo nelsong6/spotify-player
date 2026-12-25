@@ -96,9 +96,12 @@ STATUS enum status spt_web_random_playlist_track(struct spt_web *w, str playlist
 typedef enum status spt_web_get_fn(void *ctx, str endpoint, struct buf *out, struct error *err);
 STATUS enum status spt_random_playlist_track(struct allocator *a, spt_web_get_fn *get, void *ctx, str playlist_id,
                                              struct spt_track *out, struct error *err);
-// A radio's tracks, from its seed's URI: the session's radio, each track asked for alone (a
-// development-mode app is refused the batch endpoint), those that fail left out, and a track seed
-// first.
+// Several tracks' details in one GET, which ix's own session answers from the player's metadata: "<this><id>,<id>...". A
+// development-mode app is refused it by the Web API. The answer is {"tracks":[...]}, which spt_tracks_read adds to out.
+#define SPT_TRACKS_AT_ONCE "tracks?ids="
+void spt_tracks_read(struct yyjson_val *root, struct spt_track_list *out, struct allocator *a);
+// A radio's tracks, from its seed's URI: the session's radio, its tracks asked for at once, or each alone where that is
+// refused, those that fail left out, and a track seed first.
 STATUS enum status spt_web_radio_tracks(struct spt_web *w, str seed_uri, struct spt_track_list *out, struct error *err);
 // Puts seed first, without the same track or another release of it (its name and artists).
 void spt_move_seed_track_to_front(struct spt_track_list *tracks, struct spt_track *seed);

@@ -829,6 +829,29 @@ void spt_move_seed_track_to_front(struct spt_track_list *tracks, struct spt_trac
     *seed = (struct spt_track){0};
 }
 
+void spt_tracks_read(yyjson_val *root, struct spt_track_list *out, struct allocator *a) {
+    web_each_of(yyjson_obj_get(root, "tracks"), web_each_track, &(struct web_fill){&out->items, a});
+}
+
+// The radio's tracks in one request.
+STATUS static enum status web_tracks(struct spt_web *w, const struct spt_radio_ids *ids, struct spt_track_list *out,
+                                     struct error *err) {
+    struct buf endpoint;
+    buf_init(&endpoint, w->a);
+    buf_put(&endpoint, STR(SPT_TRACKS_AT_ONCE));
+    for (size_t i = 0; i < ids->ids.len; i++) {
+        if (i > 0) buf_put_byte(&endpoint, ',');
+        buf_put(&endpoint, buf_str(&ids->ids.items[i]));
+    }
+    yyjson_doc *doc = nullptr;
+    const enum status result = web_get_json(w, buf_str(&endpoint), &doc, err);
+    buf_drop(&endpoint);
+    if (result != status_ok) return result;
+    spt_tracks_read(yyjson_doc_get_root(doc), out, w->a);
+    yyjson_doc_free(doc);
+    return status_ok;
+}
+
 STATUS enum status spt_web_radio_tracks(struct spt_web *w, str seed_uri, struct spt_track_list *out,
                                         struct error *err) {
     *out = (struct spt_track_list){0};
@@ -841,8 +864,10 @@ STATUS enum status spt_web_radio_tracks(struct spt_web *w, str seed_uri, struct 
             return status_failed;
         }
     }
-    // one request a track, in the radio's order: those that fail are left out
-    for (size_t i = 0; i < ids.ids.len; i++) {
+    struct error refused;
+    const bool at_once = ids.ids.len > 0 && web_tracks(w, &ids, out, &refused) == status_ok;
+    // else one request a track, in the radio's order: those that fail are left out
+    for (size_t i = 0; !at_once && i < ids.ids.len; i++) {
         str id = buf_str(&ids.ids.items[i]);
         struct spt_track track;
         struct error why;
