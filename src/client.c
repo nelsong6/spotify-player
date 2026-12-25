@@ -133,6 +133,7 @@ static bool client_load_key(const struct spt_client_request *r, struct buf *out)
         return true;
     case spt_request_get_lyrics: spt_id_uri(out, spt_id_track, buf_str(&r->id)); return true;
     case spt_request_show_saved_radio: buf_put(out, STR(SPT_LOAD_SAVED_RADIO)); return true;
+    case spt_request_get_current_user: buf_put(out, STR(SPT_LOAD_USER)); return true;
     case spt_request_player:
     case spt_request_steer:
     case spt_request_mute_pc:
@@ -145,7 +146,6 @@ static bool client_load_key(const struct spt_client_request *r, struct buf *out)
     case spt_request_add_to_library:
     case spt_request_delete_from_library:
     case spt_request_create_playlist:
-    case spt_request_get_current_user:
     case spt_request_refresh_library:
     case spt_request_get_user_saved_shows:
     case spt_request_get_current_playback:
@@ -879,11 +879,44 @@ static void client_swap_lists(void *x, void *y) {
         decl_drop(&type##_decl, &(list));                                                                              \
     } while (0)
 
+// The id of the playlist that the playlist list is on, appended to out. Under the lock.
+static void client_picked_playlist(struct spt_state *s, struct buf *out) {
+    if (!s->ui.screen.popup.some || !s->ui.screen.popup.value.user_playlist_list.some) return;
+    const struct spt_playlist_popup *p = &s->ui.screen.popup.value.user_playlist_list.value.t;
+    struct tui_arena scratch;
+    tui_arena_init(&scratch, s->a);
+    const struct spt_playlist_folder_item **items = nullptr;
+    size_t n = spt_playlist_popup_items(&s->data.user_data, &p->action, &items, &scratch.base);
+    size_t at = p->list.selected.some ? p->list.selected.value : 0;
+    if (at < n && items[at]->playlist.some) buf_put(out, buf_str(&items[at]->playlist.value.id.id));
+    tui_arena_drop(&scratch);
+}
+
+// The playlist list on the playlist of that id again, wherever it is now, and closed where that is gone: Enter never puts a
+// song into another one than was picked. Under the lock.
+static void client_pick_playlist(struct spt_state *s, str id) {
+    if (id.len == 0) return;
+    struct spt_playlist_popup *p = &s->ui.screen.popup.value.user_playlist_list.value.t;
+    struct tui_arena scratch;
+    tui_arena_init(&scratch, s->a);
+    const struct spt_playlist_folder_item **items = nullptr;
+    size_t n = spt_playlist_popup_items(&s->data.user_data, &p->action, &items, &scratch.base);
+    size_t at = 0;
+    while (at < n && !(items[at]->playlist.some && str_eq(buf_str(&items[at]->playlist.value.id.id), id))) at++;
+    p->list.selected.some = true;
+    p->list.selected.value = at;
+    tui_arena_drop(&scratch);
+    if (at == n) spt_ui_close_popup(&s->ui);
+}
+
 STATUS static enum status client_playlists(struct spt_client *c, struct error *err) {
     struct spt_playlist_list playlists;
     if (spt_web_playlists(&c->web, &playlists, err) != status_ok) return status_failed;
     struct spt_state *s = c->state;
+    struct buf picked;
+    buf_init(&picked, c->a);
     spt_state_lock(s);
+    client_picked_playlist(s, &picked);
     struct spt_user_data *data = &s->data.user_data;
     for (size_t i = 0; i < data->playlists.len; i++) {
         decl_drop(&spt_playlist_folder_item_decl, &data->playlists.items[i]);
@@ -901,7 +934,10 @@ STATUS static enum status client_playlists(struct spt_client *c, struct error *e
         }
     }
     client_store(c, spt_file_cache_playlists, "playlists");
+    spt_library_sort(data, s->data.order, c->a);
+    client_pick_playlist(s, buf_str(&picked));
     spt_state_unlock(s);
+    buf_drop(&picked);
     decl_drop(&spt_playlist_list_decl, &playlists);
     return status_ok;
 }
@@ -912,6 +948,7 @@ STATUS static enum status client_followed_artists(struct spt_client *c, struct e
     spt_state_lock(c->state);
     CLIENT_REPLACE_LIST(spt_artist_list, c->state->data.user_data.followed_artists, artists);
     client_store(c, spt_file_cache_followed_artists, "followed artists");
+    spt_library_sort(&c->state->data.user_data, c->state->data.order, c->a);
     spt_state_unlock(c->state);
     return status_ok;
 }
@@ -922,6 +959,7 @@ STATUS static enum status client_saved_albums(struct spt_client *c, struct error
     spt_state_lock(c->state);
     CLIENT_REPLACE_LIST(spt_album_list, c->state->data.user_data.saved_albums, albums);
     client_store(c, spt_file_cache_saved_albums, "saved albums");
+    spt_library_sort(&c->state->data.user_data, c->state->data.order, c->a);
     spt_state_unlock(c->state);
     return status_ok;
 }
@@ -1931,6 +1969,11 @@ static bool client_lyrics_page(struct spt_state *s, const struct spt_lyrics_vari
 uint64_t spt_client_page_events(struct spt_client *c, bool settled, bool visualization_shown, uint64_t now_ms) {
     struct spt_state *s = c->state;
     uint64_t next = spt_loads_next(&s->loads, now_ms);
+    spt_state_lock(s);
+    // whose library it is, which the playlists that can be changed hang on: Spotify was away when it was asked
+    const bool known = s->data.user_data.user.some;
+    spt_state_unlock(s);
+    if (!known && spt_loads_due(&s->loads, STR(SPT_LOAD_USER), now_ms)) client_send_kind(c, spt_request_get_current_user);
     spt_state_lock(s);
     struct spt_page *page = spt_ui_current_page(&s->ui);
     struct spt_client_request request = {0};

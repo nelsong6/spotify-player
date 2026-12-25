@@ -281,6 +281,105 @@ size_t spt_user_data_liked_by_artist(const struct spt_user_data *data, str artis
     return n;
 }
 
+// --- The library's order -------------------------------------------------------------------------------
+
+// Two lower-cased texts, reused by each comparison.
+struct library_sort_keys {
+    struct buf x, y;
+};
+
+static int library_compare_lowercase(struct library_sort_keys *keys) {
+    str x = buf_str(&keys->x), y = buf_str(&keys->y);
+    int byte = memcmp(x.ptr, y.ptr, x.len < y.len ? x.len : y.len);
+    if (byte != 0) return byte;
+    return x.len < y.len ? -1 : x.len > y.len ? 1 : 0;
+}
+
+static int library_lowercase_pair(struct library_sort_keys *keys, str x, str y) {
+    buf_clear(&keys->x);
+    buf_clear(&keys->y);
+    spt_lowercase(&keys->x, x);
+    spt_lowercase(&keys->y, y);
+    return library_compare_lowercase(keys);
+}
+
+// Folders first, then by the Display in lower case.
+static int library_compare_alphabetically(const void *x, const void *y, void *ctx) {
+    const struct spt_playlist_folder_item *a = x, *b = y;
+    if (a->folder.some != b->folder.some) return a->folder.some ? -1 : 1;
+    struct library_sort_keys *keys = ctx;
+    struct buf ta, tb;
+    buf_init(&ta, keys->x.a);
+    buf_init(&tb, keys->x.a);
+    spt_playlist_folder_item_display(&ta, a);
+    spt_playlist_folder_item_display(&tb, b);
+    int result = library_lowercase_pair(keys, buf_str(&ta), buf_str(&tb));
+    buf_drop(&ta);
+    buf_drop(&tb);
+    return result;
+}
+
+static int library_compare_album_names(const void *x, const void *y, void *ctx) {
+    return library_lowercase_pair(ctx, buf_str(&((const struct spt_album *)x)->name),
+                               buf_str(&((const struct spt_album *)y)->name));
+}
+
+static int library_compare_artist_names(const void *x, const void *y, void *ctx) {
+    return library_lowercase_pair(ctx, buf_str(&((const struct spt_artist *)x)->name),
+                               buf_str(&((const struct spt_artist *)y)->name));
+}
+
+static int library_compare_usize(size_t x, size_t y) {
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+
+// Folders first (in their place), then the playlists by their folder and snapshot id.
+static int library_compare_recent(const void *x, const void *y, void *ctx) {
+    (void)ctx;
+    const struct spt_playlist_folder_item *a = x, *b = y;
+    if (a->folder.some || b->folder.some) {
+        if (a->folder.some && b->folder.some) return 0;
+        return a->folder.some ? -1 : 1;
+    }
+    const struct spt_playlist *p = &a->playlist.value, *q = &b->playlist.value;
+    if (p->current_folder_id != q->current_folder_id) {
+        return library_compare_usize(p->current_folder_id, q->current_folder_id);
+    }
+    str s = buf_str(&p->snapshot_id), t = buf_str(&q->snapshot_id);
+    int byte = memcmp(s.ptr, t.ptr, s.len < t.len ? s.len : t.len);
+    if (byte != 0) return byte;
+    return library_compare_usize(s.len, t.len);
+}
+
+// The newest added first.
+static int library_compare_added(const void *x, const void *y, void *ctx) {
+    (void)ctx;
+    uint64_t a = ((const struct spt_album *)x)->added_at, b = ((const struct spt_album *)y)->added_at;
+    return a > b ? -1 : a < b ? 1 : 0;
+}
+
+void spt_library_sort(struct spt_user_data *data, enum spt_library_order order, struct allocator *a) {
+    if (order == spt_library_as_given) return;
+    if (order == spt_library_by_recent) {
+        spt_stable_sort(data->playlists.items, data->playlists.len, sizeof *data->playlists.items,
+                        library_compare_recent, nullptr, a);
+        spt_stable_sort(data->saved_albums.items, data->saved_albums.len, sizeof *data->saved_albums.items,
+                        library_compare_added, nullptr, a);
+        return;
+    }
+    struct library_sort_keys keys;
+    buf_init(&keys.x, a);
+    buf_init(&keys.y, a);
+    spt_stable_sort(data->playlists.items, data->playlists.len, sizeof *data->playlists.items,
+                    library_compare_alphabetically, &keys, a);
+    spt_stable_sort(data->saved_albums.items, data->saved_albums.len, sizeof *data->saved_albums.items,
+                    library_compare_album_names, &keys, a);
+    spt_stable_sort(data->followed_artists.items, data->followed_artists.len, sizeof *data->followed_artists.items,
+                    library_compare_artist_names, &keys, a);
+    buf_drop(&keys.x);
+    buf_drop(&keys.y);
+}
+
 // --- Folders -----------------------------------------------------------------------------------------
 
 static void add_folders(const struct spt_playlist_folder_node *nodes, size_t count, struct spt_playlist *playlists,

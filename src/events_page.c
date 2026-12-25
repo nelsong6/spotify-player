@@ -34,109 +34,16 @@ static void evpage_library_items(struct spt_event *c, const struct spt_library_p
     }
 }
 
-// Two lower-cased texts, reused by each comparison.
-struct evpage_sort_keys {
-    struct buf x, y;
-};
-
-static int evpage_compare_lowercase(struct evpage_sort_keys *keys) {
-    str x = buf_str(&keys->x), y = buf_str(&keys->y);
-    int byte = memcmp(x.ptr, y.ptr, x.len < y.len ? x.len : y.len);
-    if (byte != 0) return byte;
-    return x.len < y.len ? -1 : x.len > y.len ? 1 : 0;
-}
-
-static int evpage_lowercase_pair(struct evpage_sort_keys *keys, str x, str y) {
-    buf_clear(&keys->x);
-    buf_clear(&keys->y);
-    spt_lowercase(&keys->x, x);
-    spt_lowercase(&keys->y, y);
-    return evpage_compare_lowercase(keys);
-}
-
-// Folders first, then by the Display in lower case.
-static int evpage_compare_alphabetically(const void *x, const void *y, void *ctx) {
-    const struct spt_playlist_folder_item *a = x, *b = y;
-    if (a->folder.some != b->folder.some) return a->folder.some ? -1 : 1;
-    struct evpage_sort_keys *keys = ctx;
-    struct buf ta, tb;
-    buf_init(&ta, keys->x.a);
-    buf_init(&tb, keys->x.a);
-    spt_playlist_folder_item_display(&ta, a);
-    spt_playlist_folder_item_display(&tb, b);
-    int result = evpage_lowercase_pair(keys, buf_str(&ta), buf_str(&tb));
-    buf_drop(&ta);
-    buf_drop(&tb);
-    return result;
-}
-
-static int evpage_compare_album_names(const void *x, const void *y, void *ctx) {
-    return evpage_lowercase_pair(ctx, buf_str(&((const struct spt_album *)x)->name),
-                               buf_str(&((const struct spt_album *)y)->name));
-}
-
-static int evpage_compare_artist_names(const void *x, const void *y, void *ctx) {
-    return evpage_lowercase_pair(ctx, buf_str(&((const struct spt_artist *)x)->name),
-                               buf_str(&((const struct spt_artist *)y)->name));
-}
-
-static int evpage_compare_usize(size_t x, size_t y) {
-    return x < y ? -1 : x > y ? 1 : 0;
-}
-
-// Folders first (in their place), then the playlists by their folder and snapshot id.
-static int evpage_compare_recent(const void *x, const void *y, void *ctx) {
-    (void)ctx;
-    const struct spt_playlist_folder_item *a = x, *b = y;
-    if (a->folder.some || b->folder.some) {
-        if (a->folder.some && b->folder.some) return 0;
-        return a->folder.some ? -1 : 1;
-    }
-    const struct spt_playlist *p = &a->playlist.value, *q = &b->playlist.value;
-    if (p->current_folder_id != q->current_folder_id) {
-        return evpage_compare_usize(p->current_folder_id, q->current_folder_id);
-    }
-    str s = buf_str(&p->snapshot_id), t = buf_str(&q->snapshot_id);
-    int byte = memcmp(s.ptr, t.ptr, s.len < t.len ? s.len : t.len);
-    if (byte != 0) return byte;
-    return evpage_compare_usize(s.len, t.len);
-}
-
-// The newest added first.
-static int evpage_compare_added(const void *x, const void *y, void *ctx) {
-    (void)ctx;
-    uint64_t a = ((const struct spt_album *)x)->added_at, b = ((const struct spt_album *)y)->added_at;
-    return a > b ? -1 : a < b ? 1 : 0;
-}
-
-static void evpage_sort_library(struct spt_event *c, bool alphabetically) {
-    struct spt_user_data *data = &c->s->data.user_data;
-    struct allocator *a = &c->scratch.base;
-    struct evpage_sort_keys keys;
-    buf_init(&keys.x, a);
-    buf_init(&keys.y, a);
-    if (alphabetically) {
-        spt_stable_sort(data->playlists.items, data->playlists.len, sizeof *data->playlists.items,
-                        evpage_compare_alphabetically, &keys, a);
-        spt_stable_sort(data->saved_albums.items, data->saved_albums.len, sizeof *data->saved_albums.items,
-                        evpage_compare_album_names, &keys, a);
-        spt_stable_sort(data->followed_artists.items, data->followed_artists.len,
-                        sizeof *data->followed_artists.items, evpage_compare_artist_names, &keys, a);
-        return;
-    }
-    spt_stable_sort(data->playlists.items, data->playlists.len, sizeof *data->playlists.items, evpage_compare_recent,
-                    nullptr, a);
-    spt_stable_sort(data->saved_albums.items, data->saved_albums.len, sizeof *data->saved_albums.items,
-                    evpage_compare_added, nullptr, a);
-}
-
 static bool evpage_library_command(struct spt_event *c, struct spt_command command) {
     if (command.kind == spt_command_search) {
         spt_ui_new_search_popup(c->ui);
         return true;
     }
-    if (command.kind == spt_command_sort_library_alphabetically) evpage_sort_library(c, true);
-    if (command.kind == spt_command_sort_library_by_recent) evpage_sort_library(c, false);
+    const bool by_name = command.kind == spt_command_sort_library_alphabetically;
+    if (by_name || command.kind == spt_command_sort_library_by_recent) {
+        c->s->data.order = by_name ? spt_library_by_name : spt_library_by_recent;
+        spt_library_sort(&c->s->data.user_data, c->s->data.order, &c->scratch.base);
+    }
 
     struct spt_library_page *library = &spt_ui_current_page(c->ui)->library.value.state;
     struct spt_items items;
