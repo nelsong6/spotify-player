@@ -125,6 +125,10 @@ STATUS enum status spt_app_attach(struct spt_app *app, struct error *err) {
     }
     spt_screen_init(&app->screen, &app->state, &app->client, app->a);
     if (app->screen_port != 0) app->screen.port = app->screen_port;
+    app->screen.hooks = (struct spt_screen_hooks){.mute_here = spt_cast_mute_hook, .ctx = &app->cast};
+    spt_state_lock(&app->state); // the client's workers have begun
+    app->state.hooks = (struct spt_state_hooks){.following = spt_cast_following_hook, .ctx = &app->cast};
+    spt_state_unlock_read(&app->state);
     app->has_screen = true;
     app->events.screen = &app->screen;
     if (spt_screen_start(&app->screen, &why) != status_ok) {
