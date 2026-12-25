@@ -345,7 +345,7 @@ static void app_moved(struct spt_session_app *app) {
 }
 
 // The while of app_sounds, and a song whose length isn't known.
-enum : int64_t { APP_SOUNDS_MS = 120000, APP_SONG_UNKNOWN_MS = 600000 };
+enum : int64_t { APP_SOUNDS_MS = 15000, APP_SONG_UNKNOWN_MS = 600000 };
 
 // Music sounds for rest_ms more at most, if nobody touches it, and may go on by itself for a while after that: a release,
 // another PC that takes the session over, or a connection that is back a moment later. Under the app's lock.
