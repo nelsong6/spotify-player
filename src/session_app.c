@@ -772,15 +772,21 @@ static void app_carried_run(void *arg) {
     while (retry_pause(r->stop, APP_CARRIED_MS)) app_carried_keep(r, false);
 }
 
-// Before the run asks anything of Spotify. When it can't be read, this ix's own of its last run stays.
+// Before the run asks anything of Spotify. It is asked for again until this long after the first try began, as what the
+// session before kept is written over half a minute from now; when it can't be read then, this ix's own of its last run stays.
+#define APP_CARRIED_READ_MS 20'000U
 static void app_carried_take(struct app_run *r) {
     struct spt_session_app *app = r->app;
     struct spt_rec_carried carried;
     bool found = false;
     struct error err;
-    if (spt_carried_read(app->a, &carried, &found, r->asks, &err) != status_ok) {
-        spt_log(spt_log_warn, "The volume and what was asked of Spotify before weren't read: %s", error_text(&err).ptr);
-        return;
+    const uint64_t until = platform_timer_ms() + APP_CARRIED_READ_MS;
+    while (spt_carried_read(app->a, &carried, &found, r->asks, &err) != status_ok) {
+        if (platform_timer_ms() >= until || !retry_pause(r->asks, APP_AGAIN_FIRST_MS)) {
+            spt_log(spt_log_warn, "The volume and what was asked of Spotify before weren't read: %s",
+                    error_text(&err).ptr);
+            return;
+        }
     }
     struct spt_budget_sent sent = {.refused_until_ms = carried.refused_until_ms};
     for (size_t i = 0; i < carried.asked_at_ms.len && sent.count < SPT_BUDGET_SENT_MAX; i++) {
