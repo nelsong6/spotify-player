@@ -140,6 +140,7 @@ STATUS static enum status approval_wait_for(struct approval_wait *w, str verifie
     enum status st = platform_open_outside_args(buf_str(&url), nullptr, 0, STR(""), err);
     if (st == status_ok) {
         st = retry_ready_wait(approval_told(), STR("Spotify's page"), SPT_APPROVAL_MS, stop, approval_over, w, err);
+        if (st != status_ok && !retry_stopped(stop)) error_set(err, "the page was open for ten minutes without an answer");
     }
     buf_drop(&url);
     serve_stop(&server); // none of its threads is in w any more
@@ -163,7 +164,7 @@ STATUS enum status spt_approval_ask(struct spt_approval *out, struct retry_stop 
     if (st == status_ok) st = approval_wait_for(&w, buf_str(&out->verifier), stop, err);
     platform_mutex_unlock(&approval_turn);
     if (st == status_ok && w.back && w.code.len == 0) {
-        error_set(err, "Spotify's page gave none: %.*s", (int)w.why.len, w.why.ptr);
+        error_set(err, "it wasn't given (%.*s)", (int)w.why.len, w.why.ptr);
         st = status_failed;
     }
     buf_put(&out->redirect_uri, STR(APPROVAL_BACK));
