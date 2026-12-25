@@ -463,6 +463,19 @@ STATUS enum status spt_relay_lyrics(struct spt_relay *r, str track_id, struct sp
     return result;
 }
 
+STATUS enum status spt_relay_artist(struct spt_relay *r, str artist_id, struct buf *out, struct error *err) {
+    struct buf path;
+    buf_init(&path, r->a);
+    buf_format(&path, "/spt/artist/%.*s", (int)artist_id.len, artist_id.ptr);
+    struct spt_relay_answer answer;
+    const enum status result = relay_call(r, STR("GET"), buf_str(&path), nullptr, &answer, err);
+    buf_drop(&path);
+    if (result != status_ok) return result;
+    buf_put(out, buf_str(&answer.body));
+    spt_relay_answer_drop(&answer);
+    return status_ok;
+}
+
 STATUS enum status spt_relay_radio(struct spt_relay *r, str seed_uri, struct spt_radio_ids *out, struct error *err) {
     *out = (struct spt_radio_ids){0};
     struct buf path;

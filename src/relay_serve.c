@@ -147,11 +147,13 @@ static void relay_own(const struct spt_relay_hooks *h, const struct spt_relay_as
     const str path = buf_str(&ask->path);
     const bool post = str_eq(buf_str(&ask->method), STR("POST"));
     const str lyrics = STR("/spt/lyrics/"), radio = STR("/spt/radio/"), image = STR("/spt/image?");
-    const str steer = STR("/spt/steer/");
+    const str steer = STR("/spt/steer/"), artist = STR("/spt/artist/");
     if (str_starts_with(path, lyrics)) {
         relay_answer_with(h, h->lyrics, str_slice(path, lyrics.len, path.len - lyrics.len), reply);
     } else if (str_starts_with(path, radio)) {
         relay_answer_with(h, h->radio, str_slice(path, radio.len, path.len - radio.len), reply);
+    } else if (str_starts_with(path, artist)) {
+        relay_answer_with(h, h->artist, str_slice(path, artist.len, path.len - artist.len), reply);
     } else if (str_starts_with(path, image)) {
         relay_answer_with(h, h->image, str_slice(path, image.len, path.len - image.len), reply);
     } else if (post && str_starts_with(path, steer)) {

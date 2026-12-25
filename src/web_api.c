@@ -628,8 +628,8 @@ static void web_each_artist_song(void *ctx, yyjson_val *item) {
     }
 }
 
-// The artist's songs, in the order Spotify finds them. It took the artists' top tracks from an app of one's own (its Web API
-// changes of February 2026), so they are what the search has under the artist's name.
+// The artist's songs, in the order Spotify finds them, where the player's own metadata has none: it took the artists' top
+// tracks from an app of one's own (its Web API changes of February 2026), so they are what the search has under the name.
 STATUS static enum status web_artist_songs(struct spt_web *w, struct spt_context *out, struct error *err) {
     struct buf query, endpoint;
     buf_init(&query, w->a);
@@ -650,8 +650,58 @@ STATUS static enum status web_artist_songs(struct spt_web *w, struct spt_context
     return result;
 }
 
+// The list's items moved into the context's.
+static void web_context_albums(struct spt_context *out, const struct spt_album_list *albums) {
+    out->albums.a = albums->items.a;
+    out->albums.items = albums->items.items;
+    out->albums.len = albums->items.len;
+    out->albums.cap = albums->items.cap;
+}
+
+// The page from the player's own metadata, which the session asks for: whole, at once, and none of the requests Spotify
+// counts. Fails when that has nothing of the artist's.
+STATUS static enum status web_artist_of_player(struct spt_web *w, str artist_id, bool by_type, struct spt_context *out,
+                                               struct error *err) {
+    struct buf json;
+    buf_init(&json, w->a);
+    enum status result = spt_relay_artist(w->relay, artist_id, &json, err);
+    yyjson_doc *doc = result == status_ok ? yyjson_read(json.ptr, json.len, 0) : nullptr;
+    yyjson_val *root = yyjson_doc_get_root(doc), *artist = yyjson_obj_get(root, "artist");
+    if (result == status_ok && !spt_artist_from_full(artist, &out->artist, w->a)) {
+        error_set(err, "the answer isn't an artist's");
+        result = status_failed;
+    }
+    if (result == status_ok) {
+        web_each_of(yyjson_obj_get(yyjson_obj_get(root, "top"), "tracks"), web_each_track,
+                    &(struct web_fill){&out->tracks, w->a});
+        web_each_of(yyjson_obj_get(artist, "related_artists"), web_each_full_artist,
+                    &(struct web_fill){&out->related_artists, w->a});
+        struct spt_album_list albums = {0};
+        web_each_of(yyjson_obj_get(artist, "albums"), web_each_album, &(struct web_fill){&albums.items, w->a});
+        spt_artist_albums_order(&albums, by_type);
+        web_context_albums(out, &albums);
+        if (out->albums.len == 0 && out->tracks.len == 0) {
+            error_set(err, "it has neither songs nor albums");
+            result = status_failed;
+        }
+    }
+    yyjson_doc_free(doc);
+    buf_drop(&json);
+    return result;
+}
+
 STATUS enum status spt_web_artist_context(struct spt_web *w, str artist_id, bool by_type, struct spt_context *out,
                                           struct error *err) {
+    web_context_init(out, spt_context_artist);
+    struct error why;
+    if (web_artist_of_player(w, artist_id, by_type, out, &why) == status_ok) {
+        if (out->tracks.len == 0 && web_artist_songs(w, out, &why) != status_ok) {
+            spt_log(spt_log_warn, "An artist's songs didn't come: %s", why.text);
+        }
+        return status_ok;
+    }
+    spt_log(spt_log_warn, "The Web API is asked for an artist's page: %s", why.text);
+    decl_drop(&spt_context_decl, out);
     web_context_init(out, spt_context_artist);
     struct buf endpoint;
     buf_init(&endpoint, w->a);
@@ -678,13 +728,7 @@ STATUS enum status spt_web_artist_context(struct spt_web *w, str artist_id, bool
         }
         struct spt_album_list albums;
         result = spt_web_artist_albums(w, artist_id, by_type, &albums, err);
-        if (result == status_ok) {
-            // the list's items move into the context's
-            out->albums.a = albums.items.a;
-            out->albums.items = albums.items.items;
-            out->albums.len = albums.items.len;
-            out->albums.cap = albums.items.cap;
-        }
+        if (result == status_ok) web_context_albums(out, &albums);
     }
     buf_drop(&endpoint);
     if (result != status_ok) decl_drop(&spt_context_decl, out);
