@@ -1746,14 +1746,14 @@ static void app_problems(void *ctx) {
 }
 
 // The screen as it was last kept, for every PC to go on from: read as the session starts, on the control thread.
-STATUS static enum status app_screen_load(void *ctx, struct buf *out, struct error *err) {
+STATUS static enum status app_screen_load(void *ctx, struct buf *screen, struct buf *controller, struct error *err) {
     const struct spt_session_app *app = ctx;
-    return spt_screen_read(out, app->run->asks, err);
+    return spt_screen_read(screen, controller, app->run->asks, err);
 }
 
-STATUS static enum status app_screen_keep(void *ctx, str screen_json, struct error *err) {
+STATUS static enum status app_screen_keep(void *ctx, str screen_json, str controller, struct error *err) {
     const struct spt_session_app *app = ctx;
-    return spt_screen_record(screen_json, app->life, err);
+    return spt_screen_record(screen_json, controller, app->life, err);
 }
 
 // The cast's PCs playing it aloud, as they change.

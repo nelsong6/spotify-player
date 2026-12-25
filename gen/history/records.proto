@@ -138,6 +138,7 @@ message Screen {
   option (given_key) = true;
   // screen.json as the PC in control last sent it (src/ui_state.h's spt_screen, in the Rust's serde forms).
   string screen_json = 1;
+  string controller = 2; // that PC, by the house's name: in control still once the session starts anew; empty: none
 }
 
 // --- The kept playlists (keeper.rs's PlaylistState, once keeper.json beside the session's slots): how far each is

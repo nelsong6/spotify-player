@@ -191,7 +191,7 @@ enum status spt_last_session_record_mode(enum spt_continue_mode mode, struct ret
     return asks_ask(&spt_rec_mode_last_call, alloc_heap(), &ask, &(struct spt_rec_last_kept){}, stop, err);
 }
 
-enum status spt_screen_read(struct buf *screen_json, struct retry_stop *stop, struct error *err) {
+enum status spt_screen_read(struct buf *screen_json, struct buf *controller, struct retry_stop *stop, struct error *err) {
     struct spt_rec_read_screen_answer answer = {};
     if (asks_ask(&spt_rec_read_screen_call, alloc_heap(), &(struct spt_rec_read_screen_ask){}, &answer, stop, err) !=
         status_ok) {
@@ -199,13 +199,14 @@ enum status spt_screen_read(struct buf *screen_json, struct retry_stop *stop, st
     }
     if (answer.screen != nullptr) {
         buf_put(screen_json, answer.screen->screen_json);
+        buf_put(controller, answer.screen->controller);
     }
     lang_clear(alloc_heap(), &spt_rec_read_screen_answer_desc, &answer);
     return status_ok;
 }
 
-enum status spt_screen_record(str screen_json, struct retry_stop *stop, struct error *err) {
-    const struct spt_rec_keep_screen_ask ask = {.screen_json = screen_json};
+enum status spt_screen_record(str screen_json, str controller, struct retry_stop *stop, struct error *err) {
+    const struct spt_rec_keep_screen_ask ask = {.screen_json = screen_json, .controller = controller};
     return asks_ask(&spt_rec_keep_screen_call, alloc_heap(), &ask, &(struct spt_rec_screen_kept){}, stop, err);
 }
 

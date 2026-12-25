@@ -33,9 +33,10 @@ STATUS enum status spt_last_session_take(struct spt_last_follow *f, struct alloc
                                          bool *found, struct retry_stop *stop, struct error *err);
 void spt_last_session_follow_end(struct spt_last_follow *f); // nullptr does nothing
 
-// The shared screen as it was last kept, appended: nothing when none was.
-STATUS enum status spt_screen_read(struct buf *screen_json, struct retry_stop *stop, struct error *err);
-STATUS enum status spt_screen_record(str screen_json, struct retry_stop *stop, struct error *err);
+// The shared screen as it was last kept, and the PC in control of it, each appended: nothing when none was.
+STATUS enum status spt_screen_read(struct buf *screen_json, struct buf *controller, struct retry_stop *stop,
+                                   struct error *err);
+STATUS enum status spt_screen_record(str screen_json, str controller, struct retry_stop *stop, struct error *err);
 
 // What the session takes along beside what it plays (gen/history/records.proto's Carried), from a, for lang_clear;
 // *found false, and *out empty, when none was kept yet.
