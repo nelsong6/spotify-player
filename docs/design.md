@@ -80,7 +80,7 @@ Every feature spt has, what it does today, and whether it is part of the radio. 
 
 | Feature | Key | What it does today | Radio |
 | --- | --- | --- | --- |
-| One screen, one controller | `space` on a locked PC | Every PC shows the same screen; space takes control. | In |
+| One screen, one controller | `space` on a locked PC | Every PC shows the same screen; space takes control, which a release leaves where it is. While no PC has it, whoever presses something does. | In |
 | Info | `:` in the palette | Names the build's repo, version and age, this PC's install path and checkout. Stays on the PC that opened it. | In |
 | Visualization | `V` | Audio bars of what plays. | In |
 | ASCII cover | `I` | The album cover beside the bars: pulse, still, off. | In |
@@ -97,7 +97,7 @@ Every feature spt has, what it does today, and whether it is part of the radio. 
 | Feature | What it does today | Radio |
 | --- | --- | --- |
 | One Spotify app, one sign-in | Only the session talks to Spotify, with Nelson's own app; no fallback client. | In |
-| Request budget | Every request goes under 10 per 30 s and 200 per hour. | In |
+| Request budget | Every request goes under 10 per 30 s and 200 per hour. A press (pause, next, louder) has a count of its own, as large, and never waits for what the windows ask. The library's answers outlast a release. | In |
 | Upgrades don't stop the music | A new release takes over between songs. | In |
 | Plays reported | The session's plays show in Spotify's listening history. | In |
 | Play history | The session keeps every song it plays, with how it ended and who heard it, in `history.db` in its slots folder, kept forever (SPT-29). Nothing reads it yet. | In |

@@ -7,6 +7,7 @@
 #include "session_part.h"
 
 #include "buildinfo.h"
+#include "cli.h"
 #include "platform/core.h"
 #include "platform/thread.h"
 #include "problem.h"
@@ -34,6 +35,7 @@ static struct {
     struct retry_stop *stop;
     struct platform_thread *thread;
     struct spt_session_app *app; // the thread's; stopped, it stays, as the backend's job is its own
+    struct buf library_file;     // config's
 } part;
 
 static void part_secret_changed(void *ctx, const struct secrets_change *change) {
@@ -110,6 +112,14 @@ STATUS enum status spt_session_part_start_as(const struct spt_session_app_config
 }
 
 STATUS enum status spt_session_part_start(struct lang_world *world, struct error *err) {
+    struct buf folder;
+    buf_init(&folder, alloc_heap());
+    buf_init(&part.library_file, alloc_process());
+    struct error none; // no home: every session asks for the library anew
+    if (spt_cli_default_cache_folder(&folder, &none) == status_ok) {
+        platform_path_join(&part.library_file, buf_str(&folder), STR("session_library.json"));
+    }
+    buf_drop(&folder);
     const struct spt_session_app_config config = {.a = alloc_heap(),
                                                   .device_name = STR(PART_DEVICE),
                                                   .initial_volume = PART_VOLUME,
@@ -117,7 +127,8 @@ STATUS enum status spt_session_part_start(struct lang_world *world, struct error
                                                   .client_id = STR(PART_WEB_CLIENT_ID),
                                                   .kept = spt_kept_playlists,
                                                   .kept_count = sizeof spt_kept_playlists / sizeof *spt_kept_playlists,
-                                                  .world = world};
+                                                  .world = world,
+                                                  .library_file = buf_str(&part.library_file)};
     return spt_session_part_start_as(&config, err);
 }
 

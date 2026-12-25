@@ -3,9 +3,11 @@
 // Where it departs from the Rust:
 // - A request's turn is given as it asks, in the order they ask, so its wait is known at once; the Rust's waiters all
 //   woke together and raced for the next one.
-// - The library's answers are kept in memory, by the PC holding the session, not in files on the NAS beside both of
-//   the session's slots: a PC that takes the session starts with none (a change made through the PC before it would
-//   not be in them).
+// - The library's answers are kept in memory, by the PC holding the session, and told on to its next session there by
+//   a file (spt_budget_kept_give), not on the NAS beside both of the session's slots: another PC that takes the
+//   session starts with none.
+// - What he pressed (anything but a GET) isn't held behind what the windows ask by themselves: it has a count of its
+//   own, as large, and is counted with the others for theirs.
 // - A change to me/library (Spotify's one endpoint for liking and following anything) forgets every kept answer under
 //   me/, as any of them may list it; the Rust forgot those under me/library alone, of which there are none.
 #include "budget.h"
@@ -28,6 +30,8 @@ const struct spt_budget_pace spt_budget_pace_spotify = {
 
 // The kept answers' bytes at most: a library of thousands of songs is a few MB. The oldest go first.
 #define BUDGET_KEPT_MAX ((size_t)32 * 1024 * 1024)
+// Of those, the newest that are told on to the next session: they are written as the session stops.
+#define BUDGET_GIVEN_MAX ((size_t)8 * 1024 * 1024)
 // The longest a request waits for the same one's answer: its turn, and an answer slow to come.
 #define BUDGET_SAME_MS ((uint64_t)300'000)
 
@@ -49,14 +53,19 @@ struct budget_kept {
     struct buf key, body;
 };
 
+// When each of the last requests was sent, or will be: a ring, at the next one's place.
+struct budget_sent {
+    uint64_t ms[SPT_BUDGET_SENT_MAX];
+    size_t count, at;
+};
+
 struct spt_budget {
     struct allocator *a;
     struct spt_budget_pace pace;
     struct platform_mutex lock; // what follows
     struct retry_ready *ready;  // told as a GET is answered
-    // When each of the last requests was sent, or will be: a ring, sent_at the next one's place.
-    uint64_t sent[SPT_BUDGET_SENT_MAX];
-    size_t sent_count, sent_at;
+    struct budget_sent sent;    // every request
+    struct budget_sent pressed; // of those, what he pressed (anything but a GET), which only its own count holds
     uint64_t refused_until_ms; // until when Spotify's last Retry-After holds
     uint64_t changes;          // how often the two above changed
     struct budget_get *gets;
@@ -93,6 +102,7 @@ static const char *const budget_library[] = {"me/tracks", "me/playlists", "me/fo
                                              "playlists/", "albums/",      "artists/",     "shows/",    "tracks/"};
 
 bool spt_budget_is_library(str key) {
+    if (str_eq(key, STR("me/"))) return true; // who he is
     for (size_t i = 0; i < sizeof budget_library / sizeof budget_library[0]; i++) {
         if (str_starts_with(key, str_from(budget_library[i]))) return true;
     }
@@ -143,6 +153,7 @@ static void budget_keep(struct spt_budget *b, str key, str body) {
 // changed: spt changed something on Spotify: the kept answers it may have changed are forgotten, those under the
 // changed resource ("playlists/<id>", "me/tracks") and the list of playlists.
 static void budget_changed(struct spt_budget *b, str key) {
+    if (str_starts_with(key, STR("me/player"))) return; // a pause changes nothing of the library
     const str library = STR("me/library");
     if (str_starts_with(key, library)) {
         budget_forget(b, STR("me/"), STR("me/"));
@@ -159,6 +170,55 @@ void spt_budget_refresh(struct spt_budget *b) {
     platform_mutex_lock(&b->lock);
     budget_forget(b, STR(""), STR(""));
     platform_mutex_unlock(&b->lock);
+}
+
+// --- What is kept, told on to the next session on this PC
+
+DECL_DESCRIBE(spt_budget_answer, SPT_BUDGET_ANSWER_FIELDS);
+DECL_DESCRIBE(spt_budget_answers, SPT_BUDGET_ANSWERS_FIELDS);
+
+void spt_budget_kept_give(struct spt_budget *b, int64_t name, struct buf *out) {
+    struct decl_json_writer w;
+    decl_json_writer_init(&w, out, decl_json_compact);
+    decl_json_object_begin(&w);
+    decl_json_key(&w, STR("name"));
+    decl_json_i64(&w, name);
+    decl_json_key(&w, STR("answers"));
+    decl_json_array_begin(&w);
+    platform_mutex_lock(&b->lock);
+    const struct budget_kept *k = b->kept;
+    for (size_t bytes = 0; k != nullptr && (bytes += k->body.len) <= BUDGET_GIVEN_MAX; k = k->next) {
+        decl_json_object_begin(&w);
+        decl_json_key(&w, STR("key"));
+        decl_json_string(&w, buf_str(&k->key));
+        decl_json_key(&w, STR("body"));
+        decl_json_string(&w, buf_str(&k->body));
+        decl_json_object_end(&w);
+    }
+    platform_mutex_unlock(&b->lock);
+    decl_json_array_end(&w);
+    decl_json_object_end(&w);
+}
+
+STATUS enum status spt_budget_kept_take(struct spt_budget *b, int64_t name, str given, size_t *count,
+                                        struct error *err) {
+    struct spt_budget_answers in = {};
+    *count = 0;
+    enum status st = decl_json_read(&spt_budget_answers_decl, given, &in, b->a, err);
+    if (st == status_ok && in.name != name) {
+        error_set(err, "they are of another session");
+        st = status_failed;
+    }
+    platform_mutex_lock(&b->lock);
+    for (size_t i = st == status_ok ? in.answers.len : 0; i > 0; i--) { // the newest last, which goes first
+        const struct spt_budget_answer *a = &in.answers.items[i - 1];
+        if (!spt_budget_is_library(buf_str(&a->key))) continue;
+        budget_keep(b, buf_str(&a->key), buf_str(&a->body));
+        ++*count;
+    }
+    platform_mutex_unlock(&b->lock);
+    decl_drop(&spt_budget_answers_decl, &in);
+    return st;
 }
 
 void spt_budget_free(struct spt_budget *b) {
@@ -219,22 +279,36 @@ static uint64_t budget_refused_ms(const struct spt_budget *b, uint64_t now) {
     return b->refused_until_ms > now ? b->refused_until_ms - now : 0;
 }
 
-// The time before now of the sent request with back - 1 after it, or 0 when there aren't so many.
-static uint64_t budget_sent_back(const struct spt_budget *b, size_t back) {
-    if (back == 0 || back > b->sent_count) return 0;
-    return b->sent[(b->sent_at + SPT_BUDGET_SENT_MAX - back) % SPT_BUDGET_SENT_MAX];
+// In the order of their times: a press goes before the GETs whose turn is still to come.
+static void budget_sent_put(struct budget_sent *s, uint64_t ms) {
+    size_t at = s->at;
+    for (size_t i = 0; i < s->count && i + 1 < SPT_BUDGET_SENT_MAX; i++) {
+        const size_t before = (at + SPT_BUDGET_SENT_MAX - 1) % SPT_BUDGET_SENT_MAX;
+        if (s->ms[before] <= ms) break;
+        s->ms[at] = s->ms[before];
+        at = before;
+    }
+    s->ms[at] = ms;
+    s->at = (s->at + 1) % SPT_BUDGET_SENT_MAX;
+    if (s->count < SPT_BUDGET_SENT_MAX) s->count++;
 }
 
-// When the next request may go: once the tenth before it is a window old, and the two hundredth an hour. Under the
-// lock.
-static uint64_t budget_next_ms(const struct spt_budget *b, uint64_t now) {
+// The time before now of the sent request with back - 1 after it, or 0 when there aren't so many.
+static uint64_t budget_sent_back(const struct budget_sent *s, size_t back) {
+    if (back == 0 || back > s->count) return 0;
+    return s->ms[(s->at + SPT_BUDGET_SENT_MAX - back) % SPT_BUDGET_SENT_MAX];
+}
+
+// When the next request may go by those of s: once the tenth before it is a window old, and the two hundredth an hour.
+// Under the lock.
+static uint64_t budget_next_ms(const struct spt_budget *b, const struct budget_sent *s, uint64_t now) {
     uint64_t at = now;
-    if (b->sent_count >= b->pace.per_window) {
-        const uint64_t window = budget_sent_back(b, b->pace.per_window) + b->pace.window_ms;
+    if (s->count >= b->pace.per_window) {
+        const uint64_t window = budget_sent_back(s, b->pace.per_window) + b->pace.window_ms;
         if (window > at) at = window;
     }
-    if (b->sent_count >= b->pace.per_hour) {
-        const uint64_t hour = budget_sent_back(b, b->pace.per_hour) + b->pace.hour_ms;
+    if (s->count >= b->pace.per_hour) {
+        const uint64_t hour = budget_sent_back(s, b->pace.per_hour) + b->pace.hour_ms;
         if (hour > at) at = hour;
     }
     return at;
@@ -244,15 +318,17 @@ static uint64_t budget_next_ms(const struct spt_budget *b, uint64_t now) {
 STATUS static enum status budget_turn(struct spt_budget *b, const struct spt_budget_ask *q, struct retry_stop *stop,
                                       struct librespot_web_refusal *refusal, struct error *err) {
     const uint64_t now = platform_timer_ms();
+    // Pause, next, louder: never held behind what the windows ask by themselves. Nor is where to play, asked first when a
+    // song is started while nothing is loaded.
+    const bool press = !str_eq(q->method, STR("GET")) || str_eq(q->endpoint, STR("me/player/devices"));
     platform_mutex_lock(&b->lock);
     uint64_t refused = budget_refused_ms(b, now);
-    const uint64_t at = budget_next_ms(b, now);
+    const uint64_t at = budget_next_ms(b, press ? &b->pressed : &b->sent, now);
     const uint64_t wait = at - now;
     const bool holds = refused == 0 && wait <= (q->at_once ? 0 : b->pace.hold_ms);
     if (holds) {
-        b->sent[b->sent_at] = at;
-        b->sent_at = (b->sent_at + 1) % SPT_BUDGET_SENT_MAX;
-        if (b->sent_count < SPT_BUDGET_SENT_MAX) b->sent_count++;
+        budget_sent_put(&b->sent, at);
+        if (press) budget_sent_put(&b->pressed, at);
         b->changes++;
     }
     platform_mutex_unlock(&b->lock);
@@ -304,8 +380,8 @@ void spt_budget_give(struct spt_budget *b, struct spt_budget_sent *out) {
     const int64_t now = (int64_t)platform_timer_ms(), unix_now = platform_unix_ms();
     *out = (struct spt_budget_sent){};
     platform_mutex_lock(&b->lock);
-    for (size_t back = b->sent_count; back > 0; back--) {
-        const int64_t ago = now - (int64_t)budget_sent_back(b, back);
+    for (size_t back = b->sent.count; back > 0; back--) {
+        const int64_t ago = now - (int64_t)budget_sent_back(&b->sent, back);
         if (ago < (int64_t)b->pace.hour_ms) out->at_ms[out->count++] = unix_now - ago;
     }
     if ((int64_t)b->refused_until_ms > now) out->refused_until_ms = unix_now + (int64_t)b->refused_until_ms - now;
@@ -316,14 +392,12 @@ void spt_budget_give(struct spt_budget *b, struct spt_budget_sent *out) {
 void spt_budget_take(struct spt_budget *b, const struct spt_budget_sent *in) {
     const int64_t now = (int64_t)platform_timer_ms(), unix_now = platform_unix_ms(), week = 7LL * 24 * 3600 * 1000;
     platform_mutex_lock(&b->lock);
-    b->sent_at = b->sent_count = 0;
-    for (size_t i = 0; i < in->count && b->sent_count < SPT_BUDGET_SENT_MAX; i++) {
+    b->sent.at = b->sent.count = 0;
+    for (size_t i = 0; i < in->count && b->sent.count < SPT_BUDGET_SENT_MAX; i++) {
         int64_t ago = unix_now - in->at_ms[i];
         if (ago >= (int64_t)b->pace.hour_ms) continue;
         if (ago < 0) ago = 0; // its turn was still to come, or the other PC's clock is ahead
-        b->sent[b->sent_at] = ago < now ? (uint64_t)(now - ago) : 0;
-        b->sent_at = (b->sent_at + 1) % SPT_BUDGET_SENT_MAX;
-        b->sent_count++;
+        budget_sent_put(&b->sent, ago < now ? (uint64_t)(now - ago) : 0);
     }
     const int64_t left = in->refused_until_ms - unix_now;
     if (left > 0 && left <= week) b->refused_until_ms = (uint64_t)(now + left);
@@ -454,7 +528,8 @@ STATUS enum status spt_budget_call(struct spt_budget *b, const struct spt_budget
         result = budget_get(b, q, buf_str(&key), stop, out, refusal, err);
     } else {
         result = budget_send(b, q, stop, out, refusal, err);
-        if (result == status_ok) {
+        // without an answer it may have been done all the same
+        if (result == status_ok || refusal->status == 0 || refusal->status >= 500) {
             platform_mutex_lock(&b->lock);
             budget_changed(b, buf_str(&key));
             platform_mutex_unlock(&b->lock);

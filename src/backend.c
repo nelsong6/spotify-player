@@ -139,10 +139,11 @@ enum status spt_rec_keep_screen_on(struct house_node *node, struct lang_writing 
     if (spt_rec_screen_get_on(node, a, STR(BE_SCREEN_KEY), &s, &version, err) != status_ok) {
         return status_failed;
     }
-    if (version != 0 && str_eq(s.screen_json, in->screen_json)) {
+    if (version != 0 && str_eq(s.screen_json, in->screen_json) && str_eq(s.controller, in->controller)) {
         return status_ok;
     }
     s.screen_json = in->screen_json;
+    s.controller = in->controller;
     return spt_rec_screen_put_in(w, STR(BE_SCREEN_KEY), &s, &version, err);
 }
 

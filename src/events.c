@@ -1081,6 +1081,11 @@ void spt_events_handle(struct spt_events *e, const struct tui_event *event, uint
         }
         return;
     }
+    // a key let go, or the mouse passing over, is no press
+    const bool pressed = (event->kind == tui_event_key && event->key.kind == tui_key_press) ||
+                         (event->kind == tui_event_mouse && event->mouse.kind != tui_mouse_moved &&
+                          event->mouse.kind != tui_mouse_up);
+    if (pressed && e->screen != nullptr) spt_screen_pressed(e->screen);
     struct spt_state *s = e->state;
     struct spt_event c = {.e = e, .s = s, .ui = &s->ui, .a = s->a, .now_ms = now_ms};
     tui_arena_init(&c.scratch, s->a);

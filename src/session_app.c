@@ -244,7 +244,7 @@ struct app_run {
 struct spt_session_app {
     struct allocator *a;
     struct spt_session_app_config config;
-    struct buf device_name, release;
+    struct buf device_name, release, library_file;
     struct spt_sign_in *sign_in; // the Web API's, whose renewals outlast a run
     struct platform_queue *control;
     struct platform_thread *control_thread;
@@ -590,17 +590,56 @@ static bool app_web_idle(void *ctx) {
     return idle;
 }
 
+// The library's answers left for the next session on this PC, so that a release asks Spotify for none of it again. Their
+// name, for the record; 0: they aren't left.
+static int64_t app_library_leave(struct spt_session_app *app) {
+    const str path = buf_str(&app->library_file);
+    if (path.len == 0) return 0;
+    const int64_t name = platform_unix_ms();
+    struct buf text;
+    buf_init(&text, app->a);
+    spt_budget_kept_give(app->budget, name, &text);
+    struct error err;
+    const bool left = platform_file_replace_unsynced(path, buf_str(&text), &err) == status_ok;
+    if (!left) spt_log(spt_log_warn, "The library wasn't left for the next session: %s", error_text(&err).ptr);
+    buf_drop(&text);
+    return left ? name : 0;
+}
+
+static void app_library_take(struct spt_session_app *app, int64_t name) {
+    const str path = buf_str(&app->library_file);
+    if (path.len == 0 || name == 0) return;
+    struct buf text;
+    buf_init(&text, app->a);
+    size_t count = 0;
+    struct error err;
+    const bool there = platform_file_read(path, &text, &err) == status_ok;
+    if (!there || spt_budget_kept_take(app->budget, name, buf_str(&text), &count, &err) != status_ok) {
+        spt_log(spt_log_info, "The library is asked for anew, as the last session's answers aren't here: %s",
+                error_text(&err).ptr);
+    } else {
+        spt_log(spt_log_info, "The session goes on with %zu of the library's answers", count);
+    }
+    buf_drop(&text);
+    // they serve once: what this session changes isn't in them, should it crash
+    if (there && platform_file_remove(path, &err) != status_ok) {
+        spt_log(spt_log_warn, "The library's answers stay in their file: %s", error_text(&err).ptr);
+    }
+}
+
 // What the next session takes along, on whichever PC and after a release: its volume, and what was asked of Spotify's Web
-// API, so that ten releases in an hour ask no more than one does. Kept when it changed.
-static void app_carried_keep(struct app_run *r) {
+// API, so that ten releases in an hour ask no more than one does. Kept when it changed, and as the session ends.
+static void app_carried_keep(struct app_run *r, bool last) {
     struct spt_session_app *app = r->app;
     struct spt_budget_sent sent;
     spt_budget_give(app->budget, &sent);
     platform_mutex_lock(&app->lock);
     const uint16_t volume = app->volume;
     platform_mutex_unlock(&app->lock);
-    if (volume == r->carried_volume && sent.changes == r->carried_changes) return;
+    const int64_t library = last ? app_library_leave(app) : 0;
+    if (volume == r->carried_volume && sent.changes == r->carried_changes && library == 0) return;
     const struct spt_rec_carried carried = {.has_volume = true,
+                                            .library_ms = library,
                                             .volume = volume,
                                             .asked_at_ms = {.items = sent.at_ms, .len = sent.count},
                                             .refused_until_ms = sent.refused_until_ms};
@@ -619,7 +658,7 @@ static void app_carried_keep(struct app_run *r) {
 
 static void app_carried_run(void *arg) {
     struct app_run *r = arg;
-    while (retry_pause(r->stop, APP_CARRIED_MS)) app_carried_keep(r);
+    while (retry_pause(r->stop, APP_CARRIED_MS)) app_carried_keep(r, false);
 }
 
 // Before the run asks anything of Spotify. When it can't be read, this ix's own of its last run stays.
@@ -646,6 +685,7 @@ static void app_carried_take(struct app_run *r) {
         r->carried_changes = sent.changes;
         spt_log(spt_log_info, "The session goes on at volume %u, after %zu requests to Spotify in the last hour",
                 (unsigned)r->carried_volume, sent.count);
+        app_library_take(app, carried.library_ms);
     }
     lang_clear(app->a, &spt_rec_carried_desc, &carried);
 }
@@ -704,7 +744,7 @@ static void app_run_free(struct app_run *r) {
                                 r->app, &waited) != status_ok) {
             spt_log(spt_log_warn, "%s", waited.text);
         }
-        if (r->carried_thread != nullptr) app_carried_keep(r); // nothing asks Spotify any more
+        if (r->carried_thread != nullptr) app_carried_keep(r, true); // nothing asks Spotify any more
     }
     platform_mutex_lock(&r->app->lock); // nothing is left to cut short
     r->app->cut = nullptr;
@@ -1710,14 +1750,14 @@ static void app_problems(void *ctx) {
 }
 
 // The screen as it was last kept, for every PC to go on from: read as the session starts, on the control thread.
-STATUS static enum status app_screen_load(void *ctx, struct buf *out, struct error *err) {
+STATUS static enum status app_screen_load(void *ctx, struct buf *screen, struct buf *controller, struct error *err) {
     const struct spt_session_app *app = ctx;
-    return spt_screen_read(out, app->run->asks, err);
+    return spt_screen_read(screen, controller, app->run->asks, err);
 }
 
-STATUS static enum status app_screen_keep(void *ctx, str screen_json, struct error *err) {
+STATUS static enum status app_screen_keep(void *ctx, str screen_json, str controller, struct error *err) {
     const struct spt_session_app *app = ctx;
-    return spt_screen_record(screen_json, app->life, err);
+    return spt_screen_record(screen_json, controller, app->life, err);
 }
 
 // The cast's PCs playing it aloud, as they change.
@@ -1908,6 +1948,8 @@ enum status spt_session_app_new(const struct spt_session_app_config *config, str
     buf_put(&app->device_name, config->device_name);
     buf_init(&app->release, kept);
     buf_put(&app->release, config->release);
+    buf_init(&app->library_file, kept);
+    buf_put(&app->library_file, config->library_file);
     app->sign_in = spt_sign_in_new(&(struct spt_sign_in_config){
         .a = kept, .client_id = config->client_id, .stand_in = config->http_stand_in, .world = config->world});
     platform_mutex_init(&app->lock);

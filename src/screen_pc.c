@@ -137,9 +137,16 @@ bool spt_screen_is_connected(struct spt_screen_link *l) {
 
 bool spt_screen_is_locked(struct spt_screen_link *l) {
     platform_mutex_lock(&l->lock);
-    bool locked = l->connected && !l->in_control;
+    bool locked = l->connected && !l->in_control && !l->nobody;
     platform_mutex_unlock(&l->lock);
     return locked;
+}
+
+void spt_screen_pressed(struct spt_screen_link *l) {
+    platform_mutex_lock(&l->lock);
+    const bool take = l->connected && !l->in_control && l->nobody;
+    platform_mutex_unlock(&l->lock);
+    if (take) spt_screen_take_control(l);
 }
 
 void spt_screen_session_problems(struct spt_screen_link *l, struct spt_problems *out, struct allocator *a) {
@@ -384,6 +391,7 @@ STATUS static enum status screen_message(struct spt_screen_link *l, str line, st
     // only once it shows, or the sender would send what this window had before
     platform_mutex_lock(&l->lock);
     l->in_control = in_control || l->take_due;
+    l->nobody = !message.controller.some;
     l->whole = l->whole || !l->in_control;
     l->settled = true;
     l->heard = true;
@@ -410,6 +418,7 @@ static void screen_away_locked(struct spt_screen_link *l) {
     const bool was = l->connected || !l->settled || l->problems.items.len > 0;
     l->settled = true;
     l->connected = false;
+    l->nobody = false;
     l->whole = true;
     decl_drop(&spt_problems_decl, &l->problems);
     l->problems = (struct spt_problems){0};

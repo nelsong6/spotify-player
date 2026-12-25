@@ -1589,9 +1589,15 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
 
 // --- The request loop ----------------------------------------------------------------------------------
 
+static bool client_is_volume(const struct spt_client_request *r) {
+    return r->kind == spt_request_player && r->player.some && r->player.value.kind == spt_player_volume;
+}
+
 static void client_work_on(struct spt_client *c, struct platform_queue *queue) {
     struct spt_client_request *r = nullptr;
     while (platform_queue_recv(queue, (void *)&r)) {
+        // the wheel's twelve steps aren't twelve requests: one with a newer behind it isn't told
+        const bool passed = client_is_volume(r) && atomic_fetch_sub(&c->volumes, 1) > 1;
         struct spt_state *s = c->state;
         str action = spt_client_request_action(r);
         struct buf debug;
@@ -1602,7 +1608,7 @@ static void client_work_on(struct spt_client *c, struct platform_queue *queue) {
         spt_state_unlock(s);
         buf_drop(&debug);
         struct error err;
-        bool failed = spt_client_handle(c, r, &err) != status_ok;
+        bool failed = !passed && spt_client_handle(c, r, &err) != status_ok;
         struct buf key, reason;
         buf_init(&key, c->a);
         buf_init(&reason, c->a);
@@ -1673,6 +1679,8 @@ STATUS enum status spt_client_start(struct spt_client *c, size_t workers, struct
 
 // The lane of what goes through in the order it was asked for, or the queue all other workers take from.
 static struct platform_queue *client_queue_of(const struct spt_client *c, enum spt_client_request_kind kind) {
+    // a pause, never behind the pages all the workers wait for
+    if (kind == spt_request_player || kind == spt_request_mute_pc) return c->lanes[spt_lane_player].queue;
     if (kind == spt_request_add_playable_to_queue || kind == spt_request_add_album_to_queue) {
         return c->lanes[spt_lane_queue].queue;
     }
@@ -1697,8 +1705,11 @@ void spt_client_send(struct spt_client *c, struct spt_client_request *r) {
         spt_changes_asked(&c->state->changes, action);
     }
     if (loads) spt_loads_asked(&c->state->loads, buf_str(&key));
+    const bool volume = client_is_volume(owned);
+    if (volume) atomic_fetch_add(&c->volumes, 1);
     struct platform_queue *to = client_queue_of(c, owned->kind);
     if (to == nullptr || !platform_queue_send(to, (void *)&owned)) {
+        if (volume) atomic_fetch_sub(&c->volumes, 1);
         if (changes) {
             atomic_fetch_sub(&c->changing, 1);
             spt_changes_over(&c->state->changes, action);

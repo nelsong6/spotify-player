@@ -64,6 +64,7 @@ struct spt_session_app_config {
     const struct librespot_http_stand_in *http_stand_in;
     const struct librespot_dealer_stand_in *dealer_stand_in;
     const struct spt_budget_pace *pace; // nullptr: Spotify's (spt_budget_pace_spotify)
+    str library_file; // where the library's answers are left for this PC's next session; empty: they aren't
 };
 
 struct spt_session_app;
