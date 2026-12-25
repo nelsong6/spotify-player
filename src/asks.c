@@ -156,17 +156,22 @@ enum status spt_last_session_record_start(const struct spt_last_start *start, st
     return asks_ask(&spt_rec_start_last_call, alloc_heap(), &ask, &(struct spt_rec_last_kept){}, stop, err);
 }
 
-enum status spt_last_session_record_place(const struct spt_last_place *place, struct retry_stop *stop,
-                                          struct error *err) {
+// This PC by the house's name; empty when it isn't one of the house's.
+static str asks_this_pc(void) {
     struct buf computer;
     buf_init(&computer, alloc_heap());
     platform_hostname(&computer);
     const struct house_pc *self = house_pc_of_computer(buf_str(&computer));
     buf_drop(&computer);
+    return self != nullptr ? str_from(self->name) : STR("");
+}
+
+enum status spt_last_session_record_place(const struct spt_last_place *place, struct retry_stop *stop,
+                                          struct error *err) {
     const struct spt_rec_place_last_ask ask = {.current_uri = place->current_uri,
                                                .progress_ms = place->progress_ms,
                                                .state = place->state,
-                                               .pc = self != nullptr ? str_from(self->name) : STR("")};
+                                               .pc = asks_this_pc()};
     return asks_ask(&spt_rec_place_last_call, alloc_heap(), &ask, &(struct spt_rec_last_kept){}, stop, err);
 }
 
@@ -202,6 +207,29 @@ enum status spt_screen_read(struct buf *screen_json, struct retry_stop *stop, st
 enum status spt_screen_record(str screen_json, struct retry_stop *stop, struct error *err) {
     const struct spt_rec_keep_screen_ask ask = {.screen_json = screen_json};
     return asks_ask(&spt_rec_keep_screen_call, alloc_heap(), &ask, &(struct spt_rec_screen_kept){}, stop, err);
+}
+
+enum status spt_carried_read(struct allocator *a, struct spt_rec_carried *out, bool *found, struct retry_stop *stop,
+                             struct error *err) {
+    struct spt_rec_read_carried_answer answer = {};
+    *out = (struct spt_rec_carried){};
+    *found = false;
+    if (asks_ask(&spt_rec_read_carried_call, a, &(struct spt_rec_read_carried_ask){}, &answer, stop, err) != status_ok) {
+        return status_failed;
+    }
+    *found = answer.carried != nullptr;
+    if (*found) {
+        *out = *answer.carried; // its list is out's from here on
+        *answer.carried = (struct spt_rec_carried){};
+    }
+    lang_clear(a, &spt_rec_read_carried_answer_desc, &answer);
+    return status_ok;
+}
+
+enum status spt_carried_record(const struct spt_rec_carried *carried, struct retry_stop *stop, struct error *err) {
+    const struct spt_rec_keep_carried_ask ask = {.carried = (struct spt_rec_carried *)carried, // only read
+                                                 .pc = asks_this_pc()};
+    return asks_ask(&spt_rec_keep_carried_call, alloc_heap(), &ask, &(struct spt_rec_carried_kept){}, stop, err);
 }
 
 enum status spt_playlist_read(struct allocator *a, str id, struct spt_rec_kept_playlist *out, struct retry_stop *stop,

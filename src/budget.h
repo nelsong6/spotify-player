@@ -7,6 +7,8 @@
 // - The library's answers are kept until it is refreshed or something changes it.
 // - Once Spotify refuses with a Retry-After, nothing is sent until it has passed: each request is refused with the
 //   time left, which the PC that asked waits out.
+// - What was sent and refused is told on to the next session's (spt_budget_give, spt_budget_take): a release of ix, or
+//   another PC, forgets neither.
 #ifndef SPT_BUDGET_H
 #define SPT_BUDGET_H
 
@@ -48,6 +50,18 @@ struct spt_budget_ask {
 // every wait here (the session's run ending).
 STATUS enum status spt_budget_call(struct spt_budget *b, const struct spt_budget_ask *q, struct retry_stop *stop,
                                    struct buf *out, struct librespot_web_refusal *refusal, struct error *err);
+
+// What the next budget goes on counting from, on whichever PC and after a release: when each request of the last hour
+// was sent, the oldest first, and until when Spotify's refusal holds (0: none does), in milliseconds since 1970.
+struct spt_budget_sent {
+    int64_t at_ms[SPT_BUDGET_SENT_MAX];
+    size_t count;
+    int64_t refused_until_ms;
+    uint64_t changes; // how often that changed in this budget; not told on
+};
+void spt_budget_give(struct spt_budget *b, struct spt_budget_sent *out);
+// In place of what it counted itself.
+void spt_budget_take(struct spt_budget *b, const struct spt_budget_sent *in);
 
 // refused_for: how long a caller waits out a 429 before it asks again: its Retry-After, or 5 s when it gave none, and
 // a second more; a day at most.

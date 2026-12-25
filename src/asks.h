@@ -37,6 +37,12 @@ void spt_last_session_follow_end(struct spt_last_follow *f); // nullptr does not
 STATUS enum status spt_screen_read(struct buf *screen_json, struct retry_stop *stop, struct error *err);
 STATUS enum status spt_screen_record(str screen_json, struct retry_stop *stop, struct error *err);
 
+// What the session takes along beside what it plays (gen/history/records.proto's Carried), from a, for lang_clear;
+// *found false, and *out empty, when none was kept yet.
+STATUS enum status spt_carried_read(struct allocator *a, struct spt_rec_carried *out, bool *found, struct retry_stop *stop,
+                                    struct error *err);
+STATUS enum status spt_carried_record(const struct spt_rec_carried *carried, struct retry_stop *stop, struct error *err);
+
 // How far a kept playlist is kept, from a, for lang_clear; empty when it never was.
 STATUS enum status spt_playlist_read(struct allocator *a, str id, struct spt_rec_kept_playlist *out,
                                      struct retry_stop *stop, struct error *err);

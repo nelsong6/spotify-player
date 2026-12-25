@@ -58,6 +58,7 @@ struct spt_budget {
     uint64_t sent[SPT_BUDGET_SENT_MAX];
     size_t sent_count, sent_at;
     uint64_t refused_until_ms; // until when Spotify's last Retry-After holds
+    uint64_t changes;          // how often the two above changed
     struct budget_get *gets;
     struct budget_kept *kept;
     size_t kept_bytes;
@@ -252,6 +253,7 @@ STATUS static enum status budget_turn(struct spt_budget *b, const struct spt_bud
         b->sent[b->sent_at] = at;
         b->sent_at = (b->sent_at + 1) % SPT_BUDGET_SENT_MAX;
         if (b->sent_count < SPT_BUDGET_SENT_MAX) b->sent_count++;
+        b->changes++;
     }
     platform_mutex_unlock(&b->lock);
     if (refused > 0) return budget_refuse(refused, refusal, err);
@@ -291,9 +293,41 @@ STATUS static enum status budget_send(struct spt_budget *b, const struct spt_bud
         const uint64_t until = platform_timer_ms() + (seconds + 1) * 1000;
         platform_mutex_lock(&b->lock);
         if (until > b->refused_until_ms) b->refused_until_ms = until;
+        b->changes++;
         platform_mutex_unlock(&b->lock);
     }
     return result;
+}
+
+// Kept by the calendar's clock, as platform_timer_ms is another on each PC and after each start of one.
+void spt_budget_give(struct spt_budget *b, struct spt_budget_sent *out) {
+    const int64_t now = (int64_t)platform_timer_ms(), unix_now = platform_unix_ms();
+    *out = (struct spt_budget_sent){};
+    platform_mutex_lock(&b->lock);
+    for (size_t back = b->sent_count; back > 0; back--) {
+        const int64_t ago = now - (int64_t)budget_sent_back(b, back);
+        if (ago < (int64_t)b->pace.hour_ms) out->at_ms[out->count++] = unix_now - ago;
+    }
+    if ((int64_t)b->refused_until_ms > now) out->refused_until_ms = unix_now + (int64_t)b->refused_until_ms - now;
+    out->changes = b->changes;
+    platform_mutex_unlock(&b->lock);
+}
+
+void spt_budget_take(struct spt_budget *b, const struct spt_budget_sent *in) {
+    const int64_t now = (int64_t)platform_timer_ms(), unix_now = platform_unix_ms(), week = 7LL * 24 * 3600 * 1000;
+    platform_mutex_lock(&b->lock);
+    b->sent_at = b->sent_count = 0;
+    for (size_t i = 0; i < in->count && b->sent_count < SPT_BUDGET_SENT_MAX; i++) {
+        int64_t ago = unix_now - in->at_ms[i];
+        if (ago >= (int64_t)b->pace.hour_ms) continue;
+        if (ago < 0) ago = 0; // its turn was still to come, or the other PC's clock is ahead
+        b->sent[b->sent_at] = ago < now ? (uint64_t)(now - ago) : 0;
+        b->sent_at = (b->sent_at + 1) % SPT_BUDGET_SENT_MAX;
+        b->sent_count++;
+    }
+    const int64_t left = in->refused_until_ms - unix_now;
+    if (left > 0 && left <= week) b->refused_until_ms = (uint64_t)(now + left);
+    platform_mutex_unlock(&b->lock);
 }
 
 uint64_t spt_web_held_s(bool has_retry_after, uint64_t retry_after_s) {
