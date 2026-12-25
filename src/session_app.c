@@ -1260,7 +1260,10 @@ STATUS static enum status app_resume(struct spt_session_app *app, struct app_run
             platform_mutex_lock(&app->lock);
             r->resumed_ended = true;
             platform_mutex_unlock(&app->lock);
-            st = librespot_spirc_command(r->spirc, &(struct librespot_spirc_order){.kind = librespot_spirc_next}, err);
+            // a list that ended with "stop" begins anew when he presses play; else the next radio starts
+            const bool anew = play && spt_last_continue_mode(saved.continue_mode) == spt_continue_stop;
+            st = librespot_spirc_command(
+                r->spirc, &(struct librespot_spirc_order){.kind = librespot_spirc_next, .value = anew}, err);
         }
     } else if (play) {
         error_set(err, "nothing to resume");
