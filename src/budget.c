@@ -358,9 +358,9 @@ STATUS static enum status budget_send(struct spt_budget *b, const struct spt_bud
     if (budget_turn(b, q, stop, refusal, err) != status_ok) return status_failed;
     const enum status result = q->send(q->ctx, q, out, refusal, err);
     if (result == status_ok || refusal->status != 429) return result;
-    spt_log(spt_log_warn, "Spotify refused %.*s %.*s for its rate limit, for %llu s", (int)q->method.len, q->method.ptr,
-            (int)q->endpoint.len, q->endpoint.ptr,
-            refusal->has_retry_after ? (unsigned long long)refusal->retry_after_s : 0ULL);
+    spt_log(spt_log_warn, "Spotify refused %.*s %.*s for its rate limit, for %llu s: %s", (int)q->method.len,
+            q->method.ptr, (int)q->endpoint.len, q->endpoint.ptr,
+            refusal->has_retry_after ? (unsigned long long)refusal->retry_after_s : 0ULL, error_text(err).ptr);
     if (refusal->has_retry_after) {
         const uint64_t most = 7ULL * 24 * 3600;
         const uint64_t seconds = refusal->retry_after_s < most ? refusal->retry_after_s : most;
@@ -527,6 +527,10 @@ STATUS enum status spt_budget_call(struct spt_budget *b, const struct spt_budget
     if (str_eq(q->method, STR("GET"))) {
         result = budget_get(b, q, buf_str(&key), stop, out, refusal, err);
     } else {
+        // Before it goes too: a release in the middle of it leaves what is kept here to the next session.
+        platform_mutex_lock(&b->lock);
+        budget_changed(b, buf_str(&key));
+        platform_mutex_unlock(&b->lock);
         result = budget_send(b, q, stop, out, refusal, err);
         // without an answer it may have been done all the same
         if (result == status_ok || refusal->status == 0 || refusal->status >= 500) {

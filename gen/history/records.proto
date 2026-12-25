@@ -104,6 +104,27 @@ message Carried {
   repeated int64 asked_at_ms = 2; // when each Web API request of the last hour was sent, the oldest first (src/budget.h)
   int64 refused_until_ms = 3; // until when Spotify's last refusal holds; 0: none does
   int64 library_ms = 4; // when the PC that had the session last left the library's answers in its file; 0: it didn't
+  KeptPlayback playback = 5; // none: nothing is played but the last session's record
+  // Until when (Unix ms) the last session's music may have been sounding, as it last knew; one that starts later begins
+  // none by itself. none: an ix that didn't keep it yet.
+  optional int64 sounds_until_ms = 6;
+}
+
+// What the last session's record doesn't say of its playback, as the session's player has it (librespot's
+// librespot_spirc_kept): the songs queued by hand, shuffle with its order, repeat.
+message KeptPlayback {
+  string context_uri = 1; // as Spotify is told it: songs played by their URIs have one that stands for none
+  string song_uri = 2; // the context's song that plays, or that the queue's play after
+  repeated string queue = 3; // still to come, the one that plays first (queue_plays)
+  bool queue_plays = 4;
+  // Where the queue's song is that plays.
+  int64 queue_ms = 5;
+  SessionState queue_state = 6;
+  bool shuffle = 7;
+  uint64 shuffle_seed = 8; // 0: no order yet
+  string shuffle_first = 9;
+  bool repeat = 10;
+  bool repeat_song = 11;
 }
 
 // How the session was as it was last recorded. Paused is the default, as a restore of last_session.json was.
