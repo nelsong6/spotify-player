@@ -14,6 +14,8 @@
 
 #include <string.h>
 
+#define LAST_PACKET_MS 100 // a packet of a song's sound is 93 ms at most, and 23 in nearly all
+
 // --- The edits
 
 // Whether the track's URI is spotify:track:<id>.
@@ -71,8 +73,11 @@ bool spt_last_session_edit_place(struct spt_rec_last_session *s, bool found, con
     if (!found || (!s->has_context_uri && s->uris.len == 0) || !spt_last_session_holds(s, place->current_uri)) {
         return false;
     }
-    if (s->has_current_uri && str_eq(s->current_uri, place->current_uri) && s->progress_ms == place->progress_ms &&
-        s->state == place->state) {
+    // A song loaded to stay paused stands at its packet's start, a blink before where it was left. That is no new place:
+    // with each release of ix it would be a little nearer to the song's start.
+    const int64_t behind = s->progress_ms - place->progress_ms;
+    const bool there = behind == 0 || (place->state == spt_rec_session_paused && behind > 0 && behind <= LAST_PACKET_MS);
+    if (s->has_current_uri && str_eq(s->current_uri, place->current_uri) && there && s->state == place->state) {
         return false;
     }
     s->has_current_uri = true;
