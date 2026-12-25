@@ -2,6 +2,7 @@
 #include "sign_in.h"
 
 #include "platform/core.h"
+#include "platform/secret.h"
 #include "platform/thread.h"
 #include "utils.h"
 
@@ -46,7 +47,7 @@ struct spt_sign_in *spt_sign_in_new(const struct spt_sign_in_config *config) {
     s->life = retry_stop_new();
     s->ready = retry_ready_new_on(config->a);
     platform_mutex_init(&s->lock);
-    buf_init(&s->stale, config->a);
+    buf_init(&s->stale, platform_secret_heap());
     s->closed = true; // until the session starts
     return s;
 }
@@ -132,7 +133,7 @@ static void sign_in_world(struct spt_sign_in *s, bool loses) {
 
 static void sign_in_run(void *arg) {
     struct spt_sign_in *s = arg;
-    struct allocator *a = alloc_heap();
+    struct allocator *a = platform_secret_heap(); // for the sign-in and what Spotify answers: in no crash dump
     struct spt_web_token t = {};
     struct error why = {};
     bool asks = false;

@@ -45,6 +45,7 @@
 #include "last_session.h"
 #include "not_yet.h"
 #include "platform/core.h"
+#include "platform/secret.h"
 #include "platform/thread.h"
 #include "play_report.h"
 #include "problem.h"
@@ -1555,7 +1556,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
     if (result == status_ok) {
         // the new credentials kept in place of the ones given, as Cache::save_credentials keeps them
         struct buf json;
-        buf_init(&json, a);
+        buf_init(&json, platform_secret_heap());
         spt_credentials_write(&reusable, &json);
         struct error why;
         if (secrets_write(spt_session_secret_credentials, buf_str(&json), 0, &why) != status_ok) {
@@ -1563,7 +1564,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
         }
         buf_drop(&json);
         struct buf token;
-        buf_init(&token, a);
+        buf_init(&token, platform_secret_heap());
         result = librespot_client_token(r->http, &token, err);
         if (result == status_ok) {
             librespot_http_connected(r->http, r->session, &reusable);
