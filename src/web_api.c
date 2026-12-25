@@ -539,20 +539,22 @@ static void web_endpoint(struct buf *out, const char *before, str id, const char
     buf_format(out, "%s%.*s%s", before, (int)id.len, id.ptr, after);
 }
 
-// Songs by their ids in one request, each pushed onto list.
+// Songs by their ids in one request, each pushed onto list; an empty id is passed over.
 STATUS static enum status web_tracks(struct spt_web *w, const struct buf *ids, size_t count, void *list,
                                      struct error *err) {
     struct buf endpoint;
     buf_init(&endpoint, w->a);
     buf_put(&endpoint, STR(SPT_TRACKS_AT_ONCE));
+    size_t asked = 0;
     for (size_t i = 0; i < count; i++) {
-        if (i > 0) buf_put_byte(&endpoint, ',');
+        if (ids[i].len == 0) continue;
+        if (asked++ > 0) buf_put_byte(&endpoint, ',');
         buf_put(&endpoint, buf_str(&ids[i]));
     }
     yyjson_doc *doc = nullptr;
-    const enum status result = web_get_json(w, buf_str(&endpoint), &doc, err);
+    const enum status result = asked > 0 ? web_get_json(w, buf_str(&endpoint), &doc, err) : status_ok;
     buf_drop(&endpoint);
-    if (result != status_ok) return result;
+    if (doc == nullptr) return result;
     web_each_of(yyjson_obj_get(yyjson_doc_get_root(doc), "tracks"), web_each_track, &(struct web_fill){list, w->a});
     yyjson_doc_free(doc);
     return status_ok;
@@ -580,10 +582,25 @@ STATUS static enum status web_list_of_player(struct spt_web *w, str playlist_id,
     enum status result = status_ok;
     for (size_t i = 0; i < songs.ids.len && result == status_ok; i += WEB_SONGS_AT_ONCE) {
         const size_t left = songs.ids.len - i, count = left < WEB_SONGS_AT_ONCE ? left : WEB_SONGS_AT_ONCE;
+        size_t t = out->tracks.len;
         result = web_tracks(w, &songs.ids.items[i], count, &out->tracks, err);
+        // each with its place among them all: they come in their order, without those Spotify has no details of
+        for (size_t place = i; place < i + count && t < out->tracks.len; place++) {
+            struct spt_track *track = &out->tracks.items[t];
+            if (!str_eq(buf_str(&songs.ids.items[place]), buf_str(&track->id.id))) continue;
+            track->place = place;
+            t++;
+        }
     }
     decl_drop(&spt_list_songs_decl, &songs);
     return result;
+}
+
+// Whether Spotify refused a request itself: what it asks for isn't there, or isn't given to an app of one's own.
+static bool web_refused(const struct error *err) {
+    const str said = error_text(err);
+    return str_starts_with(said, STR("http error: status code 403")) ||
+           str_starts_with(said, STR("http error: status code 404"));
 }
 
 STATUS enum status spt_web_playlist_context(struct spt_web *w, str playlist_id, struct spt_context *out,
@@ -594,28 +611,33 @@ STATUS enum status spt_web_playlist_context(struct spt_web *w, str playlist_id, 
     web_endpoint(&endpoint, "playlists/", playlist_id, "?market=from_token");
     yyjson_doc *doc = nullptr;
     enum status result = web_get_json(w, buf_str(&endpoint), &doc, err);
-    if (result != status_ok && str_starts_with(error_text(err), STR("http error: status code 404"))) {
-        struct error why;
-        result = web_list_of_player(w, playlist_id, false, out, &why);
-        if (result != status_ok) spt_log(spt_log_warn, "The player doesn't get a list either: %s", why.text);
-    } else if (result == status_ok) {
-        if (!spt_playlist_from_api(yyjson_doc_get_root(doc), true, &out->playlist, w->a)) {
+    bool named = false, whole = false; // what the Web API gave of it
+    if (result == status_ok) {
+        yyjson_val *root = yyjson_doc_get_root(doc);
+        named = spt_playlist_from_api(root, true, &out->playlist, w->a);
+        const size_t total = web_total(doc, "items");
+        const bool songs = yyjson_is_obj(yyjson_obj_get(root, "items")) ||
+                           yyjson_is_obj(yyjson_obj_get(root, "tracks")); // its older name
+        yyjson_doc_free(doc);
+        if (!named) {
             error_set(err, "json parse error: not a playlist");
             result = status_failed;
-        }
-        size_t total = web_total(doc, "items");
-        const bool own = yyjson_is_obj(yyjson_obj_get(yyjson_doc_get_root(doc), "items"));
-        yyjson_doc_free(doc);
-        if (result == status_ok && !own) {
-            result = web_list_of_player(w, playlist_id, true, out, err);
-        } else if (result == status_ok) {
+        } else if (songs) {
             buf_clear(&endpoint);
             web_endpoint(&endpoint, "playlists/", playlist_id, "/items");
             result = spt_web_all_pages(w, buf_str(&endpoint), total, web_each_placed,
                                        &(struct web_placed){.fill = {&out->tracks, w->a}}, err);
+            whole = result == status_ok;
         }
     }
     buf_drop(&endpoint);
+    if (!whole && out->tracks.len == 0 && (result == status_ok || web_refused(err))) {
+        struct error why;
+        const enum status player = web_list_of_player(w, playlist_id, named, out, &why);
+        if (player != status_ok && result == status_ok) *err = why;
+        else if (player != status_ok) spt_log(spt_log_warn, "The player doesn't get a list either: %s", why.text);
+        result = player;
+    }
     if (result != status_ok) decl_drop(&spt_context_decl, out);
     return result;
 }
