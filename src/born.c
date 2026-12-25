@@ -122,7 +122,7 @@ STATUS static enum status born_sign_ins(struct error *err) {
     return status_ok;
 }
 
-enum status spt_session_born(str born, struct wad_born_came *came, struct error *err) {
+enum status spt_born_records(str born, struct wad_born_came *came, struct error *err) {
     static const struct {
         const char *name;
         enum born_type type;
@@ -139,6 +139,11 @@ enum status spt_session_born(str born, struct wad_born_came *came, struct error 
         s = wad_born_load(buf_str(&path), born_put, &b, err);
         buf_drop(&path);
     }
+    return s;
+}
+
+enum status spt_session_born(str born, struct wad_born_came *came, struct error *err) {
+    const enum status s = spt_born_records(born, came, err);
     if (!SPT_OWN_SESSION || s != status_ok) return s;
     if (came->records > 0) { // ix/wad says it only once the sign-ins are in too
         spt_log(spt_log_info, "What spt-session kept is in ix: %zu records, %zu put, %zu the same, %zu of ix's own kept",
