@@ -116,6 +116,7 @@ struct spt_player_state {
     bool has_playback;
     struct spt_playback playback;
     uint64_t playback_updated_ms; // the monotonic clock when the playback was read
+    bool following;               // it is another device's, which the session follows: nothing of it sounds here
     bool has_buffered;
     struct spt_playback_metadata buffered;
     bool has_queue;

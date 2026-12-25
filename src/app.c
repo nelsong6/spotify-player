@@ -160,7 +160,7 @@ static uint64_t app_song_heard(struct spt_app *app, uint64_t now_ms) {
     const bool here = app->has_cast && spt_cast_is_listening(&app->cast) &&
                       !house_backend_pc_holds(STR(HOUSE_BACKEND_JOB_SPOTIFY), nullptr);
     spt_state_lock(&app->state);
-    const bool plays = here && spt_player_is_playing(&app->state.player);
+    const bool plays = here && !app->state.player.following && spt_player_is_playing(&app->state.player);
     const struct spt_playable *song = spt_player_currently_playing(&app->state.player);
     const str uri = song != nullptr ? buf_str(&song->uri) : STR("");
     const bool other = !str_eq(uri, buf_str(&app->heard_song));
