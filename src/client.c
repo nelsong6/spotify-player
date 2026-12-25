@@ -1021,7 +1021,9 @@ static void client_show_known(struct spt_client *c, uint64_t ttl_ms) {
     struct spt_track_list tracks;
     spt_user_data_liked(&s->data.user_data, &tracks, c->a);
     struct spt_context context;
-    client_tracks_context(&context, &tracks, STR("User's liked tracks"), c->a);
+    const bool some = ttl_ms == 0 && s->data.user_data.saved_tracks.read_at == 0;
+    client_tracks_context(&context, &tracks,
+                          some ? STR("User's liked tracks, the others are loading") : STR("User's liked tracks"), c->a);
     spt_cache_insert(&s->data.caches.context, STR(SPT_USER_LIKED_TRACKS_URI), &context, ttl_ms, client_now());
     decl_drop(&spt_context_decl, &context);
 }
@@ -1077,6 +1079,8 @@ STATUS static enum status client_get_liked(struct spt_client *c, uint64_t reques
         moved = moved || (total != 0 && page.total != total); // elsewhere: one can have slipped past between two pages
         total = page.total;
         for (size_t i = 0; i < page.tracks.items.len; i++) {
+            // the first time those read so far have their hearts, and can be unliked
+            if (data->saved_tracks.read_at == 0) spt_user_data_save_track(data, &page.tracks.items.items[i]);
             *DECL_PUSH(tracks.items, c->a) = page.tracks.items.items[i];
             page.tracks.items.items[i] = (struct spt_track){0};
         }
