@@ -97,7 +97,7 @@ Every feature spt has, what it does today, and whether it is part of the radio. 
 | Feature | What it does today | Radio |
 | --- | --- | --- |
 | One Spotify app, one sign-in | Only the session talks to Spotify, with Nelson's own app; no fallback client. | In |
-| Request budget | Every request goes under 10 per 30 s and 200 per hour. | In |
+| Request budget | Every request goes under 10 per 30 s and 200 per hour. A press (pause, next, louder) has a count of its own, as large, and never waits for what the windows ask. The library's answers outlast a release. | In |
 | Upgrades don't stop the music | A new release takes over between songs. | In |
 | Plays reported | The session's plays show in Spotify's listening history. | In |
 | Play history | The session keeps every song it plays, with how it ended and who heard it, in `history.db` in its slots folder, kept forever (SPT-29). Nothing reads it yet. | In |

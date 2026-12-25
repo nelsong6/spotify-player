@@ -131,9 +131,9 @@ struct spt_client_keep {
     enum status (*mode)(void *ctx, enum spt_continue_mode mode, struct error *err);
 };
 
-// What goes through in the order it was asked for: songs and albums for the queue, and moves and deletes in the playlists,
-// each kind with one worker of its own.
-enum : size_t { spt_lane_queue, spt_lane_playlists, spt_lane_count };
+// What goes through in the order it was asked for: what the player is told (play, pause, next, louder), songs and albums
+// for the queue, and moves and deletes in the playlists, each kind with one worker of its own.
+enum : size_t { spt_lane_player, spt_lane_queue, spt_lane_playlists, spt_lane_count };
 struct spt_client_lane {
     struct spt_client *client;
     struct platform_queue *queue; // struct spt_client_request *

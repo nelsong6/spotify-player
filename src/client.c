@@ -1673,6 +1673,8 @@ STATUS enum status spt_client_start(struct spt_client *c, size_t workers, struct
 
 // The lane of what goes through in the order it was asked for, or the queue all other workers take from.
 static struct platform_queue *client_queue_of(const struct spt_client *c, enum spt_client_request_kind kind) {
+    // a pause, never behind the pages all the workers wait for
+    if (kind == spt_request_player || kind == spt_request_mute_pc) return c->lanes[spt_lane_player].queue;
     if (kind == spt_request_add_playable_to_queue || kind == spt_request_add_album_to_queue) {
         return c->lanes[spt_lane_queue].queue;
     }

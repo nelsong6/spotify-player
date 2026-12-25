@@ -103,6 +103,7 @@ message Carried {
   optional uint32 volume = 1; // Spotify's, 0 to 65535; none: the config's
   repeated int64 asked_at_ms = 2; // when each Web API request of the last hour was sent, the oldest first (src/budget.h)
   int64 refused_until_ms = 3; // until when Spotify's last refusal holds; 0: none does
+  int64 library_ms = 4; // when the PC that had the session last left the library's answers in its file; 0: it didn't
 }
 
 // How the session was as it was last recorded. Paused is the default, as a restore of last_session.json was.

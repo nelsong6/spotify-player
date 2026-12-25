@@ -4,7 +4,10 @@
 // - Each waits its turn under a budget held well below any rate Spotify has refused: 10 requests in any 30 seconds,
 //   200 in any hour.
 // - Identical GETs are one request: one on its way or answered within the last second answers the next.
-// - The library's answers are kept until it is refreshed or something changes it.
+// - What he pressed (anything but a GET: pause, next, louder) goes at once, whatever the windows asked: it is held only
+//   by a count of its own, as large (a key held down).
+// - The library's answers are kept until it is refreshed or something changes it, over a release too
+//   (spt_budget_kept_give, spt_budget_kept_take).
 // - Once Spotify refuses with a Retry-After, nothing is sent until it has passed: each request is refused with the
 //   time left, which the PC that asked waits out.
 // - What was sent and refused is told on to the next session's (spt_budget_give, spt_budget_take): a release of ix, or
@@ -13,6 +16,7 @@
 #define SPT_BUDGET_H
 
 #include "base.h"
+#include "decl.h"
 #include "librespot.h"
 
 #include <retry.h>
@@ -69,6 +73,22 @@ uint64_t spt_web_held_s(bool has_retry_after, uint64_t retry_after_s);
 
 // refresh_library: every kept answer forgotten, so the library loads from Spotify again.
 void spt_budget_refresh(struct spt_budget *b);
+
+// The kept answers as the next session on this PC takes them, the newest first.
+#define SPT_BUDGET_ANSWER_FIELDS(X)                                                                                    \
+    X(string, key, "key")                                                                                              \
+    X(string, body, "body")
+DECL_RECORD(spt_budget_answer, SPT_BUDGET_ANSWER_FIELDS);
+#define SPT_BUDGET_ANSWERS_FIELDS(X)                                                                                   \
+    X(i64, name, "name")                                                                                               \
+    X(list(record(spt_budget_answer)), answers, "answers")
+DECL_RECORD(spt_budget_answers, SPT_BUDGET_ANSWERS_FIELDS);
+// Appended to out under a name, by which the one who takes them knows that they are the last session's (Carried's
+// library_ms): a session on another PC meanwhile may have changed the library. The newest few MB.
+void spt_budget_kept_give(struct spt_budget *b, int64_t name, struct buf *out);
+// Kept from now on, beside what is kept already; *count how many. Fails, with none, when they have another name.
+STATUS enum status spt_budget_kept_take(struct spt_budget *b, int64_t name, str given, size_t *count,
+                                        struct error *err);
 
 // endpoint_key: an endpoint with its query's pairs in order, appended to out, so a query in any order is one key.
 void spt_budget_key(str endpoint, struct buf *out);
