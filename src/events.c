@@ -19,6 +19,10 @@ void spt_event_send(struct spt_event *c, struct spt_client_request *r) {
 }
 
 void spt_event_send_player(struct spt_event *c, struct spt_player_request *p) {
+    // a seek in the next song doesn't count from this one's place
+    if (p->kind == spt_player_next || p->kind == spt_player_previous || p->kind == spt_player_start_playback) {
+        c->s->player.seek = (struct spt_player_wish){0};
+    }
     struct spt_client_request r = {.kind = spt_request_player, .player = {true, *p}};
     *p = (struct spt_player_request){0};
     spt_event_send(c, &r);
@@ -543,28 +547,38 @@ STATUS enum status spt_event_global_action(struct spt_event *c, enum spt_action 
     return spt_event_action(c, action, spt_ev_item_episode, &p->episode, handled, err);
 }
 
-static void events_volume(struct spt_event *c, int32_t offset) {
-    if (!c->s->player.has_buffered || !c->s->player.buffered.has_volume) return;
-    int32_t volume = (int32_t)c->s->player.buffered.volume + offset;
-    if (volume > 100) volume = 100;
-    if (volume < 0) volume = 0;
-    struct spt_player_request p = {.kind = spt_player_volume, .volume = (uint8_t)volume};
+// Asks for value: with a request of its own, or with the one that waits for its turn still.
+static void events_wish(struct spt_event *c, struct spt_player_wish *wish, enum spt_player_request_kind kind,
+                        int64_t value) {
+    const bool sent = wish->waiting;
+    *wish = (struct spt_player_wish){.some = true, .waiting = true, .value = value};
+    if (sent) return;
+    struct spt_player_request p = {.kind = kind};
+    if (kind == spt_player_volume) p.volume = (uint8_t)value;
+    else p.seek_ms = value;
     spt_event_send_player(c, &p);
+}
+
+static void events_volume(struct spt_event *c, int32_t offset) {
+    struct spt_player_state *player = &c->s->player;
+    if (!player->has_buffered || !player->buffered.has_volume) return;
+    const int64_t volume = (player->volume.some ? player->volume.value : (int64_t)player->buffered.volume) + offset;
+    events_wish(c, &player->volume, spt_player_volume, volume > 100 ? 100 : volume < 0 ? 0 : volume);
 }
 
 // SeekForward and SeekBackward: by the command's seconds (the app's seek_duration_secs when it
 // gives none), count times.
 static void events_seek(struct spt_event *c, struct spt_command command, bool forward) {
+    struct spt_player_state *player = &c->s->player;
     uint16_t repeats = c->ui->has_count ? (uint16_t)c->ui->count_prefix : 1;
     int64_t progress = 0;
-    if (!spt_player_progress_ms(&c->s->player, c->now_ms, &progress)) return;
+    if (!spt_player_progress_ms(player, c->now_ms, &progress)) return;
+    if (player->seek.some) progress = player->seek.value;
     uint16_t secs = command.has_duration ? command.duration : c->s->configs->app.seek_duration_secs;
     secs = (uint16_t)((uint32_t)secs * repeats);
     int64_t by = (int64_t)secs * 1000;
-    int64_t at = forward ? progress + by : progress - by;
-    if (at < 0) at = 0;
-    struct spt_player_request p = {.kind = spt_player_seek, .seek_ms = at};
-    spt_event_send_player(c, &p);
+    const int64_t at = forward ? progress + by : progress - by;
+    events_wish(c, &player->seek, spt_player_seek, at < 0 ? 0 : at);
 }
 
 static void events_new_page(struct spt_event *c, struct spt_page *page) {
@@ -760,7 +774,7 @@ STATUS enum status spt_event_global_command(struct spt_event *c, struct spt_comm
         spt_event_send_player(c, &(struct spt_player_request){.kind = spt_player_toggle_mute});
         break;
     case spt_command_seek_start:
-        spt_event_send_player(c, &(struct spt_player_request){.kind = spt_player_seek, .seek_ms = 0});
+        events_wish(c, &c->s->player.seek, spt_player_seek, 0);
         break;
     case spt_command_seek_forward: events_seek(c, command, true); break;
     case spt_command_seek_backward: events_seek(c, command, false); break;
@@ -1011,17 +1025,9 @@ STATUS static enum status events_key(struct spt_event *c, struct tui_key_event e
 // progress bar seeks to its place.
 static void events_mouse(struct spt_event *c, struct tui_mouse_event event) {
     const struct spt_settings *app = &c->s->configs->app;
-    const struct spt_player_state *player = &c->s->player;
-    bool has_volume = player->has_buffered && player->buffered.has_volume;
     if ((event.kind == tui_mouse_scroll_up || event.kind == tui_mouse_scroll_down) && app->enable_mouse_scroll_volume) {
-        if (!has_volume) return;
-        int32_t volume = (int32_t)player->buffered.volume;
-        int32_t step = app->volume_scroll_step;
-        volume = event.kind == tui_mouse_scroll_up ? volume + step : volume - step;
-        if (volume > 100) volume = 100;
-        if (volume < 0) volume = 0;
-        struct spt_player_request p = {.kind = spt_player_volume, .volume = (uint8_t)volume};
-        spt_event_send_player(c, &p);
+        const int32_t step = app->volume_scroll_step;
+        events_volume(c, event.kind == tui_mouse_scroll_up ? step : -step);
         return;
     }
     if (event.kind != tui_mouse_down || event.button != tui_mouse_left) return;
@@ -1031,8 +1037,7 @@ static void events_mouse(struct spt_event *c, struct tui_mouse_event event) {
     if (p == nullptr) return;
     int64_t duration = spt_duration_ms(p->kind == spt_playable_track ? p->track.duration : p->episode.duration);
     int64_t position = duration * (int64_t)(event.column - bar.x) / (int64_t)bar.width;
-    struct spt_player_request seek = {.kind = spt_player_seek, .seek_ms = position};
-    spt_event_send_player(c, &seek);
+    events_wish(c, &c->s->player.seek, spt_player_seek, position);
 }
 
 // --- The loop's step -------------------------------------------------------------------------------------
