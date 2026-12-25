@@ -92,6 +92,7 @@ struct spt_cache {
     size_t capacity;
     struct spt_cache_entry *entries; // oldest first
     size_t len;
+    bool keeps; // what is past its time stays until it is replaced, or the oldest of too many (spt_cache_shown)
 };
 
 // One hour, the Rust's TTL_CACHE_DURATION.
@@ -101,6 +102,9 @@ void spt_cache_init(struct spt_cache *c, const struct decl_type *type, size_t ca
 void spt_cache_drop(struct spt_cache *c);
 // The value under key, or nullptr when there is none or its time ran out.
 void *spt_cache_get(struct spt_cache *c, str key, uint64_t now_ms);
+// The value under key whatever its age, or nullptr: what a page shows while a newer one is asked for, which may not come
+// while home is away. Only a cache that keeps has one past its time.
+void *spt_cache_shown(struct spt_cache *c, str key);
 // When the value under key runs out; 0 when there is none, or its time ran out.
 uint64_t spt_cache_ends(const struct spt_cache *c, str key, uint64_t now_ms);
 // Puts a value under key, taking what *value owns (it is left empty), for ttl_ms.
@@ -157,7 +161,7 @@ void spt_search_complete(struct spt_memory_caches *c, str query, struct spt_sear
 // It failed, when it is still loading.
 void spt_search_fail(struct spt_memory_caches *c, str query, uint64_t now_ms);
 // Its results, when they have arrived.
-const struct spt_search_results *spt_search_results(struct spt_memory_caches *c, str query, uint64_t now_ms);
+const struct spt_search_results *spt_search_results(struct spt_memory_caches *c, str query);
 
 #define SPT_PLAYLIST_LIST_FIELDS(X) X(list(record(spt_playlist)), items, "items")
 DECL_RECORD(spt_playlist_list, SPT_PLAYLIST_LIST_FIELDS);
@@ -178,9 +182,8 @@ void spt_app_data_init(struct spt_app_data *d, str cache_folder, struct allocato
 void spt_app_data_drop(struct spt_app_data *d);
 // Takes a track out of a playlist's page, each time it is there: those after it move up in the playlist, however they are
 // sorted here.
-void spt_app_data_playlist_remove(struct spt_app_data *d, str playlist_id, str track_id, uint64_t now_ms);
+void spt_app_data_playlist_remove(struct spt_app_data *d, str playlist_id, str track_id);
 // The tracks of a cached context (a show's has none), or nullptr; *len is how many.
-struct spt_track *spt_app_data_context_tracks(struct spt_app_data *d, const struct spt_context_id *id, size_t *len,
-                                              uint64_t now_ms);
+struct spt_track *spt_app_data_context_tracks(struct spt_app_data *d, const struct spt_context_id *id, size_t *len);
 
 #endif

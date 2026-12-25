@@ -390,13 +390,18 @@ void *spt_cache_get(struct spt_cache *c, str key, uint64_t now_ms) {
     return c->entries[at].value;
 }
 
+void *spt_cache_shown(struct spt_cache *c, str key) {
+    size_t at = find(c, key);
+    return at < c->len ? c->entries[at].value : nullptr;
+}
+
 uint64_t spt_cache_ends(const struct spt_cache *c, str key, uint64_t now_ms) {
     size_t at = find(c, key);
     return at == c->len || c->entries[at].expires_ms <= now_ms ? 0 : c->entries[at].expires_ms;
 }
 
 void spt_cache_insert(struct spt_cache *c, str key, void *value, uint64_t ttl_ms, uint64_t now_ms) {
-    for (size_t i = c->len; i > 0; i--) {
+    for (size_t i = c->len; i > 0 && !c->keeps; i--) {
         if (c->entries[i - 1].expires_ms <= now_ms) remove_at(c, i - 1);
     }
     size_t at = find(c, key);
@@ -422,6 +427,8 @@ void spt_memory_caches_init(struct spt_memory_caches *c, struct allocator *a) {
     spt_cache_init(&c->lyrics, &spt_lyrics_decl, 64, a);
     spt_cache_init(&c->genres, &spt_genres_decl, 64, a);
     spt_cache_init(&c->images, &spt_cover_image_decl, 64, a);
+    c->context.keeps = true;
+    c->search.keeps = true;
 }
 
 void spt_memory_caches_drop(struct spt_memory_caches *c) {
@@ -444,9 +451,10 @@ static void search_put(struct spt_memory_caches *c, str query, enum spt_search_s
 
 bool spt_search_begin(struct spt_memory_caches *c, str query, uint64_t now_ms) {
     const struct spt_search_entry *e = spt_cache_get(&c->search, query, now_ms);
-    bool begin = e == nullptr || e->state == spt_search_failed;
-    if (begin) search_put(c, query, spt_search_loading, nullptr, now_ms);
-    return begin;
+    if (e != nullptr && e->state != spt_search_failed) return false;
+    // results past their hour stay on the page until the new ones come
+    if (spt_search_results(c, query) == nullptr) search_put(c, query, spt_search_loading, nullptr, now_ms);
+    return true;
 }
 
 void spt_search_complete(struct spt_memory_caches *c, str query, struct spt_search_results *results, uint64_t now_ms) {
@@ -454,12 +462,12 @@ void spt_search_complete(struct spt_memory_caches *c, str query, struct spt_sear
 }
 
 void spt_search_fail(struct spt_memory_caches *c, str query, uint64_t now_ms) {
-    const struct spt_search_entry *e = spt_cache_get(&c->search, query, now_ms);
+    const struct spt_search_entry *e = spt_cache_shown(&c->search, query);
     if (e != nullptr && e->state == spt_search_loading) search_put(c, query, spt_search_failed, nullptr, now_ms);
 }
 
-const struct spt_search_results *spt_search_results(struct spt_memory_caches *c, str query, uint64_t now_ms) {
-    const struct spt_search_entry *e = spt_cache_get(&c->search, query, now_ms);
+const struct spt_search_results *spt_search_results(struct spt_memory_caches *c, str query) {
+    const struct spt_search_entry *e = spt_cache_shown(&c->search, query);
     return e != nullptr && e->state == spt_search_ready ? &e->results : nullptr;
 }
 
@@ -477,11 +485,11 @@ void spt_app_data_drop(struct spt_app_data *d) {
     decl_drop(&spt_browse_data_decl, &d->browse);
 }
 
-void spt_app_data_playlist_remove(struct spt_app_data *d, str playlist_id, str track_id, uint64_t now_ms) {
+void spt_app_data_playlist_remove(struct spt_app_data *d, str playlist_id, str track_id) {
     struct buf uri;
     buf_init(&uri, alloc_heap());
     spt_id_uri(&uri, spt_id_playlist, playlist_id);
-    struct spt_context *context = spt_cache_get(&d->caches.context, buf_str(&uri), now_ms);
+    struct spt_context *context = spt_cache_shown(&d->caches.context, buf_str(&uri));
     buf_drop(&uri);
     if (context == nullptr || context->kind != spt_context_playlist) return;
     struct spt_track *tracks = context->tracks.items;
@@ -500,12 +508,11 @@ void spt_app_data_playlist_remove(struct spt_app_data *d, str playlist_id, str t
     context->tracks.len = kept;
 }
 
-struct spt_track *spt_app_data_context_tracks(struct spt_app_data *d, const struct spt_context_id *id, size_t *len,
-                                              uint64_t now_ms) {
+struct spt_track *spt_app_data_context_tracks(struct spt_app_data *d, const struct spt_context_id *id, size_t *len) {
     struct buf uri;
     buf_init(&uri, alloc_heap());
     spt_context_id_uri(&uri, id);
-    struct spt_context *c = spt_cache_get(&d->caches.context, buf_str(&uri), now_ms);
+    struct spt_context *c = spt_cache_shown(&d->caches.context, buf_str(&uri));
     buf_drop(&uri);
     *len = 0;
     if (c == nullptr || c->kind == spt_context_show) return nullptr;

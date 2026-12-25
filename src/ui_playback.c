@@ -58,7 +58,7 @@ void spt_ui_idle_text(const struct spt_view *v, struct buf *out) {
         }
         if (track == nullptr && session->context_uri.some) {
             const struct spt_context *c =
-                spt_cache_get(&v->state->data.caches.context, buf_str(&session->context_uri.value), v->mono_ms);
+                spt_cache_shown(&v->state->data.caches.context, buf_str(&session->context_uri.value));
             if (c != nullptr && (c->kind == spt_context_playlist || c->kind == spt_context_album ||
                                  c->kind == spt_context_tracks)) {
                 track = playback_find(c->tracks.items, c->tracks.len, uri);
