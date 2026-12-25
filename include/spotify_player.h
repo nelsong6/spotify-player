@@ -45,7 +45,8 @@ enum spt_steered : uint8_t {
     spt_steered_unheard, // it didn't play: its window is closed or muted on every PC, so nobody would hear it
 };
 // ix's own music session told to "play", "pause", or go to the "next" or the "previous" song: a row of the menu does,
-// with no window of the music's here. It is the house's radio alone, whatever Spotify plays elsewhere (kb
+// with no window of the music's here. A window's keys say these too, and "volume/<percent>", "seek/<ms>",
+// "shuffle/on|off", "repeat/off|track|context". It is the house's radio alone, whatever Spotify plays elsewhere (kb
 // spt-is-our-radio), and play goes on where it left off. Fails, within some seconds, when the session can't be reached.
 STATUS enum status spt_steer(str what, enum spt_steered *how, struct error *err);
 
