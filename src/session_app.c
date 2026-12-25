@@ -1510,15 +1510,74 @@ STATUS static enum status app_brought(struct app_run *r, struct error *err) {
     return status_failed;
 }
 
-// The client token, which needs nothing of the sign-in, asked for beside it: r's http keeps it. One that isn't got is
-// asked for again after it, which says why.
+// What a start needs besides Spotify's connection, got meanwhile on threads of their own: every release ends with a
+// start, and the music waits for it.
+
+// The client token, and the access token for the credentials that are kept: r's http keeps both. What isn't got is
+// asked for again after the sign-in, which says why.
 static void app_token_run(void *arg) {
     struct app_run *r = arg;
     struct buf token;
-    buf_init(&token, r->app->a);
+    buf_init(&token, platform_secret_heap());
     struct error ignored;
-    (void)!librespot_client_token(r->http, &token, &ignored);
+    if (librespot_client_token(r->http, &token, &ignored) == status_ok) {
+        (void)!librespot_login5_auth_token(r->http, &token, &ignored);
+    }
     buf_drop(&token);
+}
+
+// Spotify's list of its servers, which r's http keeps, and what the session before left.
+struct app_left {
+    struct app_run *r;
+    enum status result;
+    struct error err;
+};
+static void app_left_run(void *arg) {
+    struct app_left *left = arg;
+    struct buf host;
+    buf_init(&host, left->r->app->a);
+    uint16_t port = 0;
+    struct error ignored;
+    (void)!librespot_apresolve(left->r->http, librespot_endpoint_accesspoint, &host, &port, &ignored);
+    buf_drop(&host);
+    left->result = app_brought(left->r, &left->err);
+    if (left->result == status_ok) app_carried_take(left->r);
+}
+
+// Spotify's own no to the sign-in, not one access point's.
+static bool app_refused(const struct error *err) {
+    const str why = error_text(err);
+    return str_starts_with(why, STR(APP_REFUSED)) && !str_starts_with(why, STR(APP_REFUSED_HERE));
+}
+
+// The connection, signed in with stored; reusable: the credentials Spotify gave back. Spotify's one name for its access
+// points leads to the nearest; where that doesn't answer, those of its list are tried in their order, as
+// connect_with_retry does.
+STATUS static enum status app_connect(struct app_run *r, uint64_t turn, const struct librespot_credentials *stored,
+                                      struct librespot_credentials *reusable, struct error *err) {
+    struct spt_session_app *app = r->app;
+    const struct librespot_session_config session = {
+        .device_id = buf_str(&r->device_id), .stand_in = app->config.ap_stand_in, .stop = r->stop};
+    const struct librespot_access_point nearest = {.host = STR("ap.spotify.com"), .port = 443};
+    if (librespot_session_connect(&session, &nearest, 1, stored, &r->session, reusable, err) == status_ok) {
+        return status_ok;
+    }
+    if (app_refused(err)) return status_failed;
+    enum status result = app_wanted(app, turn, err);
+    struct buf hosts[3];
+    struct librespot_access_point points[3] = {};
+    size_t count = 0;
+    for (size_t i = 0; i < 3; i++) buf_init(&hosts[i], app->a);
+    for (; count < 3 && result == status_ok; count++) {
+        result = librespot_apresolve(r->http, librespot_endpoint_accesspoint, &hosts[count], &points[count].port, err);
+        points[count].host = buf_str(&hosts[count]);
+    }
+    if (result == status_ok) result = app_wanted(app, turn, err);
+    if (result == status_ok) {
+        result = librespot_session_connect(&session, points, count, stored, &r->session, reusable, err);
+    }
+    for (size_t i = 0; i < 3; i++) buf_drop(&hosts[i]);
+    return result;
 }
 
 // lib.rs's start_app, session half, and new_connection: signed in, and playing as the Connect device. A stop meanwhile
@@ -1568,43 +1627,28 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
         app->cut = r;
         platform_mutex_unlock(&app->lock);
         result = app_wanted(app, turn, err); // looked at once a stop would cut it
+        struct platform_thread *token_thread = nullptr, *left_thread = nullptr;
+        struct app_left left = {.r = r};
         if (result == status_ok) {
-            result = app_brought(r, err);
-        }
-        if (result == status_ok) app_carried_take(r);
-        struct platform_thread *token_thread = nullptr;
-        struct error unstarted; // then it is asked for after the sign-in alone
-        if (result == status_ok &&
-            platform_thread_start(app_token_run, r, 0, "spt session token", &token_thread, &unstarted) != status_ok) {
-            token_thread = nullptr;
-        }
-        // the access points apresolve gives, in its order, as connect_with_retry tries them
-        struct buf hosts[3];
-        struct librespot_access_point points[3] = {};
-        size_t count = 0;
-        for (size_t i = 0; i < 3; i++) {
-            buf_init(&hosts[i], a);
-        }
-        for (; count < 3 && result == status_ok; count++) {
-            result = librespot_apresolve(r->http, librespot_endpoint_accesspoint, &hosts[count], &points[count].port,
-                                         err);
-        }
-        if (result == status_ok) {
-            result = app_wanted(app, turn, err);
-        }
-        if (result == status_ok) {
-            for (size_t i = 0; i < count; i++) {
-                points[i].host = buf_str(&hosts[i]);
+            librespot_http_connected(r->http, nullptr, &stored);
+            struct error unstarted; // then they are asked for after the sign-in alone
+            if (platform_thread_start(app_token_run, r, 0, "spt session token", &token_thread, &unstarted) !=
+                status_ok) {
+                token_thread = nullptr;
             }
-            const struct librespot_session_config session = {.device_id = buf_str(&r->device_id),
-                                                             .stand_in = app->config.ap_stand_in,
-                                                             .stop = r->stop};
-            result = librespot_session_connect(&session, points, count, &stored, &r->session, &reusable, err);
+            result = platform_thread_start(app_left_run, &left, 0, "spt session left", &left_thread, err);
         }
-        for (size_t i = 0; i < 3; i++) {
-            buf_drop(&hosts[i]);
+        if (result == status_ok) result = app_connect(r, turn, &stored, &reusable, err);
+        if (result != status_ok) { // nobody needs the rest then
+            retry_stop_now(r->asks);
+            librespot_http_stop(r->http);
         }
         if (token_thread != nullptr) platform_thread_join(token_thread);
+        if (left_thread != nullptr) platform_thread_join(left_thread);
+        if (result == status_ok && left.result != status_ok) {
+            *err = left.err;
+            result = status_failed;
+        }
     }
     if (result == status_ok) {
         result = app_wanted(app, turn, err);
@@ -1848,8 +1892,7 @@ static void app_start(struct spt_session_app *app, uint64_t turn) {
     }
     platform_mutex_lock(&app->lock);
     if (st == status_ok) app->refusals = 0;
-    else if (wanted && str_starts_with(error_text(&err), STR(APP_REFUSED)) &&
-             !str_starts_with(error_text(&err), STR(APP_REFUSED_HERE))) app->refusals++;
+    else if (wanted && app_refused(&err)) app->refusals++;
     platform_mutex_unlock(&app->lock);
     if (app->run != nullptr) {
         app_library_taken(app);
