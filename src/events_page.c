@@ -246,7 +246,7 @@ STATUS static enum status evpage_search_keys(struct spt_event *c, const struct s
     }
 
     struct spt_items items;
-    evpage_search_items(c, spt_search_results(&c->s->data.caches, buf_str(&search->current_query), c->now_ms), focus,
+    evpage_search_items(c, spt_search_results(&c->s->data.caches, buf_str(&search->current_query)), focus,
                       &items);
     if (!is_command) {
         if (target != spt_action_target_selected_item) return status_ok;
@@ -282,7 +282,7 @@ STATUS static enum status evpage_context_command(struct spt_event *c, struct spt
     struct buf uri;
     buf_init(&uri, &c->scratch.base);
     spt_context_id_uri(&uri, &page->id.value);
-    const struct spt_context *ctx = spt_cache_get(&c->s->data.caches.context, buf_str(&uri), c->now_ms);
+    const struct spt_context *ctx = spt_cache_shown(&c->s->data.caches.context, buf_str(&uri));
     if (ctx == nullptr) return status_ok;
     *handled = true;
     switch (ctx->kind) {

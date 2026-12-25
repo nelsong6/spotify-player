@@ -199,9 +199,9 @@ void spt_client_stop(struct spt_client *c);
 // The page-change watcher's step (handle_page_change_event), run before the screen is drawn: a context page's id
 // follows what it shows, a radio page's tracks are put back from the saved session, the library loads
 // the first time it's seen once settled (and the visualization is off), and the lyrics page follows
-// the song playing. Whatever the page shows and isn't here (never asked for, as after a restart; let
-// go after its hour; or failed, half a minute ago) is asked for. When to run it again, if nothing changes before
-// (UINT64_MAX: not at all).
+// the song playing. Whatever the page shows and isn't here (never asked for, as after a restart; past its hour, and
+// shown until the new one comes; or failed, half a minute ago) is asked for. When to run it again, if nothing changes
+// before (UINT64_MAX: not at all).
 uint64_t spt_client_page_events(struct spt_client *c, bool settled, bool visualization_shown, uint64_t now_ms);
 
 // --- Radios --------------------------------------------------------------------------------------------
