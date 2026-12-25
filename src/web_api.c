@@ -558,7 +558,7 @@ STATUS static enum status web_tracks(struct spt_web *w, const struct buf *ids, s
     return status_ok;
 }
 
-static void web_set(struct buf *b, str value, struct allocator *a) {
+static void web_text_set(struct buf *b, str value, struct allocator *a) {
     buf_init(b, a);
     buf_put(b, value);
 }
@@ -572,10 +572,10 @@ STATUS static enum status web_list_of_player(struct spt_web *w, str playlist_id,
     if (spt_relay_list(w->relay, playlist_id, &songs, err) != status_ok) return status_failed;
     if (!named) {
         struct spt_playlist *list = &out->playlist;
-        web_set(&list->id.id, playlist_id, w->a);
-        web_set(&list->name, songs.name.len > 0 ? buf_str(&songs.name) : playlist_id, w->a);
-        web_set(&list->owner.name, buf_str(&songs.owner), w->a);
-        web_set(&list->owner.id.id, buf_str(&songs.owner), w->a);
+        web_text_set(&list->id.id, playlist_id, w->a);
+        web_text_set(&list->name, songs.name.len > 0 ? buf_str(&songs.name) : playlist_id, w->a);
+        web_text_set(&list->owner.name, buf_str(&songs.owner), w->a);
+        web_text_set(&list->owner.id.id, buf_str(&songs.owner), w->a);
     }
     enum status result = status_ok;
     for (size_t i = 0; i < songs.ids.len && result == status_ok; i += WEB_SONGS_AT_ONCE) {
