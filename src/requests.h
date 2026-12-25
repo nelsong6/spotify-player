@@ -40,6 +40,8 @@ void spt_request_tracker_init(struct spt_request_tracker *t, struct allocator *a
 void spt_request_tracker_drop(struct spt_request_tracker *t);
 // A request starts; its id. action lives as long as the program (a string literal).
 uint64_t spt_request_start(struct spt_request_tracker *t, str request, str action);
+// What it asked for shows, though not all of it yet: nobody waits for it any more (spt_request_slowest_action).
+void spt_request_shows(struct spt_request_tracker *t, uint64_t id);
 // It ends; a failure is kept, the oldest past SPT_MAX_FAILURES dropped.
 void spt_request_finish(struct spt_request_tracker *t, uint64_t id, bool failed, str error);
 // The longest-running request a person asked for: its action and how long it has run. False when there is none.

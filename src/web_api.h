@@ -65,6 +65,14 @@ STATUS enum status spt_web_devices(struct spt_web *w, struct spt_web_device_list
 STATUS enum status spt_web_find_device(struct spt_web *w, str session_name, struct buf *id, bool *found,
                                        struct error *err);
 STATUS enum status spt_web_saved_tracks(struct spt_web *w, struct spt_track_list *out, struct error *err);
+// One page of them, from the from-th on, the newest first.
+struct spt_liked_page {
+    struct spt_track_list tracks;
+    size_t left_out; // how many more it has: they can't be played
+    size_t total;    // how many Spotify counts in all
+    bool last;
+};
+STATUS enum status spt_web_liked_page(struct spt_web *w, size_t from, struct spt_liked_page *out, struct error *err);
 // The last 50 plays' tracks, each name once.
 STATUS enum status spt_web_recently_played(struct spt_web *w, struct spt_track_list *out, struct error *err);
 STATUS enum status spt_web_top_tracks(struct spt_web *w, size_t limit, struct spt_track_list *out, struct error *err);
