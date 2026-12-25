@@ -5,6 +5,7 @@
 
 #include "cast_os.h"
 #include "cast_wire.h"
+#include "platform/core.h"
 #include "platform/thread.h"
 #include "utils.h"
 
@@ -15,6 +16,9 @@
 #define SERVE_PC_MAX ((size_t)64)
 // How long a PC's stream waits for the next chunk before it looks whether the PC is still there.
 #define SERVE_LOOK_MS ((uint64_t)1000)
+// How long a PC that dropped off while it played aloud (its ix restarted, a crash, the network) still counts as
+// listening, so the music goes on meanwhile. One whose window is quit mutes itself first (cast.c's spt_cast_leave).
+#define SERVE_GONE_MS ((uint64_t)30000)
 
 struct serve_chunk {
     int64_t timestamp;
@@ -28,6 +32,7 @@ struct serve_pc {
     bool muted;
     uint64_t call;       // which of its calls is the one served now: an older one ends
     bool settings_due;   // another PC muted or unmuted it: its stream says so
+    uint64_t gone_ms;    // when it dropped off, while it still counts as listening; 0: it is here
 };
 
 struct spt_cast_server {
@@ -38,6 +43,7 @@ struct spt_cast_server {
     bool live;
     bool ending;
     uint64_t calls; // the calls taken so far, numbering them
+    uint64_t alone_ms; // since when the session runs here with no PC having called yet; 0: one has
 
     // The chunks, the next to be stamped at published % SPT_CAST_RING.
     struct serve_chunk ring[SPT_CAST_RING];
@@ -57,30 +63,50 @@ static int64_t serve_now(void) { return spt_cast_now_us(); }
 
 struct serve_heard {
     char names[SPT_CAST_PCS_MAX][SERVE_PC_MAX];
-    struct spt_cast_pc pcs[SPT_CAST_PCS_MAX];
+    struct spt_cast_pc pcs[SPT_CAST_PCS_MAX]; // those here first, count of them; then those that dropped off, gone
     size_t count;
+    size_t gone;
 };
 
 // With the lock held: who plays it now, copied so it is told once the lock is let go.
 static void serve_heard_copy(struct spt_cast_server *s, struct serve_heard *h) {
-    h->count = 0;
-    for (size_t i = 0; i < SPT_CAST_PCS_MAX; i++) {
-        const struct serve_pc *p = &s->pcs[i];
-        if (!p->used) continue;
-        memcpy(h->names[h->count], p->name, p->len);
-        h->pcs[h->count] = (struct spt_cast_pc){.name = {h->names[h->count], p->len}, .muted = p->muted};
-        h->count++;
+    size_t n = 0;
+    for (int gone = 0; gone < 2; gone++) {
+        for (size_t i = 0; i < SPT_CAST_PCS_MAX; i++) {
+            const struct serve_pc *p = &s->pcs[i];
+            if (!p->used || (p->gone_ms != 0) != (gone == 1)) continue;
+            memcpy(h->names[n], p->name, p->len);
+            h->pcs[n] = (struct spt_cast_pc){.name = {h->names[n], p->len}, .muted = p->muted};
+            n++;
+        }
+        if (gone == 0) h->count = n;
     }
+    h->gone = n - h->count;
 }
 
 static void serve_heard_tell(struct spt_cast_server *s, const struct serve_heard *h) {
     str aloud[SPT_CAST_PCS_MAX];
     size_t count = 0;
-    for (size_t i = 0; i < h->count; i++) {
+    for (size_t i = 0; i < h->count + h->gone; i++) {
         if (!h->pcs[i].muted) aloud[count++] = h->pcs[i].name;
     }
     if (s->config.pcs != nullptr) s->config.pcs(s->config.ctx, h->pcs, h->count);
     if (s->config.heard != nullptr) s->config.heard(s->config.ctx, aloud, count);
+}
+
+// With the lock held: the PCs that dropped off and didn't come back in time are forgotten. Whether there was one, or
+// none came at all to a session that moved here: the one that listened went off with the PC that had it.
+static bool serve_gone_over(struct spt_cast_server *s) {
+    const uint64_t now = platform_timer_ms();
+    bool over = s->alone_ms != 0 && now - s->alone_ms >= SERVE_GONE_MS;
+    if (over) s->alone_ms = 0;
+    for (size_t i = 0; i < SPT_CAST_PCS_MAX; i++) {
+        struct serve_pc *p = &s->pcs[i];
+        if (p->gone_ms == 0 || now - p->gone_ms < SERVE_GONE_MS) continue;
+        *p = (struct serve_pc){0};
+        over = true;
+    }
+    return over;
 }
 
 static struct serve_pc *serve_pc_find(struct spt_cast_server *s, str name) {
@@ -142,7 +168,15 @@ STATUS static enum status serve_sink_write(void *ctx, const int16_t *samples, si
         if (s->filled == chunk) serve_publish(s);
     }
     const int64_t ahead_us = s->stream_us - serve_now();
+    // looked at here, as it matters only while something plays
+    struct serve_heard heard;
+    const bool over = serve_gone_over(s);
+    if (over) serve_heard_copy(s, &heard);
     platform_mutex_unlock(&s->lock);
+    if (over) {
+        spt_log(spt_log_info, "A PC that listened didn't come back: it no longer counts");
+        serve_heard_tell(s, &heard);
+    }
     if (ahead_us > SPT_CAST_CHUNK_MS * 1000) {
         // ahead of the clock by more than a chunk: wait until it isn't
         if (!retry_pause(s->stop, (uint64_t)((ahead_us / 1000) - SPT_CAST_CHUNK_MS))) {
@@ -246,7 +280,9 @@ STATUS static enum status serve_cast(void *ctx, const struct authclient_link_ask
     pc->len = q->from.len;
     pc->muted = muted;
     pc->settings_due = false;
+    pc->gone_ms = 0;
     pc->call = ++s->calls;
+    s->alone_ms = 0;
     struct serve_wait w = {.s = s, .q = q, .pc = pc, .call = pc->call, .next = s->published};
     serve_heard_copy(s, &heard);
     platform_mutex_unlock(&s->lock);
@@ -289,10 +325,15 @@ STATUS static enum status serve_cast(void *ctx, const struct authclient_link_ask
     buf_drop(&frame);
 
     platform_mutex_lock(&s->lock);
-    bool changed = false;
+    bool changed = false, dropped = false;
     if (pc->call == w.call) {
         // still this PC's call: it plays it no more
-        *pc = (struct serve_pc){0};
+        dropped = s->live && !s->ending && !pc->muted;
+        if (dropped) {
+            pc->gone_ms = platform_timer_ms();
+        } else {
+            *pc = (struct serve_pc){0};
+        }
         changed = true;
     }
     serve_heard_copy(s, &heard);
@@ -300,7 +341,8 @@ STATUS static enum status serve_cast(void *ctx, const struct authclient_link_ask
     retry_ready_tell(s->ready);
     if (changed) {
         serve_heard_tell(s, &heard);
-        spt_log(spt_log_info, "The cast no longer plays on %.*s", (int)q->from.len, q->from.ptr);
+        spt_log(spt_log_info, "The cast no longer plays on %.*s%s", (int)q->from.len, q->from.ptr,
+                dropped ? ": it dropped off, and counts as listening for 30 s more" : "");
     }
     return status_ok;
 }
@@ -394,9 +436,13 @@ STATUS enum status spt_cast_server_start(const struct spt_cast_server_config *co
 void spt_cast_server_live(struct spt_cast_server *s, bool live) {
     platform_mutex_lock(&s->lock);
     s->live = live;
+    s->alone_ms = live ? platform_timer_ms() : 0;
     if (!live) {
         s->stream_started = false;
         s->filled = 0;
+        for (size_t i = 0; i < SPT_CAST_PCS_MAX; i++) {
+            if (s->pcs[i].gone_ms != 0) s->pcs[i] = (struct serve_pc){0};
+        }
     }
     platform_mutex_unlock(&s->lock);
     retry_ready_tell(s->ready);

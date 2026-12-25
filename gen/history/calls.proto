@@ -32,6 +32,11 @@ service Spotify {
   rpc KeepScreen(KeepScreenAsk) returns (ScreenKept) {
     option (changes) = true;
   }
+  // What the session takes along beside what it plays.
+  rpc ReadCarried(ReadCarriedAsk) returns (ReadCarriedAnswer);
+  rpc KeepCarried(KeepCarriedAsk) returns (CarriedKept) {
+    option (changes) = true;
+  }
   // How far a kept playlist is kept.
   rpc ReadPlaylist(ReadPlaylistAsk) returns (ReadPlaylistAnswer);
   // What a pass over it found: the mark in its history never goes back, and what isn't given stays as it was.
@@ -106,6 +111,19 @@ message KeepScreenAsk {
 }
 
 message ScreenKept {}
+
+message ReadCarriedAsk {}
+
+message ReadCarriedAnswer {
+  Carried carried = 1; // none: none was kept yet
+}
+
+message KeepCarriedAsk {
+  Carried carried = 1;
+  string pc = 2; // as PlaceLastAsk's: once the job is another PC's, nothing is changed
+}
+
+message CarriedKept {}
 
 message ReadPlaylistAsk {
   string id = 1;
