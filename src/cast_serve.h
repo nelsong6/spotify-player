@@ -33,6 +33,8 @@
 
 // snapserver.conf's buffer: a chunk plays this long after it was stamped.
 #define SPT_CAST_BUFFER_MS ((int64_t)600)
+// How soon music that begins is heard, where the PCs' speakers are open: the time a first chunk has to reach them all.
+#define SPT_CAST_SOON_MS ((int64_t)250)
 // snapserver's chunk_ms: the PCM sent in chunks of this long.
 #define SPT_CAST_CHUNK_MS ((int64_t)20)
 #define SPT_CAST_CHUNK_FRAMES ((size_t)(LIBRESPOT_SAMPLE_RATE * SPT_CAST_CHUNK_MS / 1000))
@@ -72,6 +74,8 @@ void spt_cast_server_live(struct spt_cast_server *s, bool live);
 bool spt_cast_server_is_live(struct spt_cast_server *s);
 // The sink both players write to: writes are taken in turn, and one player stopping doesn't end the other's.
 struct librespot_sink spt_cast_server_sink(struct spt_cast_server *s);
+// Music comes as soon as it is loaded: PCs that have closed their speakers open them meanwhile.
+void spt_cast_server_soon(struct spt_cast_server *s);
 // Another PC mutes or unmutes pc (the screen's PC list): pc's stream is sent the server settings saying so. False
 // when pc isn't playing the session.
 bool spt_cast_server_mute(struct spt_cast_server *s, str pc, bool muted);

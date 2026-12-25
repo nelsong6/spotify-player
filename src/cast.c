@@ -462,6 +462,8 @@ static bool cast_handle(struct spt_cast *c, const struct spt_cast_header *header
         if (spt_cast_clock_is_synced(&c->clock)) {
             int64_t now = spt_cast_clock_server_now(&c->clock, spt_cast_now_us());
             spt_cast_feed_push_chunk(&c->feed, m->timestamp, m->payload, now, platform_timer_ms());
+        } else {
+            spt_cast_feed_comes(&c->feed, platform_timer_ms());
         }
         break;
     case spt_cast_time:
