@@ -1036,10 +1036,14 @@ static bool events_typing(struct spt_event *c) {
     return p->search.some || p->user_playlist_list.some || p->playlist_create.some || p->command_palette.some;
 }
 
+// The most of a paste that is typed, in characters: a long text pasted by mistake would hold the window up.
+#define EVENTS_PASTE_MAX 500
+
 // A paste, into the field that is typed in: each character as its key, what ends a line as a space.
 STATUS static enum status events_paste(struct spt_event *c, str text, struct error *err) {
     while (text.len > 0 && (unsigned char)text.ptr[text.len - 1] <= ' ') text.len--;
-    for (size_t at = 0; at < text.len && events_typing(c);) {
+    size_t count = 0;
+    for (size_t at = 0; at < text.len && count < EVENTS_PASTE_MAX && events_typing(c); count++) {
         size_t n = 0;
         const uint32_t ch = utf8_decode(text, at, &n);
         at += n;
