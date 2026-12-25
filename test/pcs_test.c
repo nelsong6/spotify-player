@@ -18,6 +18,7 @@
 #include "../src/events.h"
 #include "check.h"
 #include "client.h"
+#include "follow.h"
 #include "history.h"
 #include "keeper.h"
 #include "not_yet.h"
@@ -595,6 +596,38 @@ static void last_resumed(void) {
     spt_rec_last_session_clear(heap, &is);
 }
 
+// Another device takes the playback over, and plays on in the same list. Once it has gone, the next session, with a release
+// hours later, plays neither song by itself.
+static void last_taken_over(void) {
+    struct error err;
+    const struct spt_last_place played = {
+        .current_uri = STR("spotify:track:made-up-2"), .progress_ms = 42000, .state = spt_rec_session_playing};
+    const struct spt_last_place cut = spt_last_place_cut(&played, 1500);
+    CHECK(spt_last_session_record_place(&cut, nullptr, &err) == status_ok);
+    struct spt_rec_last_session is;
+    bool found = false;
+    CHECK(spt_last_session_read(heap, &is, &found, nullptr, &err) == status_ok && found);
+    struct librespot_load_request load;
+    bool then_next = true;
+    CHECK(spt_last_session_resume(&is, &load, &then_next));
+    CHECK(load.seek_to == 43500 && !load.start_playing && !then_next);
+
+    struct spt_follow f;
+    spt_follow_init(&f, heap);
+    spt_follow_start(&f);
+    const struct librespot_cluster_view v = {.has_device = true,
+                                             .device_name = STR("A phone"),
+                                             .track_uri = STR("spotify:track:made-up-1"),
+                                             .timestamp = 1765000000000,
+                                             .duration = 180000,
+                                             .is_playing = true};
+    struct spt_last_place there;
+    CHECK(spt_follow_handle(&f, &v, STR("Home"), &is, 1765000001000, &there));
+    CHECK(str_eq(there.current_uri, v.track_uri) && there.state == spt_rec_session_paused);
+    spt_follow_drop(&f);
+    spt_rec_last_session_clear(heap, &is);
+}
+
 // --- The last session followed, and what else every PC shares
 
 struct followed {
@@ -926,6 +959,7 @@ int main(void) {
     CHECK(lang_trio_leads(b) == 1U);
     pc_at(&pcs[1]);
     last_resumed();
+    last_taken_over();
     test_history_goes_on();
     CHECK(plays_there() == 9);
     test_deleted(); // it brings the outside files again: before the screen is another

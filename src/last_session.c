@@ -145,6 +145,12 @@ struct spt_last_place spt_last_place_later(const struct spt_last_place *last, ui
     return now;
 }
 
+struct spt_last_place spt_last_place_cut(const struct spt_last_place *last, uint64_t since_ms) {
+    struct spt_last_place now = spt_last_place_later(last, since_ms);
+    now.state = spt_rec_session_paused;
+    return now;
+}
+
 // --- What the history and the play report say of a play
 
 str spt_last_continue_label(str continue_mode) {

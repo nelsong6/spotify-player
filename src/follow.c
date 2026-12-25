@@ -129,11 +129,11 @@ bool spt_follow_handle(struct spt_follow *f, const struct librespot_cluster_view
         }
     }
     f->following = following;
-    // catching up: Spotify playing inside the radio while the session follows moves the radio on
+    // Catching up: Spotify playing inside the radio while the session follows moves the radio on. It is paused there for
+    // this session, which doesn't play it: the next one would, by itself, once the other device has gone.
     if (following && held) {
-        *place = (struct spt_last_place){.current_uri = buf_str(&r->track_uri),
-                                         .progress_ms = position,
-                                         .state = is_playing ? spt_rec_session_playing : spt_rec_session_paused};
+        *place = (struct spt_last_place){
+            .current_uri = buf_str(&r->track_uri), .progress_ms = position, .state = spt_rec_session_paused};
         return true;
     }
     return false;
