@@ -14,7 +14,8 @@
 // The holder plays its own copy the same way: its own cast calls this PC, which the link answers here.
 //
 // The PCs that play it aloud (connected and not muted) are told to the session app (listeners.rs's list, which
-// snapserver's tcp-control said), which pauses when none does.
+// snapserver's tcp-control said), which pauses when none does. One that dropped off while it played aloud counts for
+// 30 s more: its ix restarts, and the music goes on.
 #ifndef SPT_CAST_SERVE_H
 #define SPT_CAST_SERVE_H
 
