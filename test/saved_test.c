@@ -77,7 +77,8 @@ static struct spt_settings every_setting = {
 // Together they set every field away from its default.
 static struct spt_save sample_one(void) {
     return (struct spt_save){
-        .open = true, .theme = STR("solarized"), .settings = &every_setting, .undone = STR("add to the playlist")};
+        .open = true, .theme = STR("solarized"), .settings = &every_setting, .undone = STR("add to the playlist"),
+        .again = STR("1766678400000 pause\n")};
 }
 
 static struct spt_save sample_two(void) {

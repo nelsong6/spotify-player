@@ -13,6 +13,7 @@
 #include "platform/thread.h"
 #include "secrets.h"
 #include "session_where.h"
+#include "spotify_player.h"
 
 // The session's port for the relay.
 #define SPT_RELAY_PORT 1707

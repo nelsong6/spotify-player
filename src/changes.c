@@ -1,7 +1,7 @@
 // What he asked for that isn't done (changes.h).
 #include "changes.h"
 
-#include "platform/system.h"
+#include "platform/core.h"
 
 DECL_DESCRIBE(spt_change, SPT_CHANGE_FIELDS);
 DECL_DESCRIBE(spt_change_list, SPT_CHANGE_LIST_FIELDS);
