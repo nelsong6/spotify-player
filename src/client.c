@@ -1036,6 +1036,10 @@ STATUS static enum status client_liked_tracks(struct spt_client *c, struct spt_t
         result = spt_web_liked_page(&c->web, from, &page, err);
         spt_state_lock(s);
         if (result != status_ok) break;
+        if (tracks->items.len + left_out != from) { // liked or unliked here meanwhile: this may begin wrong
+            decl_drop(&spt_track_list_decl, &page.tracks);
+            continue;
+        }
         for (size_t i = 0; i < page.tracks.items.len; i++) {
             *DECL_PUSH(tracks->items, c->a) = page.tracks.items.items[i];
             page.tracks.items.items[i] = (struct spt_track){0};
@@ -1435,6 +1439,20 @@ STATUS static enum status client_reorder(struct spt_client *c, const struct spt_
         client_copy(&type##_decl, (value), &(list).items[0], (a));                                                     \
     } while (0)
 
+// A song he likes is known as liked from now on; news: it wasn't before (it can have been without being known here, as
+// while the liked tracks were never read). Under the lock.
+static void client_note_liked(struct spt_client *c, const struct spt_track *track, bool news) {
+    struct spt_user_data *data = &c->state->data.user_data;
+    if (!news && spt_user_data_is_liked(data, track)) return;
+    struct spt_track liked = *track; // its texts stay the track's
+    liked.added_at = (uint64_t)platform_unix_ms() / 1000;
+    spt_user_data_save_track(data, &liked);
+    client_store(c, spt_file_cache_saved_tracks, "saved tracks");
+    if (!news || c->liked == nullptr) return;
+    CLIENT_PUT_FIRST(c->liked->items, spt_track, &liked, c->a);
+    c->liked->items.items[0].added_at = liked.added_at;
+}
+
 STATUS static enum status client_add_to_library(struct spt_client *c, const struct spt_context *item,
                                                 struct error *err) {
     struct spt_state *s = c->state;
@@ -1467,21 +1485,11 @@ STATUS static enum status client_add_to_library(struct spt_client *c, const stru
     bool contains = false;
     enum status result = spt_web_library_contains(&c->web, buf_str(&uri), &contains, err);
     if (result == status_ok && !contains) result = spt_web_library_add(&c->web, buf_str(&uri), err);
-    if (result == status_ok && !contains) {
+    if (result == status_ok && (!contains || item->kind == spt_context_tracks)) {
         spt_state_lock(s);
         struct spt_user_data *data = &s->data.user_data;
         switch (item->kind) {
-        case spt_context_tracks: {
-            struct spt_track liked = item->tracks.items[0]; // its texts stay the item's
-            liked.added_at = (uint64_t)platform_unix_ms() / 1000;
-            spt_user_data_save_track(data, &liked);
-            if (c->liked != nullptr) {
-                CLIENT_PUT_FIRST(c->liked->items, spt_track, &liked, c->a);
-                c->liked->items.items[0].added_at = liked.added_at;
-            }
-            client_store(c, spt_file_cache_saved_tracks, "saved tracks");
-            break;
-        }
+        case spt_context_tracks: client_note_liked(c, &item->tracks.items[0], !contains); break;
         case spt_context_album: CLIENT_PUT_FIRST(data->saved_albums, spt_album, &item->album, s->a); break;
         case spt_context_artist: CLIENT_PUT_FIRST(data->followed_artists, spt_artist, &item->artist, s->a); break;
         case spt_context_show: CLIENT_PUT_FIRST(data->saved_shows, spt_show, &item->show, s->a); break;
