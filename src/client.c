@@ -1011,8 +1011,19 @@ static void client_tracks_context(struct spt_context *out, struct spt_track_list
     buf_put(&out->desc, desc);
 }
 
-// The liked tracks read so far, shown on their page: at first, and as often as they are twice as many as it shows (one
-// from before shows more). Over as it is put there, as the page isn't loaded yet. Under the lock.
+// The liked tracks as they are known, put on their page; ttl_ms 0: it is still to be loaded. Under the lock.
+static void client_show_known(struct spt_client *c, uint64_t ttl_ms) {
+    struct spt_state *s = c->state;
+    struct spt_track_list tracks;
+    spt_user_data_liked(&s->data.user_data, &tracks, c->a);
+    struct spt_context context;
+    client_tracks_context(&context, &tracks, STR("User's liked tracks"), c->a);
+    spt_cache_insert(&s->data.caches.context, STR(SPT_USER_LIKED_TRACKS_URI), &context, ttl_ms, client_now());
+    decl_drop(&spt_context_decl, &context);
+}
+
+// The liked tracks read so far, shown on their page: at first, and as often as they are twice as many as it shows.
+// Under the lock.
 static void client_show_liked(struct spt_client *c, const struct spt_track_list *tracks, size_t total) {
     struct spt_state *s = c->state;
     const struct spt_context *shown = spt_cache_shown(&s->data.caches.context, STR(SPT_USER_LIKED_TRACKS_URI));
@@ -1027,10 +1038,10 @@ static void client_show_liked(struct spt_client *c, const struct spt_track_list 
     decl_drop(&spt_context_decl, &context);
 }
 
-// The liked tracks' page, and with it the user data's and its file. They are asked for from the newest on until the
-// count says that the others are those known from before: one request, as a rule. The first time they are read to the
-// end, 50 a request and ten requests in half a minute, so what is here is shown meanwhile, and nobody waits any longer
-// for request (its id in the state's requests).
+// The liked tracks' page, and with it the user data's and its file. Those known from before are shown at once. Then the
+// newest are asked for, and on from there until the count says that the others are the known ones: one request, as a
+// rule. The first time they are read to the end, 50 a request and ten requests in half a minute, so what is here is
+// shown meanwhile, and nobody waits any longer for request (its id in the state's requests).
 STATUS static enum status client_get_liked(struct spt_client *c, uint64_t request, struct error *err) {
     struct spt_state *s = c->state;
     struct spt_user_data *data = &s->data.user_data;
@@ -1044,6 +1055,8 @@ STATUS static enum status client_get_liked(struct spt_client *c, uint64_t reques
         return status_ok;
     }
     c->liked = &tracks;
+    const bool shown = spt_cache_shown(&s->data.caches.context, STR(SPT_USER_LIKED_TRACKS_URI)) != nullptr;
+    if (!shown && data->saved_tracks.tracks.len > 0) client_show_known(c, 0);
     while (!known && !whole) {
         const size_t from = tracks.items.len + left_out;
         spt_state_unlock(s);
@@ -1076,11 +1089,7 @@ STATUS static enum status client_get_liked(struct spt_client *c, uint64_t reques
     if (whole) spt_user_data_liked_all(data, tracks.items.items, tracks.items.len, left_out + (moved ? 1 : 0));
     decl_drop(&spt_track_list_decl, &tracks);
     if (result == status_ok) {
-        spt_user_data_liked(data, &tracks, c->a);
-        struct spt_context context;
-        client_tracks_context(&context, &tracks, STR("User's liked tracks"), c->a);
-        spt_cache_insert(&s->data.caches.context, STR(SPT_USER_LIKED_TRACKS_URI), &context, SPT_TTL_MS, client_now());
-        decl_drop(&spt_context_decl, &context);
+        client_show_known(c, SPT_TTL_MS);
         client_store(c, spt_file_cache_saved_tracks, "saved tracks");
     }
     spt_state_unlock(s);
