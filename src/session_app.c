@@ -169,19 +169,22 @@ enum app_msg_kind : uint8_t {
     app_msg_heard,
     app_msg_follow,
     app_msg_resume,
+    app_msg_steer,
     app_msg_end,
 };
 
 // What a PC asks the session, answered by the control thread: the asker waits on done for how it went.
 struct app_ask {
     struct platform_queue *done; // enum status
+    str what;                    // app_msg_steer's (spt_steer's), and how it went
+    enum spt_steered how;
     struct error *err;
 };
 
 struct app_msg {
     enum app_msg_kind kind;
     uint64_t turn;       // start and stop: whose
-    struct app_ask *ask; // app_msg_resume's, the asker's, who waits
+    struct app_ask *ask; // app_msg_resume's and app_msg_steer's, the asker's, who waits
 };
 
 // One session, from its start to its stop.
@@ -1089,6 +1092,41 @@ STATUS static enum status app_resume(struct spt_session_app *app, struct app_run
     return st;
 }
 
+// spt_steer: the session's own player told, whatever Spotify plays elsewhere. A song is on it only while Spotify counts
+// it as the active player: once another took over, or nothing played for long, it has none, and play loads the last one.
+STATUS static enum status app_steer(struct spt_session_app *app, struct app_run *r, struct app_ask *ask) {
+    spt_cast_server_look(app->cast);
+    platform_mutex_lock(&app->lock);
+    const bool playing = r->shown.is_playing, on = r->shown.track_uri.len > 0;
+    const bool unheard = spt_session_unheard(true, app->heard_known, app->heard.len);
+    platform_mutex_unlock(&app->lock);
+    struct librespot_spirc_order order;
+    bool can = on;
+    if (str_eq(ask->what, STR("play"))) {
+        if (unheard) { // it would be paused again at once
+            ask->how = spt_steered_unheard;
+            return status_ok;
+        }
+        if (!on) return app_resume(app, r, true, ask->err);
+        order = (struct librespot_spirc_order){.kind = librespot_spirc_play};
+    } else if (str_eq(ask->what, STR("pause"))) {
+        order = (struct librespot_spirc_order){.kind = librespot_spirc_pause};
+        can = playing;
+    } else if (str_eq(ask->what, STR("next"))) {
+        order = (struct librespot_spirc_order){.kind = librespot_spirc_next};
+    } else if (str_eq(ask->what, STR("previous"))) {
+        order = (struct librespot_spirc_order){.kind = librespot_spirc_prev};
+    } else {
+        error_set(ask->err, "the session can't be told \"%.*s\"", (int)ask->what.len, ask->what.ptr);
+        return status_failed;
+    }
+    if (!can) {
+        ask->how = spt_steered_nothing;
+        return status_ok;
+    }
+    return librespot_spirc_command(r->spirc, &order, ask->err);
+}
+
 // Whether the session is still to run for turn; fails when it isn't.
 STATUS static enum status app_wanted(struct spt_session_app *app, uint64_t turn, struct error *err) {
     platform_mutex_lock(&app->lock);
@@ -1460,10 +1498,12 @@ static void app_control_run(void *arg) {
                 spt_log(spt_log_info, "The session follows Spotify, as a PC asked");
             }
             break;
-        case app_msg_resume: {
+        case app_msg_resume:
+        case app_msg_steer: {
             enum status st = status_failed;
             if (app->run != nullptr) {
-                st = app_resume(app, app->run, true, m.ask->err);
+                st = m.kind == app_msg_steer ? app_steer(app, app->run, m.ask)
+                                             : app_resume(app, app->run, true, m.ask->err);
             } else {
                 error_set(m.ask->err, SPT_CAST_NOT_HERE);
             }
@@ -1786,19 +1826,29 @@ static bool app_relay_mute(void *ctx, str pc, bool muted) {
     return spt_cast_server_mute(app->cast, pc, muted);
 }
 
-// The control thread resumes, which owns the run; the PC waits for how it went.
-STATUS static enum status app_relay_resume(void *ctx, struct error *err) {
-    struct spt_session_app *app = ctx;
-    struct app_ask ask = {.done = platform_queue_new(app->a, sizeof(enum status)), .err = err};
-    struct app_msg m = {.kind = app_msg_resume, .ask = &ask};
+// The control thread does what a PC asks, as it owns the run; the PC waits for how it went.
+STATUS static enum status app_relay_ask(struct spt_session_app *app, enum app_msg_kind kind, struct app_ask *ask) {
+    ask->done = platform_queue_new(app->a, sizeof(enum status));
+    struct app_msg m = {.kind = kind, .ask = ask};
     enum status st = status_failed;
     if (!platform_queue_send(app->control, &m)) {
-        error_set(err, SPT_CAST_NOT_HERE);
-    } else if (!platform_queue_recv(ask.done, &st)) {
-        error_set(err, SPT_CAST_NOT_HERE);
+        error_set(ask->err, SPT_CAST_NOT_HERE);
+    } else if (!platform_queue_recv(ask->done, &st)) {
+        error_set(ask->err, SPT_CAST_NOT_HERE);
         st = status_failed;
     }
-    platform_queue_unref(ask.done);
+    platform_queue_unref(ask->done);
+    return st;
+}
+
+STATUS static enum status app_relay_resume(void *ctx, struct error *err) {
+    return app_relay_ask(ctx, app_msg_resume, &(struct app_ask){.err = err});
+}
+
+STATUS static enum status app_relay_steer(void *ctx, str what, enum spt_steered *how, struct error *err) {
+    struct app_ask ask = {.what = what, .how = spt_steered_done, .err = err};
+    const enum status st = app_relay_ask(ctx, app_msg_steer, &ask);
+    *how = ask.how;
     return st;
 }
 
@@ -1876,6 +1926,7 @@ enum status spt_session_app_new(const struct spt_session_app_config *config, str
                                           .refresh = app_relay_refresh,
                                           .mute = app_relay_mute,
                                           .resume = app_relay_resume,
+                                          .steer = app_relay_steer,
                                           .lyrics = app_relay_lyrics,
                                           .radio = app_relay_radio,
                                           .image = app_relay_image};

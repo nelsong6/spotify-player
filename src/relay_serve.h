@@ -6,6 +6,7 @@
 
 #include "base.h"
 #include "librespot.h"
+#include "spotify_player.h"
 
 #include <authclient_link.h>
 
@@ -25,6 +26,8 @@ struct spt_relay_hooks {
     bool (*mute)(void *ctx, str pc, bool muted);
     // Resumes the radio where it left off, playing it.
     enum status (*resume)(void *ctx, struct error *err);
+    // The session's own player told what to do (spt_steer's what).
+    enum status (*steer)(void *ctx, str what, enum spt_steered *how, struct error *err);
     // A track's lyrics, a radio's tracks and a cover, each appended to out as relay_spotify.h gives it.
     enum status (*lyrics)(void *ctx, str track_id, struct buf *out, struct error *err);
     enum status (*radio)(void *ctx, str seed_uri, struct buf *out, struct error *err);
@@ -35,6 +38,9 @@ struct spt_relay_hooks {
 void spt_relay_serve(struct authclient_link *link, struct spt_relay_hooks *hooks);
 // No longer answers them; returns once none is in hooks.
 void spt_relay_unserve(struct authclient_link *link);
+
+// The answer to /spt/steer/<what>, in a word.
+str spt_relay_steered(enum spt_steered how);
 
 // An answer's status line for a Web API call that failed as why says: Spotify's own ("404 Not Found") when it
 // answered, or 502 when it didn't.
