@@ -165,7 +165,17 @@ void spt_player_state_drop(struct spt_player_state *p) {
     *p = (struct spt_player_state){0};
 }
 
+// The id of the song or episode a playback is at; empty: none.
+static str player_item(const struct spt_playback *p) {
+    if (!p->has_item || p->item.kind == spt_playable_unknown) return STR("");
+    return buf_str(p->item.kind == spt_playable_track ? &p->item.track.id.id : &p->item.episode.id.id);
+}
+
 void spt_player_set_playback(struct spt_player_state *p, bool has, struct spt_playback *playback, uint64_t now_ms) {
+    // a seek in the next song doesn't count from the last one's place
+    if (has && p->has_playback && !str_eq(player_item(&p->playback), player_item(playback))) {
+        p->seek = (struct spt_player_wish){0};
+    }
     if (p->has_playback) spt_playback_drop(&p->playback);
     p->has_playback = has;
     p->playback_fetched = true;
@@ -205,8 +215,12 @@ int64_t spt_player_wish_take(struct spt_player_wish *w, int64_t asked) {
     return w->value;
 }
 
-void spt_player_wish_over(struct spt_player_wish *w) {
-    if (!w->waiting) w->some = false;
+void spt_player_wish_over(struct spt_player_wish *w, uint64_t now_ms) {
+    if (!w->waiting) w->over_ms = now_ms;
+}
+
+bool spt_player_wish_holds(const struct spt_player_wish *w, uint64_t now_ms) {
+    return w->some && (w->over_ms == 0 || now_ms < w->over_ms + SPT_WISH_KEPT_MS);
 }
 
 void spt_player_sought(struct spt_player_state *p, int64_t position_ms, uint64_t now_ms) {

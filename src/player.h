@@ -99,11 +99,14 @@ void spt_playback_metadata_of(const struct spt_playback *p, struct spt_playback_
 void spt_playback_metadata_drop(struct spt_playback_metadata *m);
 
 // What he asks for with one key after another (the volume, a seek): each key counts from the last one's value, not from
-// what the session has answered, and the one request that waits for its turn takes the newest.
+// what the session has answered, and the one request that waits for its turn takes the newest. So for a while after the last
+// request too: until then the session still tells of those before it.
+#define SPT_WISH_KEPT_MS ((uint64_t)1000)
 struct spt_player_wish {
     bool some;
     bool waiting; // a request not taken up yet will carry value
     int64_t value;
+    uint64_t over_ms; // when the last request was over, on the monotonic clock; 0: it isn't yet
 };
 
 struct spt_player_state {
@@ -138,8 +141,10 @@ bool spt_player_is_playing(const struct spt_player_state *p);
 bool spt_player_progress_ms(const struct spt_player_state *p, uint64_t now_ms, int64_t *ms);
 // The wish's value, taken up by the request that carries it; asked, the request's own, when none waits.
 int64_t spt_player_wish_take(struct spt_player_wish *w, int64_t asked);
-// That request is over: the next key counts from what plays again, unless one came meanwhile.
-void spt_player_wish_over(struct spt_player_wish *w);
+// That request is over, unless one came meanwhile.
+void spt_player_wish_over(struct spt_player_wish *w, uint64_t now_ms);
+// Whether the next key counts from the wish's value; else from what plays.
+bool spt_player_wish_holds(const struct spt_player_wish *w, uint64_t now_ms);
 // A seek went through: it is at position now.
 void spt_player_sought(struct spt_player_state *p, int64_t position_ms, uint64_t now_ms);
 // What plays now, or nullptr.

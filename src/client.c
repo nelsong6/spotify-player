@@ -603,7 +603,7 @@ STATUS static enum status client_player_wish(struct spt_client *c, struct spt_pl
     spt_state_unlock_read(s);
     const enum status result = client_player_do(c, &r, err);
     spt_state_lock(s);
-    spt_player_wish_over(wish);
+    spt_player_wish_over(wish, client_now());
     spt_state_unlock(s);
     return result;
 }

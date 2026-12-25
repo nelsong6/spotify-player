@@ -562,7 +562,8 @@ static void events_wish(struct spt_event *c, struct spt_player_wish *wish, enum 
 static void events_volume(struct spt_event *c, int32_t offset) {
     struct spt_player_state *player = &c->s->player;
     if (!player->has_buffered || !player->buffered.has_volume) return;
-    const int64_t volume = (player->volume.some ? player->volume.value : (int64_t)player->buffered.volume) + offset;
+    const bool wished = spt_player_wish_holds(&player->volume, c->now_ms);
+    const int64_t volume = (wished ? player->volume.value : (int64_t)player->buffered.volume) + offset;
     events_wish(c, &player->volume, spt_player_volume, volume > 100 ? 100 : volume < 0 ? 0 : volume);
 }
 
@@ -573,7 +574,11 @@ static void events_seek(struct spt_event *c, struct spt_command command, bool fo
     uint16_t repeats = c->ui->has_count ? (uint16_t)c->ui->count_prefix : 1;
     int64_t progress = 0;
     if (!spt_player_progress_ms(player, c->now_ms, &progress)) return;
-    if (player->seek.some) progress = player->seek.value;
+    const struct spt_player_wish *sought = &player->seek;
+    if (spt_player_wish_holds(sought, c->now_ms)) {
+        const bool plays = sought->over_ms != 0 && c->now_ms > sought->over_ms && spt_player_is_playing(player);
+        progress = sought->value + (plays ? (int64_t)(c->now_ms - sought->over_ms) : 0);
+    }
     uint16_t secs = command.has_duration ? command.duration : c->s->configs->app.seek_duration_secs;
     secs = (uint16_t)((uint32_t)secs * repeats);
     int64_t by = (int64_t)secs * 1000;
