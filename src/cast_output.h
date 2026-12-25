@@ -138,6 +138,8 @@ void spt_cast_feed_set_buffer(struct spt_cast_feed *f, int64_t buffer);
 void spt_cast_feed_clear(struct spt_cast_feed *f);
 // Queues a chunk of 16-bit PCM recorded at server time start; now_ms is platform_timer_ms's clock.
 void spt_cast_feed_push_chunk(struct spt_cast_feed *f, int64_t start, str pcm, int64_t server_now, uint64_t now_ms);
+// A chunk came that can't be played yet, as the session's clock isn't known: the outputs open for the next.
+void spt_cast_feed_comes(struct spt_cast_feed *f, uint64_t now_ms);
 // How long until the outputs should close for want of audio; false when they should now, which
 // also arms the wake-up on the next chunk.
 bool spt_cast_feed_until_idle(struct spt_cast_feed *f, uint64_t now_ms, uint64_t *left_ms);
@@ -177,6 +179,7 @@ struct spt_cast_outputs {
     struct buf *default_output;
     bool *has_default_output;
     struct platform_buf_list chosen; // the thread's own while it runs; its owner drops it after
+    uint64_t woke_ms;                // and when it woke last: what it opens says how long that took
 };
 
 // Plays the stream on the default output and the chosen ones until changes is closed, with the
