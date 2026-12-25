@@ -144,6 +144,22 @@ STATUS enum status spt_relay_spotify_radio(struct librespot_session *s, str seed
     return result;
 }
 
+// --- An artist's page
+
+#define ARTIST_ALBUMS_MOST ((size_t)200)
+
+STATUS enum status spt_relay_spotify_artist(struct librespot_session *s, struct librespot_http *h, str artist_id,
+                                            struct buf *out, struct error *err) {
+    struct librespot_spotify_uri uri = {.kind = librespot_uri_artist};
+    if (librespot_spotify_id_from_base62(artist_id, uri.id, err) != status_ok) return status_failed;
+    struct librespot_user_data user;
+    librespot_user_data_init(&user, out->a);
+    librespot_user_data_of(s, &user);
+    const enum status result = librespot_artist_web_json(h, &user, &uri, ARTIST_ALBUMS_MOST, out, err);
+    librespot_user_data_drop(&user);
+    return result;
+}
+
 // --- Covers
 
 // A form-encoded value decoded: + a space, %XX its byte.
