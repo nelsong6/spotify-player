@@ -240,6 +240,11 @@ struct app_run {
     struct platform_thread *carried_thread;
     uint16_t carried_volume;
     uint64_t carried_changes;
+    // What the last session's record doesn't say of the playback (librespot_spirc_kept), its strings the arena's, and how
+    // many times it changed: under the app's lock.
+    struct spt_rec_kept_playback on;
+    struct alloc_arena on_arena;
+    uint64_t on_changes, carried_on;
     bool carried_failed;
     bool resumed_ended;
     uint32_t unplayed; // the songs that couldn't be played since one last played; the events' thread alone
@@ -336,6 +341,7 @@ static void app_placed(struct app_run *r, const struct spt_last_place *place) {
     r->place.current_uri = buf_str(&r->place_uri);
     r->place_ms = platform_timer_ms();
     r->placed = true;
+    if (r->on.queue_plays) r->on_changes++; // where the queue's song is
 }
 
 // --- What the PCs are shown of the playback (screen/session.rs's snapshot), made anew at each change
@@ -624,6 +630,58 @@ static bool app_web_idle(void *ctx) {
 
 // The library's answers left for the next session on this PC, so that a release asks Spotify for none of it again. Their
 // name, for the record; 0: they aren't left.
+static str app_copied(struct allocator *a, str s) {
+    return s.len > 0 ? alloc_str(a, s) : STR("");
+}
+
+static struct spt_rec_kept_playback app_on_copy(const struct spt_rec_kept_playback *on, struct allocator *a) {
+    struct spt_rec_kept_playback copy = *on;
+    copy.context_uri = app_copied(a, on->context_uri);
+    copy.song_uri = app_copied(a, on->song_uri);
+    copy.shuffle_first = app_copied(a, on->shuffle_first);
+    copy.queue.items = ALLOC_ZEROED(a, str, on->queue.len + 1);
+    for (size_t i = 0; i < on->queue.len; i++) copy.queue.items[i] = app_copied(a, on->queue.items[i]);
+    return copy;
+}
+
+// The arena's strings are on's from here on, those before let go of. Under the app's lock.
+static void app_on_put(struct app_run *r, const struct spt_rec_kept_playback *on) {
+    struct alloc_arena arena;
+    alloc_arena_init(&arena, r->app->a);
+    const struct spt_rec_kept_playback copy = app_on_copy(on, &arena.allocator);
+    alloc_arena_finish(&r->on_arena);
+    r->on_arena = arena;
+    r->on = copy;
+    r->on_changes++;
+}
+
+// From Spirc's thread, as what plays on changes.
+static void app_on_kept(void *ctx, const struct librespot_spirc_kept *kept) {
+    struct app_run *r = ctx;
+    platform_mutex_lock(&r->app->lock);
+    if (kept == nullptr) { // another device has the playback, and the queue with it
+        r->on.queue.len = 0;
+        r->on.queue_plays = false;
+        r->on_changes++;
+    } else {
+        struct spt_rec_kept_playback on = {.context_uri = kept->context_uri,
+                                      .song_uri = kept->song_uri,
+                                      .queue = {.items = (str *)kept->queue, .len = kept->queue_count}, // only read
+                                      .queue_plays = kept->queue_plays,
+                                      .shuffle = kept->shuffle,
+                                      .shuffle_seed = kept->shuffle_seed,
+                                      .shuffle_first = kept->shuffle_first,
+                                      .repeat = kept->repeat,
+                                      .repeat_song = kept->repeat_track};
+        if (on.queue_plays && r->on.queue_plays && str_eq(on.queue.items[0], r->on.queue.items[0])) {
+            on.queue_ms = r->on.queue_ms;
+            on.queue_state = r->on.queue_state;
+        }
+        app_on_put(r, &on);
+    }
+    platform_mutex_unlock(&r->app->lock);
+}
+
 static int64_t app_library_leave(struct spt_session_app *app) {
     const str path = buf_str(&app->library_file);
     if (path.len == 0) return 0;
@@ -665,18 +723,35 @@ static void app_carried_keep(struct app_run *r, bool last) {
     struct spt_session_app *app = r->app;
     struct spt_budget_sent sent;
     spt_budget_give(app->budget, &sent);
+    struct alloc_arena arena;
+    alloc_arena_init(&arena, app->a);
     platform_mutex_lock(&app->lock);
     const uint16_t volume = app->volume;
+    const uint64_t changes = r->on_changes;
+    if (r->on.queue_plays && r->placed && str_eq(r->place.current_uri, r->on.queue.items[0])) {
+        const struct spt_last_place at = spt_last_place_later(&r->place, platform_timer_ms() - r->place_ms);
+        if (!spt_last_place_stands(r->on.queue_state, r->on.queue_ms, &at)) {
+            r->on.queue_ms = last && at.progress_ms < (int64_t)SPT_NOT_YET_BETWEEN_MS ? 0 : at.progress_ms;
+            r->on.queue_state = at.state;
+        }
+    }
+    struct spt_rec_kept_playback on = app_on_copy(&r->on, &arena.allocator);
     platform_mutex_unlock(&app->lock);
     const int64_t library = last ? app_library_leave(app) : 0;
-    if (volume == r->carried_volume && sent.changes == r->carried_changes && library == 0) return;
+    if (volume == r->carried_volume && sent.changes == r->carried_changes && changes == r->carried_on && library == 0) {
+        alloc_arena_finish(&arena);
+        return;
+    }
     const struct spt_rec_carried carried = {.has_volume = true,
                                             .library_ms = library,
+                                            .playback = &on,
                                             .volume = volume,
                                             .asked_at_ms = {.items = sent.at_ms, .len = sent.count},
                                             .refused_until_ms = sent.refused_until_ms};
     struct error err;
-    if (spt_carried_record(&carried, r->asks, &err) != status_ok) {
+    const enum status kept = spt_carried_record(&carried, r->asks, &err);
+    alloc_arena_finish(&arena);
+    if (kept != status_ok) {
         if (!r->carried_failed) {
             spt_log(spt_log_warn, "The volume and what was asked of Spotify weren't kept: %s", error_text(&err).ptr);
         }
@@ -686,6 +761,7 @@ static void app_carried_keep(struct app_run *r, bool last) {
     r->carried_failed = false;
     r->carried_volume = volume;
     r->carried_changes = sent.changes;
+    r->carried_on = changes;
 }
 
 static void app_carried_run(void *arg) {
@@ -712,6 +788,7 @@ static void app_carried_take(struct app_run *r) {
         platform_mutex_lock(&app->lock);
         if (carried.has_volume && carried.volume <= UINT16_MAX) app->volume = (uint16_t)carried.volume;
         r->carried_volume = app->volume;
+        if (carried.playback != nullptr) app_on_put(r, carried.playback);
         platform_mutex_unlock(&app->lock);
         spt_budget_give(app->budget, &sent);
         r->carried_changes = sent.changes;
@@ -801,6 +878,7 @@ static void app_run_free(struct app_run *r) {
     retry_ready_free(r->shown_ready);
     if (r->ended != nullptr) platform_queue_unref(r->ended);
     buf_drop(&r->place_uri);
+    alloc_arena_finish(&r->on_arena);
     buf_drop(&r->session_id);
     buf_drop(&r->device_id);
     retry_stop_free(r->asks);
@@ -1146,24 +1224,34 @@ STATUS static enum status app_resume(struct spt_session_app *app, struct app_run
         return status_failed;
     }
     enum status st = status_ok;
+    struct alloc_arena arena;
+    alloc_arena_init(&arena, app->a);
     struct librespot_load_request load;
     bool then_next = false;
     if (app_too_late(until_ms, err)) { // the read waits for the database, which may have no PC for a while
         st = status_failed;
     } else if (found && spt_last_session_resume(&saved, &load, &then_next)) {
+        platform_mutex_lock(&app->lock);
+        const struct spt_rec_kept_playback on = app_on_copy(&r->on, &arena.allocator);
+        platform_mutex_unlock(&app->lock);
+        spt_last_session_plays_on(&saved, &on, &load, &then_next);
+        const enum spt_rec_session_state state = load.queue_plays ? on.queue_state : saved.state;
         if (play) load.start_playing = true;
-        const str at = saved.has_current_uri ? saved.current_uri : STR("its start");
-        spt_log(spt_log_info, "Resuming the last session at %.*s, %u ms, %s", (int)at.len, at.ptr,
-                (unsigned)load.seek_to, then_next ? "on to the next song" : load.start_playing ? "playing" : "paused");
+        const str first = load.queue_plays ? load.queue[0] : load.playing_track.text;
+        const str at = first.len > 0 ? first : STR("its start");
+        spt_log(spt_log_info, "Resuming the last session at %.*s, %u ms, %s%s%s%s, a queue of %zu", (int)at.len, at.ptr,
+                (unsigned)load.seek_to, then_next ? "on to the next song" : load.start_playing ? "playing" : "paused",
+                load.shuffle ? ", shuffled" : "", load.repeat ? ", repeating" : "", load.repeat_track ? ", the song over and over" : "",
+                load.queue_count);
         if (!play) {
             platform_mutex_lock(&app->lock);
-            r->place.state = saved.state;
+            r->place.state = state;
             platform_mutex_unlock(&app->lock);
         }
         // A song from its start is fetched while Spirc connects still: its load takes it over, however far it is.
         struct librespot_spotify_uri song;
-        if (load.start_playing && load.seek_to == 0 && !then_next && saved.has_current_uri &&
-            librespot_spotify_uri_read(saved.current_uri, &song, &why) == status_ok) {
+        if (load.start_playing && load.seek_to == 0 && !then_next && first.len > 0 &&
+            librespot_spotify_uri_read(first, &song, &why) == status_ok) {
             librespot_player_preload(r->player, &song);
         }
         st = librespot_spirc_command(
@@ -1179,6 +1267,7 @@ STATUS static enum status app_resume(struct spt_session_app *app, struct app_run
         st = status_failed;
     }
     lang_clear(app->a, &spt_rec_last_session_desc, &saved);
+    alloc_arena_finish(&arena);
     return st;
 }
 
@@ -1276,6 +1365,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
     buf_init(&r->device_id, a);
     buf_init(&r->session_id, a);
     buf_init(&r->place_uri, a);
+    alloc_arena_init(&r->on_arena, a);
     spt_follow_init(&r->follow, a);
     spt_along_init(&r->along, a);
     spt_shown_init(&r->shown, a);
@@ -1404,6 +1494,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
                                                .player_events = r->spirc_events,
                                                .mixer = &r->mixer,
                                                .save_volume = {.ctx = app, .save = app_volume_kept},
+                                               .keep = {.ctx = r, .kept = app_on_kept},
                                                .device_id = buf_str(&r->device_id),
                                                .session_id = buf_str(&r->session_id),
                                                .client_id = STR(APP_SESSION_CLIENT_ID),

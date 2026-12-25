@@ -73,11 +73,8 @@ bool spt_last_session_edit_place(struct spt_rec_last_session *s, bool found, con
     if (!found || (!s->has_context_uri && s->uris.len == 0) || !spt_last_session_holds(s, place->current_uri)) {
         return false;
     }
-    // A song loaded to stay paused stands at its packet's start, a blink before where it was left. That is no new place:
-    // with each release of ix it would be a little nearer to the song's start.
-    const int64_t behind = s->progress_ms - place->progress_ms;
-    const bool there = behind == 0 || (place->state == spt_rec_session_paused && behind > 0 && behind <= LAST_PACKET_MS);
-    if (s->has_current_uri && str_eq(s->current_uri, place->current_uri) && there && s->state == place->state) {
+    if (s->has_current_uri && str_eq(s->current_uri, place->current_uri) &&
+        spt_last_place_stands(s->state, s->progress_ms, place)) {
         return false;
     }
     s->has_current_uri = true;
@@ -85,6 +82,12 @@ bool spt_last_session_edit_place(struct spt_rec_last_session *s, bool found, con
     s->progress_ms = place->progress_ms;
     s->state = place->state;
     return true;
+}
+
+bool spt_last_place_stands(enum spt_rec_session_state state, int64_t progress_ms, const struct spt_last_place *place) {
+    const int64_t behind = progress_ms - place->progress_ms;
+    return state == place->state &&
+           (behind == 0 || (state == spt_rec_session_paused && behind > 0 && behind <= LAST_PACKET_MS));
 }
 
 bool spt_last_place_gone(str pc, str holder) {
@@ -350,4 +353,51 @@ bool spt_last_session_resume(const struct spt_rec_last_session *s, struct libres
     }
     *then_next = ended;
     return true;
+}
+
+static struct librespot_playing_track last_song(str uri) {
+    return (struct librespot_playing_track){
+        .by = uri.len > 0 ? librespot_playing_track_uri : librespot_playing_track_none, .text = uri};
+}
+
+void spt_last_session_plays_on(const struct spt_rec_last_session *s, const struct spt_rec_kept_playback *on,
+                               struct librespot_load_request *load, bool *then_next) {
+    bool same = s->has_context_uri && str_eq(s->context_uri, on->context_uri);
+    for (size_t i = 0; !s->has_context_uri && i < s->uris.len && !same; i++) {
+        same = str_eq(s->uris.items[i], on->song_uri);
+    }
+    if (!same) {
+        return;
+    }
+    load->context_options = librespot_load_options_options;
+    load->shuffle = on->shuffle;
+    load->shuffle_seed = on->shuffle_seed;
+    load->shuffle_first = on->shuffle_first;
+    load->repeat = on->repeat;
+    load->repeat_track = on->repeat_song;
+    load->queue = on->queue.items;
+    load->queue_count = on->queue.len;
+
+    const bool ended = s->state == spt_rec_session_ended;
+    const bool queued = on->queue_plays && on->queue.len > 0;
+    const bool newer = !ended && s->has_current_uri && !str_eq(s->current_uri, on->song_uri) &&
+                       !(queued && str_eq(s->current_uri, on->queue.items[0]));
+    if (queued && newer) { // it has played
+        load->queue = &on->queue.items[1];
+        load->queue_count = on->queue.len - 1;
+    } else if (queued) {
+        const bool played = on->queue_state == spt_rec_session_ended;
+        const int64_t at = played || on->queue_ms < 0 ? 0 : on->queue_ms;
+        load->playing_track = last_song(on->song_uri);
+        load->queue_plays = true;
+        load->seek_to = at > (int64_t)UINT32_MAX ? UINT32_MAX : (uint32_t)at;
+        load->start_playing = on->queue_state != spt_rec_session_paused;
+        *then_next = played;
+    } else if (ended && !str_eq(s->current_uri, on->song_uri)) {
+        load->playing_track = last_song(on->song_uri);
+        *then_next = false;
+    }
+    if (on->repeat_song) {
+        *then_next = false;
+    }
 }
