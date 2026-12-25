@@ -989,7 +989,7 @@ STATUS static enum status app_resume(struct spt_session_app *app, struct app_run
             platform_mutex_unlock(&app->lock);
         }
         st = librespot_spirc_command(
-            r->spirc, &(struct librespot_spirc_order){.kind = librespot_spirc_load, .load = &load}, err);
+            r->spirc, &(struct librespot_spirc_order){.kind = librespot_spirc_load, .value = play, .load = &load}, err);
         if (st == status_ok && then_next) {
             platform_mutex_lock(&app->lock);
             r->resumed_ended = true;
@@ -1269,6 +1269,10 @@ static void app_start(struct spt_session_app *app, uint64_t turn) {
     enum status st = app_wanted(app, turn, &err);
     const bool wanted = st == status_ok;
     if (wanted) {
+        // Who heard the turn before says nothing of this one: the PCs call the session again within seconds.
+        platform_mutex_lock(&app->lock);
+        app->heard_known = false;
+        platform_mutex_unlock(&app->lock);
         st = app_run_start(app, turn, &app->run, &err);
     }
     if (st != status_ok) {
