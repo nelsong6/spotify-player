@@ -1,11 +1,13 @@
 // What spt-session kept outside ix, from the files a release brought (ix/wad's wad_born.h), put in spotify-player's
 // database (spotify_player.h's spt_session_born): history.db's plays, the oldest first, then the last session, the shared
 // screen and the kept playlists' marks. Each piece is asked again once it is put, so that what is said to be there was
-// read back and compared, record by record.
+// read back and compared, record by record. Last its two sign-ins, which no release brings: they start it.
 #include "asks.h"
 #include "spotify_player.h"
+#include "utils.h"
 
 #include <platform.h>
+#include <secrets/declare.h>
 #include <wad_born.h>
 
 #include "history/calls.h"
@@ -101,6 +103,25 @@ STATUS static enum status born_put(void *ctx, const struct wad_born_record *reco
     return s;
 }
 
+#define BORN_SECRETS(ONE, EACH)                                                                                        \
+    ONE(credentials, "spotify-player/credentials")                                                                     \
+    ONE(token, "spotify-player/web-api-token")
+SECRETS_DECLARE(born, "spotify-player", BORN_SECRETS);
+
+// The sign-ins, which whoever moves the session into ix lays in this PC's memory (ix/secrets' secrets_laid_take). It isn't
+// done before ix has both: ix/wad then asks again each minute, so they, and the records before them, may be laid while ix
+// runs.
+STATUS static enum status born_sign_ins(struct error *err) {
+    size_t laid = 0;
+    struct secrets_version version;
+    if (secrets_laid_take(STR("spotify-player/"), &laid, err) != status_ok) return status_failed;
+    if (!secrets_has(born_secret_credentials, &version) || !secrets_has(born_secret_token, &version)) {
+        error_set(err, "the Spotify session's sign-in isn't here yet");
+        return status_failed;
+    }
+    return status_ok;
+}
+
 enum status spt_session_born(str born, struct wad_born_came *came, struct error *err) {
     static const struct {
         const char *name;
@@ -118,5 +139,10 @@ enum status spt_session_born(str born, struct wad_born_came *came, struct error 
         s = wad_born_load(buf_str(&path), born_put, &b, err);
         buf_drop(&path);
     }
-    return s;
+    if (!SPT_OWN_SESSION || s != status_ok) return s;
+    if (came->records > 0) { // ix/wad says it only once the sign-ins are in too
+        spt_log(spt_log_info, "What spt-session kept is in ix: %zu records, %zu put, %zu the same, %zu of ix's own kept",
+                came->records, came->put, came->same, came->kept);
+    }
+    return born_sign_ins(err);
 }
