@@ -584,6 +584,7 @@ STATUS static enum status client_player_do(struct spt_client *c, const struct sp
     }
     spt_state_lock(s);
     if (r->kind == spt_player_start_playback) spt_session_record_start(&s->session, &r->start.value);
+    if (r->kind == spt_player_seek) spt_player_sought(&s->player, r->seek_ms, client_now());
     if (s->player.has_buffered) spt_playback_metadata_drop(&s->player.buffered);
     s->player.has_buffered = has;
     s->player.buffered = has ? playback : (struct spt_playback_metadata){0};
@@ -592,7 +593,23 @@ STATUS static enum status client_player_do(struct spt_client *c, const struct sp
     return status_ok;
 }
 
+// The volume, or a seek, with the newest value asked for.
+STATUS static enum status client_player_wish(struct spt_client *c, struct spt_player_request r, struct error *err) {
+    struct spt_state *s = c->state;
+    struct spt_player_wish *wish = r.kind == spt_player_volume ? &s->player.volume : &s->player.seek;
+    spt_state_lock(s);
+    if (r.kind == spt_player_volume) r.volume = (uint8_t)spt_player_wish_take(wish, r.volume);
+    else r.seek_ms = spt_player_wish_take(wish, r.seek_ms);
+    spt_state_unlock_read(s);
+    const enum status result = client_player_do(c, &r, err);
+    spt_state_lock(s);
+    spt_player_wish_over(wish);
+    spt_state_unlock(s);
+    return result;
+}
+
 STATUS static enum status client_player(struct spt_client *c, const struct spt_player_request *r, struct error *err) {
+    if (r->kind == spt_player_volume || r->kind == spt_player_seek) return client_player_wish(c, *r, err);
     if (c->keep.radio == nullptr) return client_player_do(c, r, err);
     struct spt_saved_radio radio;
     spt_state_lock(c->state);
@@ -1666,15 +1683,9 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
 
 // --- The request loop ----------------------------------------------------------------------------------
 
-static bool client_is_volume(const struct spt_client_request *r) {
-    return r->kind == spt_request_player && r->player.some && r->player.value.kind == spt_player_volume;
-}
-
 static void client_work_on(struct spt_client *c, struct platform_queue *queue) {
     struct spt_client_request *r = nullptr;
     while (platform_queue_recv(queue, (void *)&r)) {
-        // the wheel's twelve steps aren't twelve requests: one with a newer behind it isn't told
-        const bool passed = client_is_volume(r) && atomic_fetch_sub(&c->volumes, 1) > 1;
         struct spt_state *s = c->state;
         str action = spt_client_request_action(r);
         struct buf debug;
@@ -1685,7 +1696,7 @@ static void client_work_on(struct spt_client *c, struct platform_queue *queue) {
         spt_state_unlock(s);
         buf_drop(&debug);
         struct error err;
-        bool failed = !passed && spt_client_handle(c, r, &err) != status_ok;
+        bool failed = spt_client_handle(c, r, &err) != status_ok;
         struct buf key, reason;
         buf_init(&key, c->a);
         buf_init(&reason, c->a);
@@ -1784,11 +1795,8 @@ void spt_client_send(struct spt_client *c, struct spt_client_request *r) {
         spt_changes_asked(&c->state->changes, action);
     }
     if (loads) spt_loads_asked(&c->state->loads, buf_str(&key));
-    const bool volume = client_is_volume(owned);
-    if (volume) atomic_fetch_add(&c->volumes, 1);
     struct platform_queue *to = client_queue_of(c, owned->kind);
     if (to == nullptr || !platform_queue_send(to, (void *)&owned)) {
-        if (volume) atomic_fetch_sub(&c->volumes, 1);
         if (changes) {
             atomic_fetch_sub(&c->changing, 1);
             spt_changes_over(&c->state->changes, action);
