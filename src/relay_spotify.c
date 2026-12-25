@@ -3,6 +3,7 @@
 
 #include "base/codec.h"
 #include "decl.h"
+#include "model.h"
 #include "utils.h"
 
 // How long each of a radio's two answers may take.
