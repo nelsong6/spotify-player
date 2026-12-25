@@ -1,9 +1,5 @@
 # spotify_player
 
-The branch `serve-over-the-link` holds the PC that plays serving the others itself over ix's link (cast, relay, shared screen). It was
-written for the session's lease on the log and must be rebuilt on the backend's job; it waits for the switch-over, when ix plays the
-music itself.
-
 ## Table of Contents
 
 - [Introduction](#introduction)
@@ -12,7 +8,6 @@ music itself.
 - [How it ships](#how-it-ships)
 - [Authentication](#authentication)
   - [Client ID and rate limits](#client-id-and-rate-limits)
-  - [Using a custom client ID](#using-a-custom-client-id)
 - [Features](#features)
   - [Command palette](#command-palette)
   - [Kept playlists](#kept-playlists)
@@ -32,15 +27,15 @@ music itself.
 
 `spotify_player` is a fast, easy to use, and configurable terminal music player. This fork is
 written in C, a component of the world (ix); the Rust it was ported from is in this repository's
-history, and the [session](#home-cast) stays Rust, in
-[romaine-life/spt-session](https://forgejo.romaine.life/romaine-life/spt-session).
+history. So is the [session](#home-cast) since 2026-12-25; the Rust one, in
+[romaine-life/spt-session](https://forgejo.romaine.life/romaine-life/spt-session), stands stopped.
 
 **Features**
 
 - Minimalist UI with an intuitive paging and popup system.
 - Highly [configurable](https://github.com/aome510/spotify-player/blob/master/docs/config.md)
 - Feature parity with the official Spotify application.
-- A [home cast](#home-cast): one session plays on every PC that has the app open, in sync.
+- A [home cast](#home-cast): one session plays on every PC of the house, in sync.
 - Support [audio visualization](#audio-visualization).
 - Support synced lyrics.
 - Support [media control](#media-control) on Windows and Linux.
@@ -84,26 +79,26 @@ until the world's birth. `release/assets/` keeps the Rust release's shared `app.
 
 ## Authentication
 
-A PC never signs in to Spotify: the [home cast's](#home-cast) session holds the house's one
-sign-in, and a PC reaches Spotify only through the session's relay. `spotify_player authenticate`
-says so. The session's sign-in (the Web API token under `client_id`, and librespot's credentials)
-is spt-session's.
+A PC signs in to nothing: the [home cast's](#home-cast) session holds the house's one approval by Spotify, and a PC
+reaches Spotify only through it. `spotify_player authenticate` says so. The session's two sign-ins are ix/secrets':
+`spotify-player/credentials` (the device's, librespot's; it plays the music) and `spotify-player/web-api-token` (the Web
+API's: the library, the pages, the search, the likes), which the session renews by itself.
+
+Spotify ends an approval six months after it was given. The music plays on then, but what the Web API gives stops. The red
+row says so; `ApproveSpotify` (`S`) opens Spotify's page in the browser of the PC you sit at, and one click on "Agree" there
+is enough for every PC (`src/approval.h`).
 
 ### Client ID and rate limits
 
-Every request to the Spotify Web API is attributed to a Spotify _application_, identified by a **client ID**. The client ID — not your account — determines the [API quota](https://developer.spotify.com/documentation/web-api/concepts/rate-limits) you are subject to.
+Every request to the Spotify Web API is attributed to a Spotify _application_, by its **client ID**, whose
+[quota](https://developer.spotify.com/documentation/web-api/concepts/rate-limits) it uses up. The house has an application of
+its own (`SPT_WEB_CLIENT_ID`, `src/approval.h`), and there is no fallback to another. It is in Spotify's development mode, which
+gives less than the documentation of the API has: no categories, no artists' top tracks and related artists, one song at a time.
 
-By default, `spotify_player` uses [ncspot](https://github.com/hrkfdn/ncspot)'s client ID. This client ID is shared by many users, so its API quota can be exhausted by aggregate usage and cause `429 Too Many Requests` responses. **Registering and configuring your own client ID is strongly recommended** so routine requests use a quota dedicated to your Spotify application.
-
-Requests go only through the configured client; there is no fallback to another. While Spotify has asked it to wait (`Retry-After`), it sends nothing and answers for Spotify with that refusal. Every refusal is logged with the body Spotify sent, whose `reason` tells a development-mode quota running out (`QUOTA_EXCEEDED`) from the 30-second rate limit.
-
-### Using a custom client ID
-
-Use a custom client ID to avoid competing for the shared ncspot client's rate limit; every request is then attributed to your own Spotify application. Newly registered applications use the restricted development mode, so endpoints Spotify reserves for extended quota mode are unavailable to it.
-
-To configure one, [register an application](https://developer.spotify.com/dashboard) on the Spotify developer dashboard, add your `login_redirect_uri` (default `http://127.0.0.1:8989/login`) to the app's allowed redirect URIs, then set `client_id` (or `client_id_command`) in `app.toml`. See the [Client id command](https://github.com/aome510/spotify-player/blob/master/docs/config.md#client-id-command) section of the configuration docs for details.
-
-After changing the client ID, re-run `spotify_player authenticate` to get a token for it.
+The session holds itself to 10 requests in 30 s and 200 an hour (`src/budget.h`), and while Spotify has asked it to wait
+(`Retry-After`) it sends nothing. What the player can ask for doesn't count: a steering key goes to the session itself, and
+the details of songs, a radio's songs and an artist's page come from the player's own metadata. Every refusal is logged with
+the body Spotify sent, whose `reason` tells a quota running out (`QUOTA_EXCEEDED`) from the 30-second rate limit.
 
 ## Features
 
@@ -121,28 +116,28 @@ The [home cast's](#home-cast) session keeps the playlists listed as `kept_playli
 
 ### Home cast
 
-One session, running on an always-on machine, plays the music; every PC with `spotify_player` open plays it aloud, in sync with the others, and controls it. Which PC you sit at doesn't matter: close the app in one room and open it in the next, and the same queue keeps playing.
+One session plays the music, on one PC of the house at a time; every PC plays it aloud, in sync with the others, and its music window controls it. Which PC you sit at doesn't matter: close the app in one room and open it in the next, and the same queue keeps playing.
 
-- **The session** is its own program, `spotify_player_session session` (the `spotify_player_session` package in [romaine-life/spt-session](https://forgejo.romaine.life/romaine-life/spt-session): the Rust crate, at the tag it pins, built with the `streaming` and `rustls-tls` features and without `tui`, since it has no screen). It runs the [librespot](https://github.com/librespot-org/librespot) player, the one Spotify Connect device for the house, named by `name` under `[device]`. It reports what it plays to Spotify, as Spotify's own apps do, so its plays show in your listening history. It also keeps its own history of every song it plays, in a SQLite database (`history.db` in its `--slots` folder): when it started and ended, how much played and how it ended (`finished`, `skipped`, `stopped`, or `cut_off` by a restart), the song's details, the radio it came from, and which PCs played it aloud. It writes its audio to stdout for [Snapcast](https://github.com/badaix/snapcast)'s server, which runs it as a `process` source (`codec=pcm`, `sampleformat=44100:16:2`) and streams it to the PCs. spt-session's chart runs both on the home cluster, with the image its CI builds; the PCs reach it as `spt.home.romaine.life`.
-- **A PC** runs `spotify_player`. It attaches to the Snapcast server named by `cast_server`, plays the session's audio on the system's default output (on Windows it follows a change of default output) and on any other outputs chosen on that PC, and controls the session like any Connect device. It never starts a player of its own and never picks another device to play on.
+- **The session** runs in ix itself ([below](#the-session-in-ix-ses-1020)), on upstairspc while it is on, else on another PC that holds ix's databases. It is the house's one Spotify Connect device, "Home", played by [ix/librespot](https://forgejo.romaine.life/ix/librespot). It reports what it plays to Spotify, as Spotify's own apps do, so its plays show in your listening history. It also keeps its own history of every song it plays: when it started and ended, how much played and how it ended (`finished`, `skipped`, `stopped`, or `cut_off` by a restart), the song's details, the radio it came from, and which PCs played it aloud.
+- **A PC** has the session's audio, its screen and its answers over ix's own link between the house's PCs (`src/cast_serve.c`, `src/screen_serve.c`, `src/relay_serve.c`): no port and no key of the music's own. It plays the audio on the system's default output, following a change of it, and on any other outputs chosen on that PC. It never starts a player of its own and never picks another device to play on.
 - **One copy on a PC**: a PC runs one terminal UI. A second `spotify_player` started while one is open (typed in a shell, run by a script) prints `spt is already open` and exits 1 at once. Only a copy that is ending, as one restarted for a release is, is waited for, up to 5 seconds. The [CLI commands](#cli-commands) and the session run beside it. The lock is [one-copy](https://forgejo.romaine.life/ix/one-copy)'s, named `spt`; `ONE_COPY_SCOPE` gives a test instance a lock of its own.
-- **One Spotify sign-in**: only the session signs in to Spotify. A PC sends every Spotify request (the library, search, play, lyrics, covers) to the session's relay, on port 1707 of the `cast_server` host, which sends it on with the session's sign-in, merges identical requests and holds the whole house to Spotify's waits. The session doesn't poll what it plays: it asks Spotify when its player reports a change, and passes the playback to every PC with the [shared screen](#home-cast). The relay takes only requests carrying the key the session keeps beside `session_file` (`relay.key`); a PC has it from ix/secrets (`spotify-player/relay-key`, which a birth brings from the wad). Deleting the key revokes it, and the session makes a new one. Spotify ends its approval of the sign-in after six months: the music plays on, but the library, the pages, the search and the likes stop. The red row says so; `ApproveSpotify` (`S`) opens Spotify's page in the browser of the PC you sit at, and one click on "Agree" there is enough for every PC.
+- **One Spotify sign-in**: only the session signs in to Spotify ([Authentication](#authentication)). A PC asks it for everything (the library, search, lyrics, covers), and it merges identical requests and holds the whole house to Spotify's waits. The keys that steer (play, pause, next, seek, the volume, shuffle, repeat, a song picked) are told to the session's player itself. The session doesn't poll what it plays: it asks when its player reports a change, and passes the playback to every PC with the shared screen.
 - **Play here**: the session is the one output device, and the music keeps playing there. Each PC chooses whether it plays it here: `PlayHere` (`H`) turns play here on or off. With it off, the PC still shows and controls the radio, and the other rooms play on; the playback window shows `play here: off`, and the visualization's transport line `play here off`. A PC with play here off still draws the [audio visualization](#audio-visualization).
 - **Several outputs on one PC**: `PlayHereOutputs` (`D`) lists the PC's audio outputs; **enter** switches one other than Windows' default on or off, and the PC remembers the choice (`outputs.json` in `~/.local/state/ix/spotify-player` on Linux, in the cache folder on Windows or with `-C`). Every output switched on plays the session too, in step with the default and the other PCs; one that isn't there yet (a TV that's off) starts playing when it appears. Play here still covers the whole PC: off silences every output on it.
-- **Drive and follow**: spt drives the session: the radio, and where it is (the session's saved session). `FollowSpotify` (`F`) follows what Spotify plays elsewhere, on purpose: every PC shows what Spotify plays, on which device, and the radio stays where it was. Another device playing or merely active never starts this on its own, since only a deliberate act moves the radio; something else playing on the session's own speaker (a Jam) is followed, read from Spotify's own connect-state pushes. Play takes control back and resumes the radio; if Spotify kept playing inside the radio's playlist while the session followed, the radio picks up from where Spotify got to.
-- **Play here on another PC**: `PlayHereOnPc` (`P`) lists the PCs playing the session and whether play here is on for each; **enter** turns it on or off for the selected one. Above the PCs, four entries set every PC at once: play here on every PC, on no PC (the session pauses), only on this PC, and on every PC but this one; each is also a command (`PlayHereEverywhere`, `PlayHereNowhere`, `PlayHereOnlyHere`, `PlayHereAllButHere`) and a palette entry. The request goes to the session's relay with the relay key, like every other request, and the session passes it to Snapcast.
+- **Drive and follow**: spt drives the session: the radio, and where it is (the session's saved session). `FollowSpotify` (`F`) follows what Spotify plays elsewhere, on purpose: every PC shows what Spotify plays, on which device, and stays silent, and the radio stays where it was. Another device playing or merely active never starts this on its own, since only a deliberate act moves the radio; something else playing on the session's own speaker (a Jam) is followed, read from Spotify's own connect-state pushes. Play takes control back and resumes the radio; if Spotify kept playing inside the radio's playlist while the session followed, the radio picks up from where Spotify got to.
+- **Play here on another PC**: `PlayHereOnPc` (`P`) lists the PCs playing the session and whether play here is on for each; **enter** turns it on or off for the selected one. Above the PCs, four entries set every PC at once: play here on every PC, on no PC (the session pauses), only on this PC, and on every PC but this one; each is also a command (`PlayHereEverywhere`, `PlayHereNowhere`, `PlayHereOnlyHere`, `PlayHereAllButHere`) and a palette entry. The request goes to the session, which passes it to that PC.
 - **Pausing**: when no PC is left playing the session aloud (every PC quit or muted), the session pauses, and it pauses again any playback started while nobody listens. Resume from any PC. How a PC leaves matters: quitting (`q`) turns play here off on the way out, so the session pauses at once if no PC is left; a PC whose connection drops instead (restarted, crashed, off the network) still counts as listening for 30 seconds, so a restart doesn't stop the music. On Linux ix runs on where nobody is signed in: such a PC has no sound, so it drops off as soon as the desktop has ended and music comes, and plays again once somebody signs in. Each PC remembers play here across restarts (`play_here_off.json`, beside `outputs.json`).
-- The PCs share the saved session through `session_file` on shared storage, so the radio and continue mode set on one PC are what the session continues with.
-- **One screen**: every PC shows the same screen: the page and what's selected on it, popups and the command palette, whether the [audio visualization](#audio-visualization) is shown, and the ASCII cover's mode. The session keeps it (on port 1706 of the `cast_server` host, saved beside `session_file`), so a PC opens on whatever was last on screen, or on the visualization the first time. One PC at a time is in control; the others show `locked: space to take control` at the top right and ignore every other key and the mouse. Space takes control there. A theme picked on one PC stays on that PC. A PC that can't reach the session is its own screen. It tries the session again every 2 seconds, for its screen as for its sound, and after a minute every 15.
+- **The last session** (the radio, the queue, the continue mode, shuffle and repeat, the volume and the place in the song) is kept in ix's databases, not on a PC: whichever PC is given the session next goes on from it.
+- **One screen**: every PC shows the same screen: the page and what's selected on it, popups and the command palette, whether the [audio visualization](#audio-visualization) is shown, and the ASCII cover's mode. The session keeps it, in ix's databases too, so a PC opens on whatever was last on screen, or on the visualization the first time. One PC at a time is in control; the others show `locked: space to take control` at the top right and ignore every other key and the mouse. Space takes control there. A theme picked on one PC stays on that PC. A PC that can't reach the session is its own screen. It tries the session again every 2 seconds, for its screen as for its sound, and after a minute every 15.
 - **A page with nothing on it says why**: that it loads, that there is nothing (no saved albums, no lyrics, nothing queued), or why it couldn't be loaded, in Spotify's own words when it gave any. What wasn't loaded is asked for again every half minute while it is shown, or, with the session out of reach, once it is back (`src/loads.c`).
 - **Adding to a playlist** looks for the song there first: one it has already stays where it is, and spt says so.
 - **Quitting** gives what changes something two seconds; what had no answer by then, or failed, is named when spt is next opened.
 - **What's wrong shows on screen**: while anything is wrong, a red row at the top of every PC's screen says what, on every page. It covers the session (no Spotify player, the radio stopped on its own, its saved place unreadable, a kept playlist not refilling, the Spotify sign-in not renewing or its approval over, a wait on Spotify's rate limit with the time left) and the PC itself (the session or its audio out of reach, a speaker that won't open, a command that failed or is still waiting for an answer after a second). Several take turns, numbered. Each clears itself once fixed, and a failed command after 15 seconds. `spotify_player get key app` lists them all.
-- **Upgrades don't stop the music**: `spotify_player_session session --slots <folder> --release <version>` runs as one of two slots, which Snapcast's `meta` source joins as one stream. The slot that isn't the session waits; started on a newer release, it connects beside the session and takes the playback over at the next song change, or right away while paused. The session's pod runs both slots, and a new release's pin restarts only the waiting one.
+- **An update of ix** waits for the end of the song that plays, and costs two to three seconds of silence before the next one. While the music is paused the session is away for a second or two, and back at the same song, place and volume.
 
 ### The session in ix (SES-1020)
 
-spt-session's job is in ix (the librespot census's P12 to P14). `SPT_OWN_SESSION` in `include/spotify_player.h` says which of the two plays: ix's, on the PC the backend gives it to, or, with `false`, spt-session on the home cluster. What is said above of spt-session, its relay and Snapcast holds for `false` alone.
+What spt-session did on the home cluster is in ix (the librespot census's P12 to P14), and plays since 2026-12-25, ix 1.0.577. `SPT_OWN_SESSION` in `include/spotify_player.h` says which of the two plays. With `false` it is spt-session again, the way back for as long as that is kept: the PCs then reach it at `spt.home.romaine.life`, its sound on Snapcast's port 1704, its screen on 1706 and its relay on 1707 with the key of ix/secrets' `spotify-player/relay-key`. The branch `serve-over-the-link` is the first try at the PCs' link, for a session that held a lease on the log; it is kept, and not used.
 
 - **A job of the backend's** (`src/session_app.c`): `spt_session_app_start` follows the backend's job `spotify` (ix/house's `HOUSE_BACKEND_JOB_SPOTIFY`), which one PC that holds the databases has at a time, upstairspc first. That PC signs in with the stored credentials (ix/secrets' `spotify-player/credentials`, librespot's `credentials.json`; each login's new ones are kept in their place), and plays as the Connect device through [ix/librespot](https://forgejo.romaine.life/ix/librespot)'s player and Spirc, with a fresh device id each start. A session that doesn't start is tried again, a second later at first and a minute at most. While a song plays, a move of the job to another PC waits for the song's end or a pause, and so does a release: the session's app is then in `busy` of ix's status.json, "a song" (`src/not_yet.c`), but for the first three seconds of each song, which is when a release takes over. A song longer than nine and a half minutes may be stopped after that (ix/house's `HOUSE_JOB_NOT_YET_MS`, less than the ten minutes genesis waits). A PC that is lost, shut down or signed out of is waited for no longer than any. Once it goes, the session stops within a second and records where it was in the song; the next PC plays on from there, a few seconds later. `spt_session_app_heard` says which PCs play it aloud: with none, a playing session pauses, and so does a song that starts.
 - **The play report** (`src/play_report.c`, play_report.rs): each song played out, or skipped after 30 seconds, is reported to Spotify's event service over the session, so it shows in the listening history the kept playlists read.
@@ -347,13 +342,11 @@ lines: the window's and the session's. ix keeps them for good, and `happened [<p
 
 The C build has everything above. Left in the Rust, in this repository's history:
 
-- The session's side (`streaming`): librespot's player, the `session` subcommand, the keeper,
-  following, play reports, the play history, the listeners and the relay's and shared screen's
-  session halves. They stay Rust in romaine-life/spt-session, at the tag it pins.
+- The `session` subcommand (`streaming`) with its two slots and Snapcast: the session is a job of ix's backend
+  ([The session in ix](#the-session-in-ix-ses-1020)).
 - The optional features the PCs' build never turned on: `image` (cover art through ratatui-image,
   with `sixel` and `pixelate`), `notify` (desktop notifications) and `fzf` (fuzzy search).
-- A PC's own sign-in: there's no librespot on a PC, so `authenticate` only says the session holds
-  it (see [Authentication](#authentication)).
+- A PC's own sign-in: `authenticate` only says that the session holds it (see [Authentication](#authentication)).
 - `generate`: shell completion scripts, which clap wrote for the Rust build.
 - The open copy's restart onto a new release (`release.rs`) and its listening for the world's move
   (`world.rs`): the world's move carries the app across instead.
