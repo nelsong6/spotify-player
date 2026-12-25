@@ -252,13 +252,19 @@ STATUS static enum status relay_read_answer(struct allocator *a, str got, struct
 struct relay_own_try {
     struct spt_relay *r;
     str body;
-    bool get;
+    bool twice; // asked again when its answer is lost: once more does no harm
+    const struct spt_relay_unheard *unheard; // nullptr: nobody
     struct spt_relay_answer *out;
 };
 
+static void relay_unheard_tell(const struct spt_relay_unheard *u, bool certain) {
+    if (u != nullptr) u->tell(u->ctx, certain);
+}
+
 // The session's PC isn't there, or runs it no more: what a handover or a restart passes through.
-static enum retry_try relay_unreached(uint32_t attempt, const struct error *why) {
+static enum retry_try relay_unreached(const struct relay_own_try *t, uint32_t attempt, const struct error *why) {
     relay_unreached_said(attempt, error_text(why));
+    relay_unheard_tell(t->unheard, true);
     return retry_again;
 }
 
@@ -275,10 +281,10 @@ static enum retry_try relay_own_try_once(void *context, uint32_t attempt, struct
     enum retry_try result = retry_done;
     if (holder.len == 0) {
         error_set(err, "no PC holds the session");
-        result = relay_unreached(attempt, err);
+        result = relay_unreached(t, attempt, err);
     } else if (!authclient_link_up(s->link, buf_str(&holder))) {
         error_set(err, "%.*s, which holds the session, is out of reach", (int)holder.len, holder.ptr);
-        result = relay_unreached(attempt, err);
+        result = relay_unreached(t, attempt, err);
     } else {
         struct buf got;
         buf_init(&got, t->r->a);
@@ -288,11 +294,15 @@ static enum retry_try relay_own_try_once(void *context, uint32_t attempt, struct
                                             .answer = &got,
                                             .timeout_ms = t->r->answer_ms,
                                             .stop = t->r->stop};
+        relay_unheard_tell(t->unheard, false);
         if (authclient_link_ask(s->link, &call, err) != status_ok) {
-            // refused by a PC that no longer holds it, it did nothing; any other failure may have done it
-            const bool undone = str_find(error_text(err), STR(SPT_CAST_NOT_HERE)) < error_text(err).len;
-            if (undone || t->get) {
-                result = relay_unreached(attempt, err);
+            // refused by a PC that no longer holds it, or whose ix has just started or is about to end (the link's own
+            // words), it did nothing; any other failure may have done it
+            const str says = error_text(err);
+            const bool undone = str_find(says, STR(SPT_CAST_NOT_HERE)) < says.len ||
+                                str_find(says, STR("ix doesn't answer " SPT_RELAY_KIND " now")) < says.len;
+            if (undone || t->twice) {
+                result = relay_unreached(t, attempt, err);
             } else {
                 const struct error why = *err;
                 error_set(err, SPT_RELAY_UNANSWERED "%s", why.text);
@@ -307,12 +317,14 @@ static enum retry_try relay_own_try_once(void *context, uint32_t attempt, struct
     return result;
 }
 
-STATUS static enum status relay_own_send(struct spt_relay *r, str method, str path, const str *json,
-                                  struct spt_relay_answer *out, struct error *err) {
-    const bool get = method.len == 0 || str_eq(method, STR("GET"));
+static bool relay_reads(str method) { return method.len == 0 || str_eq(method, STR("GET")); }
+
+STATUS static enum status relay_own_send(struct spt_relay *r, str method, str path, const str *json, bool twice,
+                                         const struct spt_relay_unheard *unheard, struct spt_relay_answer *out,
+                                         struct error *err) {
     struct spt_relay_ask ask = {.json.some = json != nullptr};
     buf_init(&ask.method, r->a);
-    buf_put(&ask.method, get ? STR("GET") : method);
+    buf_put(&ask.method, relay_reads(method) ? STR("GET") : method);
     buf_init(&ask.path, r->a);
     buf_put(&ask.path, path);
     if (json != nullptr) {
@@ -323,7 +335,7 @@ STATUS static enum status relay_own_send(struct spt_relay *r, str method, str pa
     buf_init(&body, r->a);
     decl_json_write(&spt_relay_ask_decl, &ask, decl_json_compact, &body);
     decl_drop(&spt_relay_ask_decl, &ask);
-    struct relay_own_try t = {.r = r, .body = buf_str(&body), .get = get, .out = out};
+    struct relay_own_try t = {.r = r, .body = buf_str(&body), .twice = twice, .unheard = unheard, .out = out};
     const struct retry_plan plan = {.what = STR("the session"),
                                     .limit_ms = r->reconnect_ms,
                                     .first_pause_ms = r->reconnect_interval_ms,
@@ -337,7 +349,7 @@ STATUS static enum status relay_own_send(struct spt_relay *r, str method, str pa
 
 STATUS enum status spt_relay_send(struct spt_relay *r, str method, str path, const str *json,
                                   struct spt_relay_answer *out, struct error *err) {
-    if (r->own) return relay_own_send(r, method, path, json, out, err);
+    if (r->own) return relay_own_send(r, method, path, json, relay_reads(method), nullptr, out, err);
     struct buf url;
     buf_init(&url, r->a);
     buf_put(&url, buf_str(&r->base));
@@ -475,17 +487,19 @@ STATUS enum status spt_relay_resume(struct spt_relay *r, struct error *err) {
     return status_ok;
 }
 
-STATUS enum status spt_steer(str what, enum spt_steered *how, struct error *err) {
-    struct spt_relay r;
-    spt_relay_init_own(&r, spt_cast_session_ix(), alloc_heap());
-    // a person waits for it, and music that starts half a minute late is worse than none
-    r.reconnect_ms = SPT_STEER_MS;
-    r.answer_ms = SPT_STEER_MS;
+STATUS enum status spt_relay_steer(struct spt_relay *r, str what, const struct spt_relay_unheard *unheard,
+                                   enum spt_steered *how, struct error *err) {
     struct buf path;
-    buf_init(&path, r.a);
+    buf_init(&path, r->a);
     buf_format(&path, "/spt/steer/%.*s", (int)what.len, what.ptr);
     struct spt_relay_answer answer;
-    enum status st = relay_call(&r, STR("POST"), buf_str(&path), nullptr, &answer, err);
+    // the rest say how the music is to be, so once more changes nothing
+    const bool steps = str_eq(what, STR("next")) || str_eq(what, STR("previous"));
+    enum status st = relay_own_send(r, STR("POST"), buf_str(&path), nullptr, !steps, unheard, &answer, err);
+    if (st == status_ok && relay_answered(&answer, err) != status_ok) {
+        spt_relay_answer_drop(&answer);
+        st = status_failed;
+    }
     if (st == status_ok) {
         *how = spt_steered_done;
         while (*how < spt_steered_unheard && !str_eq(buf_str(&answer.body), spt_relay_steered(*how))) (*how)++;
@@ -496,6 +510,16 @@ STATUS enum status spt_steer(str what, enum spt_steered *how, struct error *err)
         spt_relay_answer_drop(&answer);
     }
     buf_drop(&path);
+    return st;
+}
+
+STATUS enum status spt_steer(str what, enum spt_steered *how, struct error *err) {
+    struct spt_relay r;
+    spt_relay_init_own(&r, spt_cast_session_ix(), alloc_heap());
+    // a person waits for it, and music that starts half a minute late is worse than none
+    r.reconnect_ms = SPT_STEER_MS;
+    r.answer_ms = SPT_STEER_MS;
+    const enum status st = spt_relay_steer(&r, what, nullptr, how, err);
     spt_relay_drop(&r);
     return st;
 }

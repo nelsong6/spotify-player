@@ -158,7 +158,7 @@ STATUS enum status spt_web_session_accepted(const struct spt_web_session *w, str
         spt_session_problem_wait(spt_problem_waiting, STR("Spotify's rate limit holds the session's requests"),
                                  seconds * 1000);
         if (!retry_pause(w->stop, seconds * 1000)) {
-            error_set(err, "the session stopped here");
+            error_set(err, SPT_STOPPED_HERE);
             return status_failed;
         }
     }

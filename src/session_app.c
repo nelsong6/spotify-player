@@ -223,6 +223,7 @@ struct app_run {
     struct buf place_uri;
     uint64_t place_ms; // on platform_timer_ms()
     bool placed;
+    bool loads;  // the last session or the next radio is with Spirc, and the player hasn't told of it yet
     bool ending; // under the app's lock: the run is stopping, so nothing more is recorded but where it stops
     // Following Spotify (follow.c), under the app's lock: what the cluster says plays, and the player playing along
     // with another device. The cluster's updates come in a queue of their own, read by a thread of their own.
@@ -471,6 +472,7 @@ static void app_events_run(void *arg) {
         const bool cut = e.kind == librespot_player_stopped && r->placed && r->place.state == spt_rec_session_playing;
         struct spt_last_place cut_at = spt_last_place_cut(&r->place, platform_timer_ms() - r->place_ms);
         const bool shown = spt_shown_told(&r->shown, &e, platform_unix_ms());
+        if (r->shown.track_uri.len > 0 || e.kind == librespot_player_stopped) r->loads = false;
         platform_mutex_unlock(&app->lock);
         struct alloc_arena arena;
         alloc_arena_init(&arena, app->a);
@@ -1165,11 +1167,12 @@ STATUS static enum status app_next_ids(void *ctx, str seed_uri, struct buf *out,
 }
 
 STATUS static enum status app_next_load(void *ctx, const struct librespot_load_request *load, struct error *err) {
-    const struct app_run *r = ctx;
+    struct app_run *r = ctx;
     enum status st = status_ok;
     platform_mutex_lock(&r->app->lock);
     // Spirc goes only once ending is said. The radio is recorded: a PC that takes the session starts it.
     if (!r->ending) {
+        r->loads = true;
         st = librespot_spirc_command(r->spirc,
                                      &(struct librespot_spirc_order){.kind = librespot_spirc_load, .load = load}, err);
     }
@@ -1307,11 +1310,10 @@ STATUS static enum status app_resume(struct spt_session_app *app, struct app_run
         spt_log(spt_log_info, "Resuming the last session at %.*s, %u ms, %s%s%s%s, a queue of %zu", (int)at.len, at.ptr,
                 (unsigned)load.seek_to, how, load.shuffle ? ", shuffled" : "", load.repeat ? ", repeating" : "",
                 load.repeat_track ? ", the song over and over" : "", load.queue_count);
-        if (!play) {
-            platform_mutex_lock(&app->lock);
-            r->place.state = state;
-            platform_mutex_unlock(&app->lock);
-        }
+        platform_mutex_lock(&app->lock);
+        if (!play) r->place.state = state;
+        r->loads = !waits;
+        platform_mutex_unlock(&app->lock);
         // A song from its start is fetched while Spirc connects still: its load takes it over, however far it is.
         struct librespot_spotify_uri song;
         if (load.start_playing && load.seek_to == 0 && !then_next && first.len > 0 &&
@@ -1340,40 +1342,78 @@ STATUS static enum status app_resume(struct spt_session_app *app, struct app_run
     return st;
 }
 
+// The words with a value ("volume/45"), as orders to Spirc, two at most; none: it is no such word.
+static size_t app_steer_value(str what, struct librespot_spirc_order orders[2]) {
+    const size_t at = str_find(what, STR("/"));
+    if (at >= what.len) return 0;
+    const str word = str_slice(what, 0, at), value = str_slice(what, at + 1, what.len - at - 1);
+    uint32_t n = 0;
+    bool number = value.len > 0 && value.len < 10;
+    for (size_t i = 0; number && i < value.len; i++) {
+        number = value.ptr[i] >= '0' && value.ptr[i] <= '9';
+        n = n * 10 + (uint32_t)(value.ptr[i] - '0');
+    }
+    if (str_eq(word, STR("volume")) && number && n <= 100) {
+        orders[0] = (struct librespot_spirc_order){.kind = librespot_spirc_set_volume,
+                                                   .volume = (uint16_t)((n * LIBRESPOT_MAX_VOLUME + 50) / 100)};
+        return 1;
+    }
+    if (str_eq(word, STR("seek")) && number) {
+        orders[0] = (struct librespot_spirc_order){.kind = librespot_spirc_set_position, .position_ms = n};
+        return 1;
+    }
+    if (str_eq(word, STR("shuffle"))) {
+        orders[0] = (struct librespot_spirc_order){.kind = librespot_spirc_shuffle, .value = str_eq(value, STR("on"))};
+        return 1;
+    }
+    if (str_eq(word, STR("repeat"))) {
+        orders[0] = (struct librespot_spirc_order){.kind = librespot_spirc_repeat,
+                                                   .value = str_eq(value, STR("context"))};
+        orders[1] = (struct librespot_spirc_order){.kind = librespot_spirc_repeat_track,
+                                                   .value = str_eq(value, STR("track"))};
+        return 2;
+    }
+    return 0;
+}
+
 // spt_steer: the session's own player told, whatever Spotify plays elsewhere. A song is on it only while Spotify counts
 // it as the active player: once another took over, or nothing played for long, it has none, and play loads the last one.
+// The one that loads as the session has just started counts as well, but for play: a pause then is no less a pause.
 STATUS static enum status app_steer(struct spt_session_app *app, struct app_run *r, struct app_ask *ask) {
     if (app_too_late(ask->until_ms, ask->err)) return status_failed;
     spt_cast_server_look(app->cast);
     platform_mutex_lock(&app->lock);
-    const bool playing = r->shown.is_playing, on = r->shown.track_uri.len > 0;
+    const bool on = r->shown.track_uri.len > 0, loads = r->loads, playing = r->shown.is_playing;
     const bool unheard = spt_session_unheard(true, app->heard_known, app->heard.len);
     platform_mutex_unlock(&app->lock);
-    struct librespot_spirc_order order;
-    bool can = on;
+    struct librespot_spirc_order orders[2] = {};
+    size_t count = 1;
+    bool can = on || loads;
     if (str_eq(ask->what, STR("play"))) {
         if (unheard) { // it would be paused again at once
             ask->how = spt_steered_unheard;
             return status_ok;
         }
         if (!on) return app_resume(app, r, true, ask->until_ms, ask->err);
-        order = (struct librespot_spirc_order){.kind = librespot_spirc_play};
+        orders[0] = (struct librespot_spirc_order){.kind = librespot_spirc_play};
     } else if (str_eq(ask->what, STR("pause"))) {
-        order = (struct librespot_spirc_order){.kind = librespot_spirc_pause};
-        can = playing;
+        orders[0] = (struct librespot_spirc_order){.kind = librespot_spirc_pause};
+        can = playing || loads;
     } else if (str_eq(ask->what, STR("next"))) {
-        order = (struct librespot_spirc_order){.kind = librespot_spirc_next};
+        orders[0] = (struct librespot_spirc_order){.kind = librespot_spirc_next};
     } else if (str_eq(ask->what, STR("previous"))) {
-        order = (struct librespot_spirc_order){.kind = librespot_spirc_prev};
-    } else {
-        error_set(ask->err, "the session can't be told \"%.*s\"", (int)ask->what.len, ask->what.ptr);
+        orders[0] = (struct librespot_spirc_order){.kind = librespot_spirc_prev};
+    } else if ((count = app_steer_value(ask->what, orders)) == 0) {
+        error_set(ask->err, SPT_STEER_UNKNOWN "\"%.*s\"", (int)ask->what.len, ask->what.ptr);
         return status_failed;
     }
     if (!can) {
         ask->how = spt_steered_nothing;
         return status_ok;
     }
-    return librespot_spirc_command(r->spirc, &order, ask->err);
+    enum status st = status_ok;
+    for (size_t i = 0; st == status_ok && i < count; i++) st = librespot_spirc_command(r->spirc, &orders[i], ask->err);
+    return st;
 }
 
 // Whether the session is still to run for turn; fails when it isn't.
