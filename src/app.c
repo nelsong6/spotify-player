@@ -95,6 +95,15 @@ STATUS enum status spt_app_start(struct spt_app *app, struct error *err) {
     // The session file may be on the NAS, so a worker reads it: the screen is drawn without it.
     r = (struct spt_client_request){.kind = spt_request_show_saved_radio};
     spt_client_send(&app->client, &r);
+    // what the last window was telling the session as it ended (saved.h)
+    for (str left = buf_str(&app->save.again); left.len > 0;) {
+        const size_t end = str_find(left, STR("\n"));
+        r = (struct spt_client_request){.kind = spt_request_steer};
+        buf_init(&r.text, app->a);
+        buf_put(&r.text, str_slice(left, 0, end));
+        spt_client_send(&app->client, &r);
+        left = end < left.len ? str_slice(left, end + 1, left.len - end - 1) : STR("");
+    }
     struct error why;
     if (app->configs->app.enable_media_control &&
         spt_media_open(&app->media, &app->client, STR(""), app->a, &why) != status_ok) {

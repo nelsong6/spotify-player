@@ -67,6 +67,7 @@ DECL_RECORD(spt_player_request, SPT_PLAYER_REQUEST_FIELDS);
     X(spt_request_add_to_library, "AddToLibrary")                                                                      \
     X(spt_request_delete_from_library, "DeleteFromLibrary")                                                            \
     X(spt_request_player, "Player")                                                                                    \
+    X(spt_request_steer, "Steer")                                                                                      \
     X(spt_request_get_current_user_queue, "GetCurrentUserQueue")                                                       \
     X(spt_request_get_lyrics, "GetLyrics")                                                                             \
     X(spt_request_create_playlist, "CreatePlaylist")                                                                   \
@@ -82,7 +83,8 @@ DECL_CHOICE(spt_client_request_kind, SPT_CLIENT_REQUEST_KINDS);
 //   ReorderPlaylistItems), the album (AddAlbumToQueue) or the track (GetLyrics).
 // - uri: the playable (AddPlayableToQueue, AddPlayableToPlaylist), the track
 //   (DeleteTrackFromPlaylist, its id) or the PC (MutePc).
-// - text: the query (Search) or the playlist's name (CreatePlaylist); desc its description.
+// - text: the query (Search), the playlist's name (CreatePlaylist), its description in desc, or what the session is told
+//   (Steer: spt_steer's words), which the last window didn't get to.
 // - flag: muted (MutePc) or public (CreatePlaylist); collab (CreatePlaylist).
 // - insert_index, range_start, range_length, snapshot_id: ReorderPlaylistItems, by the tracks' places in the playlist
 //   (spt_track's) on that page of it (spt_playlist's), which has moved them already.
