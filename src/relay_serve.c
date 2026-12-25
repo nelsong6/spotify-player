@@ -173,8 +173,10 @@ STATUS static enum status relay_asked(void *ctx, const struct authclient_link_as
     } else {
         relay_own(h, &ask, &reply);
     }
-    // it stopped running here as the call came: the PC asks the next holder
-    if (reply.status == 502 && str_find(buf_str(&reply.body), STR(SPT_CAST_NOT_HERE)) < reply.body.len) {
+    // it stopped running here as the call came, or while the call waited its turn: the PC asks the next holder
+    const str why = buf_str(&reply.body);
+    if (reply.status == 502 &&
+        (str_find(why, STR(SPT_CAST_NOT_HERE)) < why.len || str_find(why, STR(SPT_STOPPED_HERE)) < why.len)) {
         error_set(err, SPT_CAST_NOT_HERE);
         decl_drop(&spt_relay_ask_decl, &ask);
         buf_drop(&reply.line);

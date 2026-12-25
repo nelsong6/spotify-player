@@ -341,7 +341,7 @@ STATUS static enum status budget_turn(struct spt_budget *b, const struct spt_bud
                                  wait);
         if (!holds) return budget_refuse(wait, refusal, err);
         if (!retry_pause(stop, wait)) {
-            error_set(err, "the session stopped here");
+            error_set(err, SPT_STOPPED_HERE);
             return status_failed;
         }
         platform_mutex_lock(&b->lock);

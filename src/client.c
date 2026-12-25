@@ -2,6 +2,7 @@
 #include "client.h"
 
 #include "asks.h"
+#include "drawn.h"
 #include "last_session.h"
 #include "platform/core.h"
 #include "platform/file.h"
@@ -37,6 +38,7 @@ str spt_client_request_action(const struct spt_client_request *r) {
     case spt_request_follow_session_playback: return (str){0};
     case spt_request_keep_continue_mode: return STR("set what plays after the end");
     case spt_request_mute_pc: return STR("mute a PC");
+    case spt_request_steer: return spt_changes_named(buf_str(&r->text));
     case spt_request_get_browse_categories:
     case spt_request_get_browse_category_playlists: return STR("load the categories");
     case spt_request_refresh_library: return STR("refresh the library");
@@ -79,6 +81,7 @@ str spt_client_request_action(const struct spt_client_request *r) {
 static bool client_changes(enum spt_client_request_kind kind) {
     switch (kind) {
     case spt_request_player:
+    case spt_request_steer:
     case spt_request_mute_pc:
     case spt_request_start_random_track_radio:
     case spt_request_add_playable_to_queue:
@@ -131,6 +134,7 @@ static bool client_load_key(const struct spt_client_request *r, struct buf *out)
     case spt_request_get_lyrics: spt_id_uri(out, spt_id_track, buf_str(&r->id)); return true;
     case spt_request_show_saved_radio: buf_put(out, STR(SPT_LOAD_SAVED_RADIO)); return true;
     case spt_request_player:
+    case spt_request_steer:
     case spt_request_mute_pc:
     case spt_request_start_random_track_radio:
     case spt_request_add_playable_to_queue:
@@ -336,12 +340,121 @@ static const str *client_device(const struct spt_playback_metadata *m, str *slot
     return slot;
 }
 
+static enum spt_repeat_state client_repeat_next(enum spt_repeat_state now) {
+    return now == spt_repeat_off ? spt_repeat_track : now == spt_repeat_track ? spt_repeat_context : spt_repeat_off;
+}
+
+// How the music is to be after a press, as the session is told it; empty: as it is already.
+static void client_player_words(const struct spt_player_request *r, const struct spt_playback_metadata *p,
+                                struct buf *out) {
+    switch (r->kind) {
+    case spt_player_next: buf_put(out, STR("next")); break;
+    case spt_player_previous: buf_put(out, STR("previous")); break;
+    case spt_player_resume:
+        if (!p->is_playing) buf_put(out, STR("play"));
+        break;
+    case spt_player_pause:
+        if (p->is_playing) buf_put(out, STR("pause"));
+        break;
+    case spt_player_resume_pause: buf_put(out, p->is_playing ? STR("pause") : STR("play")); break;
+    case spt_player_seek: buf_format(out, "seek/%lld", r->seek_ms > 0 ? (long long)r->seek_ms : 0LL); break;
+    case spt_player_repeat:
+        buf_put(out, STR("repeat/"));
+        buf_put(out, spt_repeat_state_decl.words[client_repeat_next(p->repeat_state)]);
+        break;
+    case spt_player_shuffle: buf_put(out, p->shuffle_state ? STR("shuffle/off") : STR("shuffle/on")); break;
+    case spt_player_volume: buf_format(out, "volume/%u", (unsigned)r->volume); break;
+    case spt_player_toggle_mute: buf_format(out, "volume/%u", p->has_mute ? (unsigned)p->mute_state : 0U); break;
+    case spt_player_start_playback: break;
+    }
+}
+
+// The same press as Spotify's Web API takes it, which tells the device.
+STATUS static enum status client_player_web(struct spt_web *w, const struct spt_player_request *r,
+                                            const struct spt_playback_metadata *p, struct error *err) {
+    str slot = {0};
+    const str *device = client_device(p, &slot);
+    switch (r->kind) {
+    case spt_player_next: return spt_web_next(w, device, err);
+    case spt_player_previous: return spt_web_previous(w, device, err);
+    case spt_player_resume: return p->is_playing ? status_ok : spt_web_resume(w, device, err);
+    case spt_player_pause: return p->is_playing ? spt_web_pause(w, device, err) : status_ok;
+    case spt_player_resume_pause: return p->is_playing ? spt_web_pause(w, device, err) : spt_web_resume(w, device, err);
+    case spt_player_seek: return spt_web_seek(w, r->seek_ms, device, err);
+    case spt_player_repeat: return spt_web_repeat(w, client_repeat_next(p->repeat_state), device, err);
+    case spt_player_shuffle: return spt_web_shuffle(w, !p->shuffle_state, device, err);
+    case spt_player_volume: return spt_web_volume(w, r->volume, device, err);
+    case spt_player_toggle_mute: return spt_web_volume(w, p->has_mute ? (uint8_t)p->mute_state : 0, device, err);
+    case spt_player_start_playback: break;
+    }
+    error_set(err, "`StartPlayback` should be handled earlier");
+    return status_failed;
+}
+
+// What it changes of what is shown, before the session says so.
+static void client_player_shown(const struct spt_player_request *r, struct spt_playback_metadata *p) {
+    switch (r->kind) {
+    case spt_player_resume: p->is_playing = true; break;
+    case spt_player_pause: p->is_playing = false; break;
+    case spt_player_resume_pause: p->is_playing = !p->is_playing; break;
+    case spt_player_repeat: p->repeat_state = client_repeat_next(p->repeat_state); break;
+    case spt_player_shuffle: p->shuffle_state = !p->shuffle_state; break;
+    case spt_player_volume:
+        p->has_volume = true;
+        p->volume = r->volume;
+        p->has_mute = false;
+        break;
+    case spt_player_toggle_mute:
+        if (!p->has_mute) p->mute_state = p->has_volume ? p->volume : 0;
+        p->has_mute = !p->has_mute;
+        break;
+    case spt_player_next:
+    case spt_player_previous:
+    case spt_player_seek:
+    case spt_player_start_playback: break;
+    }
+}
+
+// A press under way to the session.
+struct client_press {
+    struct spt_changes *changes;
+    str name, words;
+};
+
+// Whether the next window may say it again, should this one end now.
+static void client_press_unheard(void *ctx, bool certain) {
+    const struct client_press *p = ctx;
+    spt_changes_words(p->changes, p->name, certain ? p->words : STR(""));
+    spt_drawn_changed(); // the save says so with the next turn
+}
+
+// Tells ix's own session how the music is to be, over the PCs' link, again every second for 30 s while no PC has it (an
+// update of ix, a PC that went off). Should this window end meanwhile, the next one says it: once more does no harm, but
+// for "next" and "previous", which it says only where it is certain that no session has heard them.
+STATUS static enum status client_steer(struct spt_client *c, str name, str words, struct error *err) {
+    struct client_press press = {.changes = &c->state->changes, .name = name, .words = words};
+    const struct spt_relay_unheard unheard = {.tell = client_press_unheard, .ctx = &press};
+    const bool steps = str_eq(words, STR("next")) || str_eq(words, STR("previous"));
+    if (!steps) client_press_unheard(&press, true);
+    enum spt_steered how = spt_steered_done;
+    if (spt_relay_steer(&c->relay, words, steps ? &unheard : nullptr, &how, err) != status_ok) return status_failed;
+    if (how == spt_steered_unheard) {
+        error_set(err, "no PC plays the music aloud");
+        return status_failed;
+    }
+    if (how == spt_steered_nothing && !str_eq(words, STR("pause"))) {
+        error_set(err, "no song is on");
+        return status_failed;
+    }
+    return status_ok;
+}
+
 STATUS enum status spt_client_handle_player(struct spt_client *c, const struct spt_player_request *r, bool *has,
                                             struct spt_playback_metadata *playback, struct error *err) {
     struct spt_web *w = &c->web;
-    str slot = {0};
     // a request that needs no playback
     if (r->kind == spt_player_start_playback) {
+        str slot = {0};
         if (r->shuffle.some && *has) playback->shuffle_state = r->shuffle.value;
         const str *device = *has ? client_device(playback, &slot) : nullptr;
         if (!r->start.some) {
@@ -359,62 +472,25 @@ STATUS enum status spt_client_handle_player(struct spt_client *c, const struct s
         error_set(err, "no playback found");
         return status_failed;
     }
-    const str *device = client_device(playback, &slot);
-    switch (r->kind) {
-    case spt_player_next: return spt_web_next(w, device, err);
-    case spt_player_previous: return spt_web_previous(w, device, err);
-    case spt_player_resume:
-        if (!playback->is_playing) {
-            if (spt_web_resume(w, device, err) != status_ok) return status_failed;
-            playback->is_playing = true;
-        }
-        return status_ok;
-    case spt_player_pause:
-        if (playback->is_playing) {
-            if (spt_web_pause(w, device, err) != status_ok) return status_failed;
-            playback->is_playing = false;
-        }
-        return status_ok;
-    case spt_player_resume_pause: {
-        enum status sent =
-            playback->is_playing ? spt_web_pause(w, device, err) : spt_web_resume(w, device, err);
-        if (sent != status_ok) return status_failed;
-        playback->is_playing = !playback->is_playing;
-        return status_ok;
+    // What a window shows as playing here is ix's own session's (client_follow), so it is told itself: Spotify's way round
+    // takes some 400 ms. The command line's playback, asked for without a window, may be a phone's.
+    if (c->relay.own && c->state != nullptr) {
+        const struct spt_client_request press = {.kind = spt_request_player, .player = {.some = true, .value = *r}};
+        struct buf words;
+        buf_init(&words, c->a);
+        client_player_words(r, playback, &words);
+        enum status st = status_ok;
+        if (words.len > 0) st = client_steer(c, spt_client_request_action(&press), buf_str(&words), err);
+        buf_drop(&words);
+        // a session of an older ix, on another PC
+        const bool unknown = st != status_ok && str_starts_with(error_text(err), STR(SPT_STEER_UNKNOWN));
+        if (unknown) st = client_player_web(w, r, playback, err);
+        if (st != status_ok) return status_failed;
+    } else if (client_player_web(w, r, playback, err) != status_ok) {
+        return status_failed;
     }
-    case spt_player_seek: return spt_web_seek(w, r->seek_ms, device, err);
-    case spt_player_repeat: {
-        enum spt_repeat_state next = playback->repeat_state == spt_repeat_off     ? spt_repeat_track
-                                     : playback->repeat_state == spt_repeat_track ? spt_repeat_context
-                                                                                  : spt_repeat_off;
-        if (spt_web_repeat(w, next, device, err) != status_ok) return status_failed;
-        playback->repeat_state = next;
-        return status_ok;
-    }
-    case spt_player_shuffle:
-        if (spt_web_shuffle(w, !playback->shuffle_state, device, err) != status_ok) return status_failed;
-        playback->shuffle_state = !playback->shuffle_state;
-        return status_ok;
-    case spt_player_volume:
-        if (spt_web_volume(w, r->volume, device, err) != status_ok) return status_failed;
-        playback->has_volume = true;
-        playback->volume = r->volume;
-        playback->has_mute = false;
-        return status_ok;
-    case spt_player_toggle_mute:
-        if (!playback->has_mute) {
-            if (spt_web_volume(w, 0, device, err) != status_ok) return status_failed;
-            playback->has_mute = true;
-            playback->mute_state = playback->has_volume ? playback->volume : 0;
-        } else {
-            if (spt_web_volume(w, (uint8_t)playback->mute_state, device, err) != status_ok) return status_failed;
-            playback->has_mute = false;
-        }
-        return status_ok;
-    case spt_player_start_playback: break;
-    }
-    error_set(err, "`StartPlayback` should be handled earlier");
-    return status_failed;
+    client_player_shown(r, playback);
+    return status_ok;
 }
 
 // A copy of a declared value, through its JSON.
@@ -481,7 +557,7 @@ STATUS static enum status client_player_do(struct spt_client *c, const struct sp
 
     // nothing of ours is loaded: play resumes the session's radio where it left off
     if ((r->kind == spt_player_resume || r->kind == spt_player_resume_pause) && !has) {
-        return spt_relay_resume(&c->relay, err);
+        return c->relay.own ? client_steer(c, STR("play"), STR("play"), err) : spt_relay_resume(&c->relay, err);
     }
     // nothing is loaded while the radio sits at its saved spot: play on the session's speaker, not on
     // whatever device Spotify has active
@@ -1503,6 +1579,7 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
     case spt_request_follow_session_playback:
         if (r->playback.some) result = client_follow(c, &r->playback.value, r->progress_ahead_ms, err);
         break;
+    case spt_request_steer: result = client_steer(c, spt_client_request_action(r), buf_str(&r->text), err); break;
     case spt_request_mute_pc: result = spt_relay_mute(&c->relay, buf_str(&r->uri), r->flag, err); break;
     case spt_request_refresh_library: {
         result = spt_relay_refresh(&c->relay, err);
@@ -1680,7 +1757,9 @@ STATUS enum status spt_client_start(struct spt_client *c, size_t workers, struct
 // The lane of what goes through in the order it was asked for, or the queue all other workers take from.
 static struct platform_queue *client_queue_of(const struct spt_client *c, enum spt_client_request_kind kind) {
     // a pause, never behind the pages all the workers wait for
-    if (kind == spt_request_player || kind == spt_request_mute_pc) return c->lanes[spt_lane_player].queue;
+    if (kind == spt_request_player || kind == spt_request_steer || kind == spt_request_mute_pc) {
+        return c->lanes[spt_lane_player].queue;
+    }
     if (kind == spt_request_add_playable_to_queue || kind == spt_request_add_album_to_queue) {
         return c->lanes[spt_lane_queue].queue;
     }
