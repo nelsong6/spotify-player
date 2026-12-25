@@ -296,8 +296,11 @@ static enum retry_try relay_own_try_once(void *context, uint32_t attempt, struct
                                             .stop = t->r->stop};
         relay_unheard_tell(t->unheard, false);
         if (authclient_link_ask(s->link, &call, err) != status_ok) {
-            // refused by a PC that no longer holds it, it did nothing; any other failure may have done it
-            const bool undone = str_find(error_text(err), STR(SPT_CAST_NOT_HERE)) < error_text(err).len;
+            // refused by a PC that no longer holds it, or whose ix has just started or is about to end (the link's own
+            // words), it did nothing; any other failure may have done it
+            const str says = error_text(err);
+            const bool undone = str_find(says, STR(SPT_CAST_NOT_HERE)) < says.len ||
+                                str_find(says, STR("ix doesn't answer " SPT_RELAY_KIND " now")) < says.len;
             if (undone || t->twice) {
                 result = relay_unreached(t, attempt, err);
             } else {
