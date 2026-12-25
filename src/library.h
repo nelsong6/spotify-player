@@ -69,6 +69,12 @@ void spt_user_data_unsave_track(struct spt_user_data *data, str uri);
 size_t spt_user_data_liked_by_artist(const struct spt_user_data *data, str artist_id,
                                      const struct spt_track ***out, struct allocator *a);
 
+// How the library's lists are sorted: as Spotify gives them, by name, or the newest first.
+enum spt_library_order : uint8_t { spt_library_as_given, spt_library_by_name, spt_library_by_recent };
+
+// Sorts the playlists, the albums and (by name) the artists; the spare memory comes from a.
+void spt_library_sort(struct spt_user_data *data, enum spt_library_order order, struct allocator *a);
+
 // playlist_folders::structurize: the playlists, as folder items by the folder tree, appended to
 // data's playlists; those in no folder follow at the root. Each playlist's contents move into the
 // items (the array itself stays the caller's).
@@ -174,6 +180,7 @@ DECL_RECORD(spt_browse_data, SPT_BROWSE_DATA_FIELDS);
 
 struct spt_app_data {
     struct spt_user_data user_data;
+    enum spt_library_order order; // the last one asked for, kept as a list is loaded again
     struct spt_memory_caches caches;
     struct spt_browse_data browse;
 };
