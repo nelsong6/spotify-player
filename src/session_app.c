@@ -866,6 +866,8 @@ static void app_shown_make(struct app_run *r, struct app_shown *k) {
         }
         out.queue.some = k->queue.len > 0;
         out.queue.value = k->queue; // borrowed: out is only written
+    } else {
+        k->queue_again_ms = 0; // nothing to ask it for: the thread waits for a change again
     }
     struct buf json;
     buf_init(&json, a);
