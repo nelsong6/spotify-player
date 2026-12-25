@@ -34,40 +34,31 @@ void spt_not_yet_event(struct spt_not_yet *n, const struct librespot_player_even
         return;
     }
     platform_mutex_lock(&n->lock);
-    if (e->kind == librespot_player_end_of_track && n->radio.plays) {
-        n->radio.over_ms = now_ms;
+    if (e->kind == librespot_player_end_of_track && n->song.plays) {
+        n->song.over_ms = now_ms;
     } else if (quiet) {
-        song_rests(&n->radio, now_ms);
+        song_rests(&n->song, now_ms);
     } else {
-        song_plays(&n->radio, e->play_request_id, now_ms);
+        song_plays(&n->song, e->play_request_id, now_ms);
     }
     platform_mutex_unlock(&n->lock);
 }
 
-void spt_not_yet_along_loads(struct spt_not_yet *n, bool plays, uint64_t now_ms) {
+void spt_not_yet_heard(struct spt_not_yet *n, bool another, bool plays, uint64_t now_ms) {
     platform_mutex_lock(&n->lock);
-    song_rests(&n->along, now_ms);
-    n->along.id++;
-    if (plays) {
-        song_plays(&n->along, n->along.id, now_ms);
+    if (another || !plays) {
+        song_rests(&n->song, now_ms);
     }
-    platform_mutex_unlock(&n->lock);
-}
-
-void spt_not_yet_along(struct spt_not_yet *n, bool plays, uint64_t now_ms) {
-    platform_mutex_lock(&n->lock);
+    n->song.id += another ? 1U : 0U;
     if (plays) {
-        song_plays(&n->along, n->along.id, now_ms);
-    } else {
-        song_rests(&n->along, now_ms);
+        song_plays(&n->song, n->song.id, now_ms);
     }
     platform_mutex_unlock(&n->lock);
 }
 
 void spt_not_yet_over(struct spt_not_yet *n, uint64_t now_ms) {
     platform_mutex_lock(&n->lock);
-    song_rests(&n->radio, now_ms);
-    song_rests(&n->along, now_ms);
+    song_rests(&n->song, now_ms);
     platform_mutex_unlock(&n->lock);
 }
 
@@ -77,7 +68,7 @@ static bool song_may_end(const struct spt_not_yet_song *s, uint64_t asked_ms) {
 
 bool spt_not_yet_may_end(struct spt_not_yet *n, uint64_t asked_ms) {
     platform_mutex_lock(&n->lock);
-    const bool may = song_may_end(&n->radio, asked_ms) && song_may_end(&n->along, asked_ms);
+    const bool may = song_may_end(&n->song, asked_ms);
     platform_mutex_unlock(&n->lock);
     return may;
 }
@@ -105,9 +96,7 @@ static bool song_is_taken(struct spt_not_yet_song *s, uint64_t now_ms, uint64_t 
 uint64_t spt_not_yet_tell(struct spt_not_yet *n, uint64_t now_ms) {
     uint64_t next = retry_no_limit;
     platform_mutex_lock(&n->lock);
-    const bool radio = song_is_taken(&n->radio, now_ms, &next);
-    const bool along = song_is_taken(&n->along, now_ms, &next);
-    const bool taken = radio || along;
+    const bool taken = song_is_taken(&n->song, now_ms, &next);
     const bool turned = taken != n->said;
     n->said = taken;
     platform_mutex_unlock(&n->lock);
