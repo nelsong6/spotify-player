@@ -44,6 +44,10 @@ struct spt_last_place {
 };
 bool spt_last_session_edit_place(struct spt_rec_last_session *s, bool found, const struct spt_last_place *place);
 
+// Whether a song is where it was left. One loaded to stay paused stands at its packet's start, a blink before: that is no
+// new place, or with each release of ix it would be a little nearer to the song's start.
+bool spt_last_place_stands(enum spt_rec_session_state state, int64_t progress_ms, const struct spt_last_place *place);
+
 // Whether a place pc tells isn't the session's any more: the job is holder's. A PC that slept as it played wakes with its
 // session still there, and tells where it stopped before it hears that another plays on. holder is "" while no PC has it,
 // and its own while the one that hands it over stops.
@@ -76,6 +80,11 @@ void spt_last_session_describe(const struct spt_rec_last_session *s, str track_u
 // False: nothing to resume (no context and no tracks).
 bool spt_last_session_resume(const struct spt_rec_last_session *s, struct librespot_load_request *out,
                              bool *then_next);
+// What the player had beside the record, into that load (its strings on's), when it is of the same playback: the queue,
+// shuffle and repeat. The player's song goes before a record whose own had played out: it is told as the song changes,
+// the record once the new one plays. A record of yet another song is newer than what was kept.
+void spt_last_session_plays_on(const struct spt_rec_last_session *s, const struct spt_rec_kept_playback *on,
+                               struct librespot_load_request *load, bool *then_next);
 
 // --- The radio page and the continue mode, as a PC sets them and shows them (state/session.rs's record_radio and
 // cycle_continue_mode)
