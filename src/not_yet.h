@@ -3,9 +3,14 @@
 // backend's job says "not yet" to being given to another PC (ix/house's may_end), and the session's World says that a
 // restart would take a song (language's lang_world_busy: status.json's busy), so a release and ix's own move wait.
 //
-// Both only wait while they look, and one song follows another at once: so for SPT_NOT_YET_BETWEEN_MS from a song's start
-// nothing is said, which is when a release takes over. A song longer than HOUSE_JOB_NOT_YET_MS may be stopped after that,
-// and plays on where it was: a release gives up waiting after ten minutes.
+// Both only wait while they look, and one song follows another at once: so for SPT_NOT_YET_BETWEEN_MS from a song's
+// start nothing is said, which is when a release takes over. Not in its first SPT_NOT_YET_HEARD_MS, as what the PCs
+// hear is so far behind (SPT_CAST_BUFFER_MS, less the tenth of a second a stop takes): the end of the song before
+// would be cut off. And a song's end alone isn't such a moment for as long, unless none follows: the PC or release
+// that takes over is to begin with the next one, not to load the one that is over. A song longer than
+// HOUSE_JOB_NOT_YET_MS may be stopped after that, and plays on where it was: a release gives up waiting after ten
+// minutes. The first half second holds for a release alone: a move to another PC may still cut what is unheard of
+// the song before.
 //
 // Every time is on platform_timer_ms(), or a test's own clock.
 #ifndef SPT_NOT_YET_H
@@ -18,6 +23,7 @@
 
 // genesis looks at status.json twice a second.
 #define SPT_NOT_YET_BETWEEN_MS 3000U
+#define SPT_NOT_YET_HEARD_MS 500U
 
 // What one player plays.
 struct spt_not_yet_song {
@@ -25,6 +31,7 @@ struct spt_not_yet_song {
     uint64_t id;         // of the song it plays, or played last
     uint64_t since_ms;   // since when it plays without a pause
     uint64_t changed_ms; // when it last paused, or a song ended or began; 0: never
+    uint64_t over_ms;    // when the one it plays played out, while the next may follow; 0: it hasn't
 };
 
 struct spt_not_yet {

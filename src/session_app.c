@@ -415,12 +415,10 @@ static void app_events_run(void *arg) {
             spt_along_stopped(&r->along);
         }
         platform_mutex_unlock(&app->lock);
-        spt_not_yet_event(&app->not_yet, &e, platform_timer_ms());
         if (along) {
             librespot_player_stop(r->along_player);
             spt_not_yet_along(&app->not_yet, false, platform_timer_ms());
         }
-        app_moved(app);
         spt_play_report_handle(&r->report, &e, describe.context_uri);
         spt_history_handle(&r->history, &e, &describe);
         struct spt_last_place place;
@@ -445,6 +443,9 @@ static void app_events_run(void *arg) {
                 spt_log(spt_log_warn, "The last session's place wasn't recorded: %s", error_text(&err).ptr);
             }
         }
+        // once its place is recorded: a release or a PC that takes over at this begins there
+        spt_not_yet_event(&app->not_yet, &e, platform_timer_ms());
+        app_moved(app);
         bool quiet = false;
         if (spt_session_quiet_of(&e, &quiet)) {
             platform_mutex_lock(&app->lock);
@@ -992,6 +993,12 @@ STATUS static enum status app_resume(struct spt_session_app *app, struct app_run
             r->place.state = saved.state;
             platform_mutex_unlock(&app->lock);
         }
+        // A song from its start is fetched while Spirc connects still: its load takes it over, however far it is.
+        struct librespot_spotify_uri song;
+        if (load.start_playing && load.seek_to == 0 && !then_next && saved.has_current_uri &&
+            librespot_spotify_uri_read(saved.current_uri, &song, &why) == status_ok) {
+            librespot_player_preload(r->player, &song);
+        }
         st = librespot_spirc_command(
             r->spirc, &(struct librespot_spirc_order){.kind = librespot_spirc_load, .value = play, .load = &load}, err);
         if (st == status_ok && then_next) {
@@ -1044,6 +1051,17 @@ STATUS static enum status app_brought(struct app_run *r, struct error *err) {
     return status_failed;
 }
 
+// The client token, which needs nothing of the sign-in, asked for beside it: r's http keeps it. One that isn't got is
+// asked for again after it, which says why.
+static void app_token_run(void *arg) {
+    struct app_run *r = arg;
+    struct buf token;
+    buf_init(&token, r->app->a);
+    struct error ignored;
+    (void)!librespot_client_token(r->http, &token, &ignored);
+    buf_drop(&token);
+}
+
 // lib.rs's start_app, session half, and new_connection: signed in, and playing as the Connect device. A stop meanwhile
 // cuts it short.
 STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t turn, struct app_run **out,
@@ -1094,6 +1112,12 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
         if (result == status_ok) {
             result = app_brought(r, err);
         }
+        struct platform_thread *token_thread = nullptr;
+        struct error unstarted; // then it is asked for after the sign-in alone
+        if (result == status_ok &&
+            platform_thread_start(app_token_run, r, 0, "spt session token", &token_thread, &unstarted) != status_ok) {
+            token_thread = nullptr;
+        }
         // the access points apresolve gives, in its order, as connect_with_retry tries them
         struct buf hosts[3];
         struct librespot_access_point points[3] = {};
@@ -1120,6 +1144,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
         for (size_t i = 0; i < 3; i++) {
             buf_drop(&hosts[i]);
         }
+        if (token_thread != nullptr) platform_thread_join(token_thread);
     }
     if (result == status_ok) {
         result = app_wanted(app, turn, err);
@@ -1244,6 +1269,7 @@ static void app_run_stop(struct app_run *r) {
     struct spt_last_place at = spt_last_place_later(&r->place, platform_timer_ms() - r->place_ms);
     buf_put(&uri, at.current_uri);
     at.current_uri = buf_str(&uri);
+    if (at.progress_ms < (int64_t)SPT_NOT_YET_BETWEEN_MS) at.progress_ms = 0; // it has just begun: it begins anew
     const bool along = r->along.active;
     spt_along_stopped(&r->along);
     platform_mutex_unlock(&app->lock);
