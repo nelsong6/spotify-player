@@ -28,17 +28,6 @@
 // How long to wait between attempts to open an output that failed to open.
 #define SPT_CAST_REOPEN_MS ((uint64_t)2000)
 
-// Whether this PC's output is silent (cast/mod.rs's Mute).
-struct spt_cast_mute {
-    // Muted here, as the cast server records it.
-    atomic_bool muted;
-    // The session follows something playing elsewhere, which stays silent here unless asked for.
-    atomic_bool following;
-    atomic_bool play_followed;
-};
-
-bool spt_cast_mute_silent(struct spt_cast_mute *m);
-
 // --- Devices --------------------------------------------------------------------------------------------
 //
 // The outputs as the OS has them (cast_os.c), or a test's.
@@ -176,7 +165,7 @@ struct spt_cast_outputs {
     struct spt_cast_devices devices;
     struct spt_cast_feed *feed;
     struct spt_cast_clock *clock;
-    struct spt_cast_mute *mute;
+    const atomic_bool *muted; // whether this PC's output is silent, as the cast server records it
     // Its own clock, in microseconds (spt_cast_now_us), for the server's time now.
     int64_t (*now_us)(void);
     // Gets what the default output plays, at most 64 waiting; nullptr for none.
