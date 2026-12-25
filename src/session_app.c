@@ -162,6 +162,13 @@ static_assert(APP_STOP_MS < APP_END_MS && APP_END_MS < HOUSE_BACKEND_JOB_END_MS)
 // A session that didn't start, or whose connection ended, is tried again after a second, doubling to a minute; one that
 // lasted long enough starts that afresh.
 enum : uint64_t { APP_AGAIN_FIRST_MS = 1000, APP_AGAIN_MAX_MS = 60000, APP_LASTED_MS = 300000 };
+// Not so where Spotify itself has said no to the sign-in this often: then each time is this long after the last, as an
+// account whose sign-in is refused every minute for days may be locked for it. librespot's words for such a no, and for the
+// one that is an access point's alone.
+enum : uint64_t { APP_REFUSED_AGAIN_MS = 600000 };
+#define APP_REFUSALS 10U
+#define APP_REFUSED "Login failed with reason:"
+#define APP_REFUSED_HERE "Login failed with reason: Try another access point"
 
 enum app_msg_kind : uint8_t {
     app_msg_start,
@@ -285,6 +292,7 @@ struct spt_session_app {
     struct app_run *web;
     size_t web_calls;
     struct retry_ready *web_idle;
+    uint32_t refusals; // how often Spotify refused the sign-in since it last took it
     struct retry_stop *life; // stopped as ix ends
     // What the PCs reach over their link: the cast (cast_serve.h), the shared screen (screen_serve.h) and the relay. Every
     // request, the session's own and the PCs', goes through the one budget, which outlasts a run.
@@ -751,8 +759,14 @@ static void app_library_take(struct spt_session_app *app, int64_t name) {
         spt_log(spt_log_info, "The session goes on with %zu of the library's answers", count);
     }
     buf_drop(&text);
-    // they serve once: what this session changes isn't in them, should it crash
-    if (there && platform_file_remove(path, &err) != status_ok) {
+}
+
+// They serve once: what this session changes isn't in them, should it crash. Not before it has started: a start that failed,
+// or that a release cut short, leaves them to the next.
+static void app_library_taken(const struct spt_session_app *app) {
+    const str path = buf_str(&app->library_file);
+    struct error err;
+    if (path.len > 0 && platform_file_exists(path) && platform_file_remove(path, &err) != status_ok) {
         spt_log(spt_log_warn, "The library's answers stay in their file: %s", error_text(&err).ptr);
     }
 }
@@ -1749,7 +1763,13 @@ static void app_start(struct spt_session_app *app, uint64_t turn) {
     if (wanted && st != status_ok) {
         spt_log(spt_log_error, "The session didn't start, and is tried again: %s", error_text(&err).ptr);
     }
+    platform_mutex_lock(&app->lock);
+    if (st == status_ok) app->refusals = 0;
+    else if (wanted && str_starts_with(error_text(&err), STR(APP_REFUSED)) &&
+             !str_starts_with(error_text(&err), STR(APP_REFUSED_HERE))) app->refusals++;
+    platform_mutex_unlock(&app->lock);
     if (app->run != nullptr) {
+        app_library_taken(app);
         app_serve(app, app->run);
         app_shown_changed(app->run);
     }
@@ -1955,6 +1975,10 @@ void spt_session_app_run(void *ctx, struct retry_stop *stop) {
             }
         }
         retry_pace_failed(&pace);
+        platform_mutex_lock(&app->lock);
+        const bool refused = app->refusals >= APP_REFUSALS;
+        platform_mutex_unlock(&app->lock);
+        if (refused) retry_pace_after(&pace, APP_REFUSED_AGAIN_MS);
         (void)retry_ready_wait_until(app->told, STR("the music session's next try"), pace.at_ms, stop, app_over, app,
                                      &ended);
     }
