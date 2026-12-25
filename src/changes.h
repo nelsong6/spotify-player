@@ -40,6 +40,9 @@ void spt_changes_text(struct spt_changes *c, struct buf *undone, struct buf *aga
 
 // What the words tell the session, as the screen names it.
 str spt_changes_named(str words);
+// Whether the session may be told the words once more though it may have heard them already: they say how the music is to be.
+// A step ("next") would be a second one, and a song begun would begin anew.
+bool spt_changes_twice(str words);
 // The next line of again, taken off its front; false: there is none, or it isn't one of these.
 bool spt_changes_next(str *again, int64_t *at_ms, str *words);
 

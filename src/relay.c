@@ -6,6 +6,7 @@
 
 #include "base/codec.h"
 #include "cast_serve.h"
+#include "changes.h"
 #include "library.h"
 #include "netclient.h"
 #include "relay_serve.h"
@@ -493,9 +494,8 @@ STATUS enum status spt_relay_steer(struct spt_relay *r, str what, const struct s
     buf_init(&path, r->a);
     buf_format(&path, "/spt/steer/%.*s", (int)what.len, what.ptr);
     struct spt_relay_answer answer;
-    // the rest say how the music is to be, so once more changes nothing
-    const bool steps = str_eq(what, STR("next")) || str_eq(what, STR("previous"));
-    enum status st = relay_own_send(r, STR("POST"), buf_str(&path), nullptr, !steps, unheard, &answer, err);
+    enum status st =
+        relay_own_send(r, STR("POST"), buf_str(&path), nullptr, spt_changes_twice(what), unheard, &answer, err);
     if (st == status_ok && relay_answered(&answer, err) != status_ok) {
         spt_relay_answer_drop(&answer);
         st = status_failed;

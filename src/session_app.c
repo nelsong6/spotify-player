@@ -1376,6 +1376,78 @@ static size_t app_steer_value(str what, struct librespot_spirc_order orders[2]) 
     return 0;
 }
 
+// What a PC starts, loaded into Spirc as Spotify's own word to play it would be, but shuffle and repeat stay as they stand. With
+// nobody to hear it, it waits at its start.
+STATUS static enum status app_start_load(struct app_run *r, const struct spt_last_start *start, str song, bool unheard,
+                                         struct error *err) {
+    struct librespot_load_request load = {.is_tracks = start->is_tracks,
+                                          .context_uri = start->context_uri,
+                                          .tracks = start->uris,
+                                          .track_count = start->uri_count,
+                                          .start_playing = !unheard,
+                                          .context_options = librespot_load_options_options};
+    platform_mutex_lock(&r->app->lock);
+    load.shuffle = r->shown.shuffle;
+    load.repeat = r->shown.repeat_context;
+    load.repeat_track = r->shown.repeat_track;
+    r->loads = true;
+    platform_mutex_unlock(&r->app->lock);
+    if (song.len > 0) {
+        load.playing_track = (struct librespot_playing_track){.by = librespot_playing_track_uri, .text = song};
+    } else if (load.shuffle) { // its first, or it would begin with any
+        load.playing_track = (struct librespot_playing_track){.by = librespot_playing_track_index};
+    }
+    // The song it begins with is fetched while Spirc looks the list up still, as app_resume has it.
+    const str first = song.len == 0 && start->is_tracks ? start->uris[0] : song;
+    struct librespot_spotify_uri id;
+    struct error why;
+    if (!unheard && first.len > 0 && librespot_spotify_uri_read(first, &id, &why) == status_ok) {
+        librespot_player_preload(r->player, &id);
+    }
+    const struct librespot_spirc_order order = {.kind = librespot_spirc_load, .value = true, .load = &load};
+    return librespot_spirc_command(r->spirc, &order, err);
+}
+
+// A PC starts a playback, told as Spotify's Web API is (PUT me/player/play): a context or songs, and the one to begin with.
+// It is loaded here where load says so, else Spotify has the session play it; the last session is that one from here on. One
+// that names neither resumes, and starts none.
+STATUS static enum status app_start_of(struct app_run *r, str json, bool load, bool unheard, struct error *err) {
+    struct alloc_arena arena;
+    alloc_arena_init(&arena, r->app->a);
+    struct decl_json_doc doc;
+    if (decl_json_parse(json, &doc, &arena.allocator, err) != status_ok) {
+        alloc_arena_finish(&arena);
+        return status_failed;
+    }
+    struct strs uris;
+    strs_init(&uris, &arena.allocator);
+    struct spt_last_start start = {0};
+    const struct decl_json root = decl_json_root(&doc);
+    struct decl_json_items it = decl_json_items(decl_json_get(root, STR("uris")));
+    str key, uri, song = STR("");
+    struct decl_json item;
+    while (decl_json_next(&it, &key, &item)) {
+        if (decl_json_str_of(item, &uri)) strs_push(&uris, uri);
+    }
+    start.is_tracks = uris.len > 0;
+    start.uris = uris.items;
+    start.uri_count = uris.len;
+    (void)decl_json_str_of(decl_json_get(decl_json_get(root, STR("offset")), STR("uri")), &song);
+    enum status st = status_ok;
+    if (start.is_tracks || decl_json_str_of(decl_json_get(root, STR("context_uri")), &start.context_uri)) {
+        if (load) st = app_start_load(r, &start, song, unheard, err);
+        struct error why;
+        if (st == status_ok && spt_last_session_record_start(&start, r->asks, &why) != status_ok) {
+            spt_log(spt_log_warn, "The playback a PC started wasn't kept: %s", error_text(&why).ptr);
+        }
+        app_shown_changed(r);
+    }
+    strs_drop(&uris);
+    decl_json_doc_drop(&doc);
+    alloc_arena_finish(&arena);
+    return st;
+}
+
 // spt_steer: the session's own player told, whatever Spotify plays elsewhere. A song is on it only while Spotify counts
 // it as the active player: once another took over, or nothing played for long, it has none, and play loads the last one.
 // The one that loads as the session has just started counts as well, but for play: a pause then is no less a pause.
@@ -1386,6 +1458,11 @@ STATUS static enum status app_steer(struct spt_session_app *app, struct app_run 
     const bool on = r->shown.track_uri.len > 0, loads = r->loads, playing = r->shown.is_playing;
     const bool unheard = spt_session_unheard(true, app->heard_known, app->heard.len);
     platform_mutex_unlock(&app->lock);
+    const str starts = STR(SPT_STEER_START);
+    if (str_starts_with(ask->what, starts)) {
+        if (unheard) ask->how = spt_steered_unheard;
+        return app_start_of(r, str_slice(ask->what, starts.len, ask->what.len - starts.len), true, unheard, ask->err);
+    }
     struct librespot_spirc_order orders[2] = {};
     size_t count = 1;
     bool can = on || loads;
@@ -2066,41 +2143,6 @@ static bool app_relay_live(void *ctx) {
     return spt_cast_server_is_live(app->cast);
 }
 
-// A PC started a playback (PUT me/player/play with a context or tracks): the last session is that one from here on,
-// as state/session.rs's record_start wrote it for every slot. A play without either resumes, and starts none.
-static void app_started(const struct app_run *r, str json) {
-    struct alloc_arena arena;
-    alloc_arena_init(&arena, r->app->a);
-    struct decl_json_doc doc;
-    struct error err;
-    if (decl_json_parse(json, &doc, &arena.allocator, &err) != status_ok) {
-        spt_log(spt_log_warn, "The playback a PC started doesn't read, so it isn't kept: %s", error_text(&err).ptr);
-        alloc_arena_finish(&arena);
-        return;
-    }
-    struct strs uris;
-    strs_init(&uris, &arena.allocator);
-    struct spt_last_start start = {0};
-    const struct decl_json root = decl_json_root(&doc);
-    struct decl_json_items it = decl_json_items(decl_json_get(root, STR("uris")));
-    str key, uri;
-    struct decl_json item;
-    while (decl_json_next(&it, &key, &item)) {
-        if (decl_json_str_of(item, &uri)) strs_push(&uris, uri);
-    }
-    start.is_tracks = uris.len > 0;
-    start.uris = uris.items;
-    start.uri_count = uris.len;
-    if (start.is_tracks || decl_json_str_of(decl_json_get(root, STR("context_uri")), &start.context_uri)) {
-        if (spt_last_session_record_start(&start, r->asks, &err) != status_ok) {
-            spt_log(spt_log_warn, "The playback a PC started wasn't kept: %s", error_text(&err).ptr);
-        }
-    }
-    strs_drop(&uris);
-    decl_json_doc_drop(&doc);
-    alloc_arena_finish(&arena);
-}
-
 // The run the PCs' requests go on, held until app_web_done: nullptr, saying so, when the session isn't here. Several
 // go on it at once, and it isn't freed while one does (app_run_free).
 static struct app_run *app_web_run(struct spt_session_app *app, struct error *err) {
@@ -2132,8 +2174,10 @@ STATUS static enum status app_relay_web(void *ctx, str method, str endpoint, con
         spt_web_session_call(&web, method, endpoint, body, json != nullptr ? *json : STR(""), out, refusal, err);
     if (st == status_ok && json != nullptr && str_eq(method, STR("PUT")) &&
         str_starts_with(endpoint, STR("me/player/play"))) {
-        app_started(r, *json);
-        app_shown_changed(r);
+        struct error why;
+        if (app_start_of(r, *json, false, false, &why) != status_ok) {
+            spt_log(spt_log_warn, "The playback a PC started doesn't read, so it isn't kept: %s", error_text(&why).ptr);
+        }
     }
     app_web_done(app);
     return st;

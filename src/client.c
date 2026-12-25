@@ -429,15 +429,15 @@ static void client_press_unheard(void *ctx, bool certain) {
 }
 
 // Tells ix's own session how the music is to be, over the PCs' link, again every second for 30 s while no PC has it (an
-// update of ix, a PC that went off). Should this window end meanwhile, the next one says it: once more does no harm, but
-// for "next" and "previous", which it says only where it is certain that no session has heard them.
+// update of ix, a PC that went off). Should this window end meanwhile, the next one says it, but what isn't to be said twice
+// only where it is certain that no session has heard it.
 STATUS static enum status client_steer(struct spt_client *c, str name, str words, struct error *err) {
     struct client_press press = {.changes = &c->state->changes, .name = name, .words = words};
     const struct spt_relay_unheard unheard = {.tell = client_press_unheard, .ctx = &press};
-    const bool steps = str_eq(words, STR("next")) || str_eq(words, STR("previous"));
-    if (!steps) client_press_unheard(&press, true);
+    const bool once = !spt_changes_twice(words);
+    if (!once) client_press_unheard(&press, true);
     enum spt_steered how = spt_steered_done;
-    if (spt_relay_steer(&c->relay, words, steps ? &unheard : nullptr, &how, err) != status_ok) return status_failed;
+    if (spt_relay_steer(&c->relay, words, once ? &unheard : nullptr, &how, err) != status_ok) return status_failed;
     if (how == spt_steered_unheard) {
         error_set(err, "no PC plays the music aloud");
         return status_failed;
@@ -449,21 +449,77 @@ STATUS static enum status client_steer(struct spt_client *c, str name, str words
     return status_ok;
 }
 
+// Whether the session is one of an older ix, on another PC, that doesn't know what it was told.
+static bool client_unknown(enum status st, const struct error *err) {
+    return st != status_ok && str_starts_with(error_text(err), STR(SPT_STEER_UNKNOWN));
+}
+
+// The device to start a playback on when nothing is loaded: the session's player, by the config's
+// device name.
+STATUS static enum status client_session_device(struct spt_client *c, struct buf *id, struct error *err) {
+    bool found = false;
+    if (spt_web_find_device(&c->web, client_configs(c)->app.device_name, id, &found, err) != status_ok) {
+        return status_failed;
+    }
+    if (!found) {
+        error_set(err, "no Spotify device to play on");
+        return status_failed;
+    }
+    return status_ok;
+}
+
+// Starts a playback the way round Spotify's Web API, which tells the device: the one that plays (playback; nullptr: nothing
+// is loaded). Where a window asks and nothing is loaded, as while the radio sits at its saved spot, it is the session's
+// speaker, not whatever device Spotify has active.
+STATUS static enum status client_start_web(struct spt_client *c, const struct spt_player_request *r,
+                                           const struct spt_playback_metadata *playback, struct error *err) {
+    struct buf found;
+    buf_init(&found, c->a);
+    str slot = {0};
+    const str *device = client_device(playback, &slot);
+    enum status st = status_ok;
+    if (playback == nullptr && c->state != nullptr) {
+        st = client_session_device(c, &found, err);
+        slot = buf_str(&found);
+        device = &slot;
+    }
+    if (st == status_ok) st = spt_web_start_playback(&c->web, &r->start.value, device, err);
+    // the player doesn't keep the shuffle a playback starts with, so it's set again
+    if (st == status_ok && playback != nullptr) {
+        st = spt_web_shuffle(&c->web, r->shuffle.some ? r->shuffle.value : playback->shuffle_state, device, err);
+    }
+    buf_drop(&found);
+    return st;
+}
+
+// Starts one on ix's own session, which loads it itself: the way round Spotify is two or three requests of the ten in 30 s.
+STATUS static enum status client_start_own(struct spt_client *c, const struct spt_player_request *r, struct error *err) {
+    struct buf words;
+    buf_init(&words, c->a);
+    buf_put(&words, STR(SPT_STEER_START));
+    enum status st = spt_web_start_body(&r->start.value, &words, err);
+    if (st == status_ok) st = client_steer(c, STR("play"), buf_str(&words), err);
+    buf_drop(&words);
+    if (st == status_ok && r->shuffle.some) { // else it stays as it is there, as repeat does
+        const str shuffle = r->shuffle.value ? STR("shuffle/on") : STR("shuffle/off");
+        st = client_steer(c, spt_changes_named(shuffle), shuffle, err);
+    }
+    return st;
+}
+
 STATUS enum status spt_client_handle_player(struct spt_client *c, const struct spt_player_request *r, bool *has,
                                             struct spt_playback_metadata *playback, struct error *err) {
     struct spt_web *w = &c->web;
     // a request that needs no playback
     if (r->kind == spt_player_start_playback) {
-        str slot = {0};
-        if (r->shuffle.some && *has) playback->shuffle_state = r->shuffle.value;
-        const str *device = *has ? client_device(playback, &slot) : nullptr;
         if (!r->start.some) {
             error_set(err, "`StartPlayback` without a playback to start");
             return status_failed;
         }
-        if (spt_web_start_playback(w, &r->start.value, device, err) != status_ok) return status_failed;
-        // the player doesn't keep the shuffle a playback starts with, so it's set again
-        if (*has && spt_web_shuffle(w, playback->shuffle_state, device, err) != status_ok) return status_failed;
+        const bool own = c->relay.own && c->state != nullptr;
+        enum status st = own ? client_start_own(c, r, err) : status_ok;
+        if (!own || client_unknown(st, err)) st = client_start_web(c, r, *has ? playback : nullptr, err);
+        if (st != status_ok) return status_failed;
         if (*has) spt_playback_metadata_drop(playback);
         *has = false;
         return status_ok;
@@ -482,9 +538,7 @@ STATUS enum status spt_client_handle_player(struct spt_client *c, const struct s
         enum status st = status_ok;
         if (words.len > 0) st = client_steer(c, spt_client_request_action(&press), buf_str(&words), err);
         buf_drop(&words);
-        // a session of an older ix, on another PC
-        const bool unknown = st != status_ok && str_starts_with(error_text(err), STR(SPT_STEER_UNKNOWN));
-        if (unknown) st = client_player_web(w, r, playback, err);
+        if (client_unknown(st, err)) st = client_player_web(w, r, playback, err);
         if (st != status_ok) return status_failed;
     } else if (client_player_web(w, r, playback, err) != status_ok) {
         return status_failed;
@@ -501,20 +555,6 @@ static void client_copy(const struct decl_type *type, const void *from, void *to
     struct error err;
     if (decl_json_read(type, buf_str(&json), to, a, &err) != status_ok) fault("a value didn't copy: %s", err.text);
     buf_drop(&json);
-}
-
-// The device to start a playback on when nothing is loaded: the session's player, by the config's
-// device name.
-STATUS static enum status client_session_device(struct spt_client *c, struct buf *id, struct error *err) {
-    bool found = false;
-    if (spt_web_find_device(&c->web, client_configs(c)->app.device_name, id, &found, err) != status_ok) {
-        return status_failed;
-    }
-    if (!found) {
-        error_set(err, "no Spotify device to play on");
-        return status_failed;
-    }
-    return status_ok;
 }
 
 // The radio page a playback about to start is of, copied, when it is the one made last here. Under the lock.
@@ -558,25 +598,6 @@ STATUS static enum status client_player_do(struct spt_client *c, const struct sp
     // nothing of ours is loaded: play resumes the session's radio where it left off
     if ((r->kind == spt_player_resume || r->kind == spt_player_resume_pause) && !has) {
         return c->relay.own ? client_steer(c, STR("play"), STR("play"), err) : spt_relay_resume(&c->relay, err);
-    }
-    // nothing is loaded while the radio sits at its saved spot: play on the session's speaker, not on
-    // whatever device Spotify has active
-    if (r->kind == spt_player_start_playback && !has) {
-        if (!r->start.some) {
-            error_set(err, "`StartPlayback` without a playback to start");
-            return status_failed;
-        }
-        struct buf device;
-        buf_init(&device, c->a);
-        enum status result = client_session_device(c, &device, err);
-        str id = buf_str(&device);
-        if (result == status_ok) result = spt_web_start_playback(&c->web, &r->start.value, &id, err);
-        buf_drop(&device);
-        if (result != status_ok) return result;
-        spt_state_lock(s);
-        spt_session_record_start(&s->session, &r->start.value);
-        spt_state_unlock(s);
-        return status_ok;
     }
     if (spt_client_handle_player(c, r, &has, &playback, err) != status_ok) {
         if (has) spt_playback_metadata_drop(&playback);

@@ -109,7 +109,8 @@ void spt_move_seed_track_to_front(struct spt_track_list *tracks, struct spt_trac
 // device_id is the device to act on, or nullptr for Spotify's active one.
 
 // Starts a playback: a context (not a tracks list, which Spotify can't play as one) or URIs, at its
-// offset.
+// offset. spt_web_start_body: what Spotify is told of it, as JSON.
+STATUS enum status spt_web_start_body(const struct spt_playback_start *p, struct buf *body, struct error *err);
 STATUS enum status spt_web_start_playback(struct spt_web *w, const struct spt_playback_start *p, const str *device_id,
                                           struct error *err);
 STATUS enum status spt_web_resume(struct spt_web *w, const str *device_id, struct error *err);

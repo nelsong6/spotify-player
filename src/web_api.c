@@ -861,12 +861,13 @@ STATUS static enum status web_player(struct spt_web *w, str method, struct buf *
     return result;
 }
 
-STATUS enum status spt_web_start_playback(struct spt_web *w, const struct spt_playback_start *p, const str *device_id,
-                                          struct error *err) {
-    struct buf body;
-    buf_init(&body, w->a);
+STATUS enum status spt_web_start_body(const struct spt_playback_start *p, struct buf *body, struct error *err) {
+    if (!p->is_uris && spt_context_id_kind(&p->context) == spt_context_tracks) {
+        error_set(err, "`StartPlayback` request for `tracks` context is not supported");
+        return status_failed;
+    }
     struct decl_json_writer j;
-    decl_json_writer_init(&j, &body, decl_json_compact);
+    decl_json_writer_init(&j, body, decl_json_compact);
     decl_json_object_begin(&j);
     if (p->is_uris) {
         decl_json_key(&j, STR("uris"));
@@ -874,13 +875,8 @@ STATUS enum status spt_web_start_playback(struct spt_web *w, const struct spt_pl
         for (size_t i = 0; i < p->uris.len; i++) decl_json_string(&j, buf_str(&p->uris.items[i]));
         decl_json_array_end(&j);
     } else {
-        if (spt_context_id_kind(&p->context) == spt_context_tracks) {
-            buf_drop(&body);
-            error_set(err, "`StartPlayback` request for `tracks` context is not supported");
-            return status_failed;
-        }
         struct buf uri;
-        buf_init(&uri, w->a);
+        buf_init(&uri, body->a);
         spt_context_id_uri(&uri, &p->context);
         decl_json_key(&j, STR("context_uri"));
         decl_json_string(&j, buf_str(&uri));
@@ -894,11 +890,21 @@ STATUS enum status spt_web_start_playback(struct spt_web *w, const struct spt_pl
         decl_json_object_end(&j);
     }
     decl_json_object_end(&j);
-    struct buf endpoint;
-    buf_init(&endpoint, w->a);
-    buf_put(&endpoint, STR("me/player/play"));
-    str json = buf_str(&body);
-    enum status result = web_player(w, STR("PUT"), &endpoint, device_id, &json, err);
+    return status_ok;
+}
+
+STATUS enum status spt_web_start_playback(struct spt_web *w, const struct spt_playback_start *p, const str *device_id,
+                                          struct error *err) {
+    struct buf body;
+    buf_init(&body, w->a);
+    enum status result = spt_web_start_body(p, &body, err);
+    if (result == status_ok) {
+        struct buf endpoint;
+        buf_init(&endpoint, w->a);
+        buf_put(&endpoint, STR("me/player/play"));
+        const str json = buf_str(&body);
+        result = web_player(w, STR("PUT"), &endpoint, device_id, &json, err);
+    }
     buf_drop(&body);
     return result;
 }
