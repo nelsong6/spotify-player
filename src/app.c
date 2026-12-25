@@ -185,8 +185,13 @@ void spt_app_screen(struct spt_app *app, struct platform_buf_list *out) {
     platform_mutex_unlock(&app->screen_lock);
 }
 
-// The console's mouse capture on or off, as the app takes the mouse or leaves it to the terminal.
-static void app_mouse(bool capture) {
+// The mouse capture on or off, as the app takes the mouse or leaves it to the terminal. In a native pane a drag
+// selects text either way.
+static void app_mouse(const struct spt_app *app, bool capture) {
+    if (app->pane != nullptr) {
+        tui_native_mouse_mode(app->pane, capture ? lang_mouse_mode_standard : lang_mouse_mode_none);
+        return;
+    }
     struct error err;
     enum status s = capture ? tui_term_enable_mouse_capture(&err) : tui_term_disable_mouse_capture(&err);
     if (s != status_ok) spt_log(spt_log_error, "Failed to change the mouse capture: %s", err.text);
@@ -260,9 +265,9 @@ STATUS static enum status app_loop(struct spt_app *app, struct tui_terminal *t, 
             spt_saving_write(&app->save, &app->state);
             return status_ok;
         }
-        if (console && mouse != app->mouse_captured) {
+        if ((console || app->pane != nullptr) && mouse != app->mouse_captured) {
             app->mouse_captured = mouse;
-            app_mouse(mouse);
+            app_mouse(app, mouse);
         }
         uint64_t now = platform_timer_ms();
         if (app->last_watch_ms == 0 || now - app->last_watch_ms >= APP_WATCH_MS) {
@@ -305,15 +310,14 @@ STATUS enum status spt_app_run(struct spt_app *app, struct error *err) {
         tui_restore();
         return status_failed;
     }
-    // a native pane has no console: its clicks come as messages, and there's no capture to change
     bool console = platform_tty_stdout_is_terminal();
     if (console) {
-        app_mouse(true);
+        app_mouse(app, true);
         app->mouse_captured = true;
     }
     if (tui_terminal_clear(&t, &why) != status_ok) spt_log(spt_log_error, "Failed to clear the terminal: %s", why.text);
     enum status s = app_loop(app, &t, console, app_from_terminal, err);
-    if (console && app->mouse_captured) app_mouse(false);
+    if (console && app->mouse_captured) app_mouse(app, false);
     tui_restore();
     tui_terminal_drop(&t);
     tui_escape_backend_drop(&backend);
@@ -337,11 +341,14 @@ STATUS enum status spt_app_run_in(struct spt_app *app, struct lang_world *w, str
                                       (struct tui_viewport){.kind = tui_viewport_fullscreen}, err);
     if (s == status_ok) {
         app->world = w;
+        app->pane = n;
+        app->mouse_captured = false; // a pane gives no click until it is asked for them
         if (tui_terminal_clear(&t, &why) != status_ok) {
             spt_log(spt_log_error, "Failed to clear the terminal: %s", why.text);
         }
         s = app_loop(app, &t, false, app_from_terminal, err);
         app->world = nullptr;
+        app->pane = nullptr;
         tui_terminal_drop(&t);
     }
     // hangs up, and the thread's events are the console's again
