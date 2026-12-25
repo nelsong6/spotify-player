@@ -2,6 +2,7 @@
 #include "changes.h"
 
 #include "platform/core.h"
+#include "relay.h"
 
 DECL_DESCRIBE(spt_change, SPT_CHANGE_FIELDS);
 DECL_DESCRIBE(spt_change_list, SPT_CHANGE_LIST_FIELDS);
@@ -79,6 +80,11 @@ str spt_changes_named(str words) {
     if (str_eq(word, STR("shuffle"))) return STR("change shuffle");
     if (str_eq(word, STR("volume"))) return STR("change the volume");
     return STR("play");
+}
+
+bool spt_changes_twice(str words) {
+    return !str_eq(words, STR("next")) && !str_eq(words, STR("previous")) &&
+           !str_starts_with(words, STR(SPT_STEER_START));
 }
 
 bool spt_changes_next(str *again, int64_t *at_ms, str *words) {
