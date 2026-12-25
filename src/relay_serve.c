@@ -92,6 +92,25 @@ static void relay_mute_pc(const struct spt_relay_hooks *h, const struct spt_rela
     decl_drop(&spt_relay_mute_body_decl, &mute);
 }
 
+str spt_relay_steered(enum spt_steered how) {
+    switch (how) {
+    case spt_steered_done: return STR("done");
+    case spt_steered_nothing: return STR("nothing");
+    case spt_steered_unheard: return STR("unheard");
+    }
+    return STR("");
+}
+
+static void relay_steer(const struct spt_relay_hooks *h, str what, struct relay_reply *reply) {
+    struct error why = {0};
+    enum spt_steered how = spt_steered_done;
+    if (h->steer(h->ctx, what, &how, &why) == status_ok) {
+        relay_says(reply, 200, "200 OK", spt_relay_steered(how));
+    } else {
+        relay_says(reply, 502, "502 Bad Gateway", error_text(&why));
+    }
+}
+
 typedef enum status relay_asks_fn(void *ctx, str what, struct buf *out, struct error *err);
 
 // One of the session's own asked: its answer, or 502 with why.
@@ -111,12 +130,15 @@ static void relay_own(const struct spt_relay_hooks *h, const struct spt_relay_as
     const str path = buf_str(&ask->path);
     const bool post = str_eq(buf_str(&ask->method), STR("POST"));
     const str lyrics = STR("/spt/lyrics/"), radio = STR("/spt/radio/"), image = STR("/spt/image?");
+    const str steer = STR("/spt/steer/");
     if (str_starts_with(path, lyrics)) {
         relay_answer_with(h, h->lyrics, str_slice(path, lyrics.len, path.len - lyrics.len), reply);
     } else if (str_starts_with(path, radio)) {
         relay_answer_with(h, h->radio, str_slice(path, radio.len, path.len - radio.len), reply);
     } else if (str_starts_with(path, image)) {
         relay_answer_with(h, h->image, str_slice(path, image.len, path.len - image.len), reply);
+    } else if (post && str_starts_with(path, steer)) {
+        relay_steer(h, str_slice(path, steer.len, path.len - steer.len), reply);
     } else if (post && str_eq(path, STR("/spt/refresh"))) {
         h->refresh(h->ctx);
         relay_says(reply, 200, "200 OK", STR(""));

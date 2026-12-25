@@ -109,6 +109,18 @@ static bool serve_gone_over(struct spt_cast_server *s) {
     return over;
 }
 
+void spt_cast_server_look(struct spt_cast_server *s) {
+    struct serve_heard heard;
+    platform_mutex_lock(&s->lock);
+    const bool over = serve_gone_over(s);
+    if (over) serve_heard_copy(s, &heard);
+    platform_mutex_unlock(&s->lock);
+    if (over) {
+        spt_log(spt_log_info, "A PC that listened didn't come back: it no longer counts");
+        serve_heard_tell(s, &heard);
+    }
+}
+
 static struct serve_pc *serve_pc_find(struct spt_cast_server *s, str name) {
     for (size_t i = 0; i < SPT_CAST_PCS_MAX; i++) {
         struct serve_pc *p = &s->pcs[i];
@@ -168,15 +180,8 @@ STATUS static enum status serve_sink_write(void *ctx, const int16_t *samples, si
         if (s->filled == chunk) serve_publish(s);
     }
     const int64_t ahead_us = s->stream_us - serve_now();
-    // looked at here, as it matters only while something plays
-    struct serve_heard heard;
-    const bool over = serve_gone_over(s);
-    if (over) serve_heard_copy(s, &heard);
     platform_mutex_unlock(&s->lock);
-    if (over) {
-        spt_log(spt_log_info, "A PC that listened didn't come back: it no longer counts");
-        serve_heard_tell(s, &heard);
-    }
+    spt_cast_server_look(s); // here, as it matters only while something plays
     if (ahead_us > SPT_CAST_CHUNK_MS * 1000) {
         // ahead of the clock by more than a chunk: wait until it isn't
         if (!retry_pause(s->stop, (uint64_t)((ahead_us / 1000) - SPT_CAST_CHUNK_MS))) {
