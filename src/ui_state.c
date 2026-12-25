@@ -1,6 +1,7 @@
 // What the screen shows (state/ui).
 #include "ui_state.h"
 #include "base/utf8.h"
+#include "utils.h"
 
 #include "yyjson.h"
 
@@ -621,6 +622,28 @@ str spt_playlist_popup_query(const struct spt_playlist_popup_action *a) {
     if (a->add_track.some) return buf_str(&a->add_track.value.search_query);
     if (a->add_episode.some) return buf_str(&a->add_episode.value.search_query);
     return buf_str(&a->browse.value.search_query);
+}
+
+size_t spt_playlist_popup_items(const struct spt_user_data *data, const struct spt_playlist_popup_action *action,
+                                const struct spt_playlist_folder_item ***out, struct allocator *a) {
+    size_t folder = spt_playlist_popup_folder(action);
+    struct buf lower, text;
+    buf_init(&lower, a);
+    buf_init(&text, a);
+    spt_lowercase(&lower, spt_playlist_popup_query(action));
+    const struct spt_playlist_folder_item **items =
+        data->playlists.len > 0 ? ALLOC(a, const struct spt_playlist_folder_item *, data->playlists.len) : nullptr;
+    size_t count = 0;
+    for (size_t i = 0; i < data->playlists.len; i++) {
+        const struct spt_playlist_folder_item *item = &data->playlists.items[i];
+        if (!spt_playlist_item_in_folder(item, folder)) continue;
+        if (!action->browse.some && !spt_playlist_item_modifiable(data, item)) continue;
+        buf_clear(&text);
+        spt_playlist_folder_item_display(&text, item);
+        if (spt_query_matches(buf_str(&lower), buf_str(&text))) items[count++] = item;
+    }
+    *out = items;
+    return count;
 }
 
 str spt_action_item_name(const struct spt_action_item *item) {
