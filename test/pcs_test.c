@@ -929,12 +929,12 @@ static bool song_holds(struct spt_not_yet *n, uint64_t at_ms) {
 static void test_song_waited_for(void) {
     struct spt_not_yet n;
     spt_not_yet_init(&n, nullptr);
-    spt_not_yet_along_loads(&n, true, 1000);
+    spt_not_yet_heard(&n, true, true, 1000);
     CHECK(song_holds(&n, 60'000));
-    spt_not_yet_along_loads(&n, true, 200'000); // the next song
+    spt_not_yet_heard(&n, true, true, 200'000); // the next song
     CHECK(!song_holds(&n, 201'000) && song_holds(&n, 204'000));
     // One that never ends nor pauses, looked at as often as the window does: let go of, and it stays so.
-    spt_not_yet_along(&n, true, 200'000 + HOUSE_JOB_NOT_YET_MS);
+    spt_not_yet_heard(&n, false, true, 200'000 + HOUSE_JOB_NOT_YET_MS);
     CHECK(!song_holds(&n, 200'000 + HOUSE_JOB_NOT_YET_MS) && !song_holds(&n, 200'000 + 10 * HOUSE_JOB_NOT_YET_MS));
     platform_mutex_finish(&n.lock);
 }

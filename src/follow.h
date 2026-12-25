@@ -1,11 +1,11 @@
 // Drive and follow (spotify-player 0.25.8's follow.rs, SES-1020's P12b). The session drives Spotify: the radio, its
 // place. When a PC asks (`F`), or when something else plays on the session's own speaker (a Jam), the session
 // follows: the PCs show what Spotify plays, and the radio stays where it was. Spotify pushes its Connect cluster to
-// the session's dealer, so following costs no requests. While following another device, a second player plays along
-// with it, so the PCs can play it aloud.
+// the session's dealer, so following costs no requests. The PCs only show it: a copy of its sound would never be in
+// step with the device (Nelson, 2026-10-27, kb spt-is-our-radio).
 //
-// The decisions are plain functions on struct spt_follow and struct spt_along; the session app (session_app.c) feeds
-// them the cluster's updates (librespot_cluster_read) and does what they say.
+// The decisions are plain functions on struct spt_follow; the session app (session_app.c) feeds them the cluster's
+// updates (librespot_cluster_read).
 #ifndef SPT_FOLLOW_H
 #define SPT_FOLLOW_H
 
@@ -64,35 +64,5 @@ void spt_follow_start(struct spt_follow *f);
 // so the radio's place moves on with it: *place (its uri the remote's) is what to record.
 bool spt_follow_handle(struct spt_follow *f, const struct librespot_cluster_view *v, str own_name,
                        const struct spt_rec_last_session *saved, int64_t now, struct spt_last_place *place);
-
-// --- Playing along (play_along)
-
-// What the player playing along was last set to.
-struct spt_along {
-    bool active;
-    struct buf track_uri;
-    int64_t position_ms, at_ms;
-    bool is_playing;
-};
-
-// What to do to the player playing along now.
-struct spt_along_do {
-    bool stop;
-    bool load; // track_uri from position_ms, playing or not
-    str track_uri;
-    bool seek; // to position_ms (drifted more than 3 s)
-    uint32_t position_ms;
-    bool play, pause;
-};
-
-void spt_along_init(struct spt_along *a, struct allocator *alloc);
-void spt_along_drop(struct spt_along *a);
-// One step of play_along at now, as the followed device stands (f): stopped when the session doesn't follow another
-// device, loaded at its song and place when it changed songs, else seeked when it drifted and played or paused as it
-// does. out's track_uri is a's.
-void spt_along_step(struct spt_along *a, const struct spt_follow *f, str own_name, int64_t now,
-                    struct spt_along_do *out);
-// radio_started: the radio's own player started, which stops playing along at once.
-void spt_along_stopped(struct spt_along *a);
 
 #endif

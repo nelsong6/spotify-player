@@ -25,7 +25,7 @@
 #define SPT_NOT_YET_BETWEEN_MS 3000U
 #define SPT_NOT_YET_HEARD_MS 500U
 
-// What one player plays.
+// What the session's own player plays, or what a PC hears of it.
 struct spt_not_yet_song {
     bool plays;
     uint64_t id;         // of the song it plays, or played last
@@ -36,17 +36,16 @@ struct spt_not_yet_song {
 
 struct spt_not_yet {
     struct platform_mutex lock;
-    struct spt_not_yet_song radio, along; // the session's own player, and the one playing along with a followed device
-    struct lang_world *world;             // who is told that a song plays; nullptr: nobody
-    bool said;                            // that one does
+    struct spt_not_yet_song song;
+    struct lang_world *world; // who is told that a song plays; nullptr: nobody
+    bool said;                // that one does
 };
 
 void spt_not_yet_init(struct spt_not_yet *n, struct lang_world *world);
 // An event of the session's own player.
 void spt_not_yet_event(struct spt_not_yet *n, const struct librespot_player_event *e, uint64_t now_ms);
-// The player playing along: a song loaded (another, whatever it was), playing or paused; played or paused in it.
-void spt_not_yet_along_loads(struct spt_not_yet *n, bool plays, uint64_t now_ms);
-void spt_not_yet_along(struct spt_not_yet *n, bool plays, uint64_t now_ms);
+// Of a PC that only hears the session: whether its song plays; another: than the one it was told of before.
+void spt_not_yet_heard(struct spt_not_yet *n, bool another, bool plays, uint64_t now_ms);
 // The session stopped: nothing plays.
 void spt_not_yet_over(struct spt_not_yet *n, uint64_t now_ms);
 // The job's answer, asked since asked_ms: nothing plays, or it paused or changed the song since.
