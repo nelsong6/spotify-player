@@ -295,11 +295,15 @@ static bool app_heard(struct spt_session_app *app, struct strs *copy, struct all
 
 static void app_pause(struct app_run *r, const char *why) {
     struct error err;
-    spt_log(spt_log_info, "%s; pausing", why);
-    if (librespot_spirc_command(r->spirc, &(struct librespot_spirc_order){.kind = librespot_spirc_pause}, &err) !=
-        status_ok) {
-        spt_log(spt_log_warn, "The session couldn't pause: %s", error_text(&err).ptr);
+    enum status st = status_ok;
+    platform_mutex_lock(&r->app->lock);
+    const bool ending = r->ending; // Spirc goes only once it is said, and a song may start just then
+    if (!ending) {
+        st = librespot_spirc_command(r->spirc, &(struct librespot_spirc_order){.kind = librespot_spirc_pause}, &err);
     }
+    platform_mutex_unlock(&r->app->lock);
+    if (!ending) spt_log(spt_log_info, "%s; pausing", why);
+    if (st != status_ok) spt_log(spt_log_warn, "The session couldn't pause: %s", error_text(&err).ptr);
 }
 
 // What the players do changed: the job's run looks at not_yet again.
@@ -586,14 +590,14 @@ static void app_run_free(struct app_run *r) {
     if (r->spirc != nullptr) {
         librespot_spirc_free(r->spirc);
     }
-    if (r->along_player != nullptr) {
-        librespot_player_free(r->along_player);
-    }
     if (r->player != nullptr) {
         librespot_player_free(r->player); // closes the events' queue: their thread ends
     }
     if (r->events_thread != nullptr) {
         platform_thread_join(r->events_thread);
+    }
+    if (r->along_player != nullptr) { // which the events' thread stops
+        librespot_player_free(r->along_player);
     }
     spt_history_stop(&r->history);
     if (r->events != nullptr) {
