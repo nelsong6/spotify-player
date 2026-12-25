@@ -684,7 +684,6 @@ STATUS static enum status client_new_playback(struct spt_client *c, struct error
 STATUS static enum status client_follow(struct spt_client *c, const struct spt_session_playback *pushed,
                                         int64_t progress_ahead_ms, struct error *err) {
     struct spt_state *s = c->state;
-    if (s->hooks.following != nullptr) s->hooks.following(s->hooks.ctx, pushed->following);
     struct spt_queue queue = {0};
     bool has_queue = false;
     if (pushed->queue.some && !str_eq(buf_str(&pushed->queue.value), STR("null"))) {
