@@ -107,6 +107,8 @@ STATUS enum status spt_relay_lyrics(struct spt_relay *r, str track_id, struct sp
 DECL_RECORD(spt_radio_ids, SPT_RADIO_IDS_FIELDS);
 // A radio's track ids, from its seed's URI.
 STATUS enum status spt_relay_radio(struct spt_relay *r, str seed_uri, struct spt_radio_ids *out, struct error *err);
+// The words that begin a playback: these, then what the Web API is told to play (spt_web_start_body).
+#define SPT_STEER_START "start/"
 // How the session's reason begins for words it doesn't know: it runs an older ix.
 #define SPT_STEER_UNKNOWN "the session can't be told "
 // Told whether it is certain that no session has heard what it is to be told: before each try that it may have been, after
