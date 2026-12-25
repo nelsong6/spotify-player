@@ -2119,12 +2119,35 @@ static void app_web_done(struct spt_session_app *app) {
     retry_ready_tell(app->web_idle);
 }
 
+// A song's details as a PC asks for them of the Web API ("tracks/<id>?..."), from the player's own metadata: a radio begun on
+// a PC asks for those of its fifty songs, which the budget would let out over two minutes. False: it isn't such a request, or
+// they didn't come.
+static bool app_relay_song(const struct app_run *r, str method, str endpoint, struct buf *out) {
+    const str tracks = STR("tracks/");
+    if (!str_eq(method, STR("GET")) || !str_starts_with(endpoint, tracks)) return false;
+    const str asked = str_slice(endpoint, tracks.len, endpoint.len - tracks.len);
+    struct buf uri;
+    buf_init(&uri, r->app->a);
+    spt_id_uri(&uri, spt_id_track, str_slice(asked, 0, str_find(asked, STR("?"))));
+    struct librespot_spotify_uri song;
+    struct error err;
+    const bool came = librespot_spotify_uri_read(buf_str(&uri), &song, &err) == status_ok &&
+                      librespot_track_web_json(r->http, &song, out, &err) == status_ok;
+    if (!came) spt_log(spt_log_warn, "%.*s's details come from the Web API: %s", (int)uri.len, uri.ptr, err.text);
+    buf_drop(&uri);
+    return came;
+}
+
 // A PC's Web API request, on the session's token.
 STATUS static enum status app_relay_web(void *ctx, str method, str endpoint, const str *json, struct buf *out,
                                         struct librespot_web_refusal *refusal, struct error *err) {
     struct spt_session_app *app = ctx;
     struct app_run *r = app_web_run(app, err);
     if (r == nullptr) return status_failed;
+    if (app_relay_song(r, method, endpoint, out)) {
+        app_web_done(app);
+        return status_ok;
+    }
     // one without a body that isn't a GET still has one, empty: Spotify wants its length
     const bool body = json != nullptr || !str_eq(method, STR("GET"));
     const struct spt_web_session web = app_web(r);
