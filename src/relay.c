@@ -8,6 +8,8 @@
 #include "cast_serve.h"
 #include "library.h"
 #include "netclient.h"
+#include "relay_serve.h"
+#include "spotify_player.h"
 #include "spt_doors.h"
 #include "platform/core.h"
 #include "utils.h"
@@ -73,6 +75,7 @@ void spt_relay_init_own(struct spt_relay *r, struct spt_cast_session session, st
         .session = session,
         .reconnect_ms = RELAY_RECONNECT_MS,
         .reconnect_interval_ms = RELAY_RECONNECT_INTERVAL_MS,
+        .answer_ms = RELAY_TIMEOUT_MS,
         .stop = retry_stop_new(),
     };
 }
@@ -283,7 +286,7 @@ static enum retry_try relay_own_try_once(void *context, uint32_t attempt, struct
                                             .kind = STR(SPT_RELAY_KIND),
                                             .body = t->body,
                                             .answer = &got,
-                                            .timeout_ms = RELAY_TIMEOUT_MS,
+                                            .timeout_ms = t->r->answer_ms,
                                             .stop = t->r->stop};
         if (authclient_link_ask(s->link, &call, err) != status_ok) {
             // refused by a PC that no longer holds it, it did nothing; any other failure may have done it
@@ -470,6 +473,31 @@ STATUS enum status spt_relay_resume(struct spt_relay *r, struct error *err) {
     if (relay_call(r, STR("POST"), STR("/spt/resume"), nullptr, &answer, err) != status_ok) return status_failed;
     spt_relay_answer_drop(&answer);
     return status_ok;
+}
+
+STATUS enum status spt_steer(str what, enum spt_steered *how, struct error *err) {
+    struct spt_relay r;
+    spt_relay_init_own(&r, spt_cast_session_ix(), alloc_heap());
+    // a person waits for it, and music that starts half a minute late is worse than none
+    r.reconnect_ms = SPT_STEER_MS;
+    r.answer_ms = SPT_STEER_MS;
+    struct buf path;
+    buf_init(&path, r.a);
+    buf_format(&path, "/spt/steer/%.*s", (int)what.len, what.ptr);
+    struct spt_relay_answer answer;
+    enum status st = relay_call(&r, STR("POST"), buf_str(&path), nullptr, &answer, err);
+    if (st == status_ok) {
+        *how = spt_steered_done;
+        while (*how < spt_steered_unheard && !str_eq(buf_str(&answer.body), spt_relay_steered(*how))) (*how)++;
+        if (!str_eq(buf_str(&answer.body), spt_relay_steered(*how))) {
+            error_set(err, "the session's answer has a word this ix doesn't know");
+            st = status_failed;
+        }
+        spt_relay_answer_drop(&answer);
+    }
+    buf_drop(&path);
+    spt_relay_drop(&r);
+    return st;
 }
 
 STATUS enum status spt_relay_refresh(struct spt_relay *r, struct error *err) {

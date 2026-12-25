@@ -49,6 +49,7 @@ struct spt_relay {
     // How long a request keeps trying to reach the session, and how often (30 s and 1 s).
     uint64_t reconnect_ms;
     uint64_t reconnect_interval_ms;
+    uint64_t answer_ms; // and waits for its answer, of ix's own session (3 minutes)
 };
 
 // The secret the key is (spotify-player/relay-key, which a birth brings from the wad: genesis-wad

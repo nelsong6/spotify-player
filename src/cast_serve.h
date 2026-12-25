@@ -75,6 +75,9 @@ struct librespot_sink spt_cast_server_sink(struct spt_cast_server *s);
 // Another PC mutes or unmutes pc (the screen's PC list): pc's stream is sent the server settings saying so. False
 // when pc isn't playing the session.
 bool spt_cast_server_mute(struct spt_cast_server *s, str pc, bool muted);
+// Tells the heard ones when one that dropped off didn't come back in time, or none came in that time since the session
+// runs here. Each write to the sink looks too; with nothing playing, whoever wants to know it looks first.
+void spt_cast_server_look(struct spt_cast_server *s);
 // No longer answers the kinds, and lets everything go once every PC's call has ended.
 void spt_cast_server_end(struct spt_cast_server *s);
 
