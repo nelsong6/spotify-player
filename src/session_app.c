@@ -1407,6 +1407,10 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
                                                .device_id = buf_str(&r->device_id),
                                                .session_id = buf_str(&r->session_id),
                                                .client_id = STR(APP_SESSION_CLIENT_ID),
+                                               // what follows a list is the continue mode's (radio_next.h), whatever the
+                                               // account says of Spotify's own similar songs
+                                               .has_autoplay = true,
+                                               .autoplay = false,
                                                .a = a};
         spirc.connect.name = buf_str(&app->device_name);
         spirc.connect.initial_volume = volume;
