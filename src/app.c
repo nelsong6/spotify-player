@@ -162,7 +162,7 @@ static uint64_t app_song_heard(struct spt_app *app, uint64_t now_ms) {
     const bool here = app->has_cast && spt_cast_is_listening(&app->cast) && !platform_desktop_away() &&
                       !house_backend_pc_holds(STR(HOUSE_BACKEND_JOB_SPOTIFY), nullptr);
     spt_state_lock(&app->state);
-    const bool plays = here && spt_player_is_playing(&app->state.player);
+    const bool plays = here && !app->state.player.following && spt_player_is_playing(&app->state.player);
     const struct spt_playable *song = spt_player_currently_playing(&app->state.player);
     const str uri = song != nullptr ? buf_str(&song->uri) : STR("");
     const bool other = !str_eq(uri, buf_str(&app->heard_song));
@@ -171,11 +171,7 @@ static uint64_t app_song_heard(struct spt_app *app, uint64_t now_ms) {
         buf_put(&app->heard_song, uri);
     }
     spt_state_unlock_read(&app->state);
-    if (other) {
-        spt_not_yet_along_loads(&app->heard, plays, now_ms);
-    } else {
-        spt_not_yet_along(&app->heard, plays, now_ms);
-    }
+    spt_not_yet_heard(&app->heard, other, plays, now_ms);
     return spt_not_yet_tell(&app->heard, now_ms);
 }
 

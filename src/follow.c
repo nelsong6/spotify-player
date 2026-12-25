@@ -1,9 +1,6 @@
 // Drive and follow (spotify-player 0.25.8's follow.rs, SES-1020's P12b).
 //
-// Where it departs from follow.rs:
-// - The player playing along is checked against the followed device at each cluster update, not on a 5 s timer as
-//   well (kb timer-where-event-exists): it seeks when an update finds it drifted.
-// - Our speaker is the session's device name, as the Rust's two slots shared it.
+// Our speaker is the session's device name, as the Rust's two slots shared it.
 #include "follow.h"
 
 #include "utils.h"
@@ -137,77 +134,4 @@ bool spt_follow_handle(struct spt_follow *f, const struct librespot_cluster_view
         return true;
     }
     return false;
-}
-
-// --- Playing along
-
-void spt_along_init(struct spt_along *a, struct allocator *alloc) {
-    *a = (struct spt_along){};
-    buf_init(&a->track_uri, alloc);
-}
-
-void spt_along_drop(struct spt_along *a) {
-    buf_drop(&a->track_uri);
-}
-
-void spt_along_stopped(struct spt_along *a) {
-    a->active = false;
-}
-
-// Where the player playing along is at now.
-static int64_t along_position_at(const struct spt_along *a, int64_t now) {
-    const int64_t elapsed = a->is_playing ? now - a->at_ms : 0;
-    return a->position_ms + (elapsed > 0 ? elapsed : 0);
-}
-
-static void along_at(struct spt_along *a, const struct spt_remote *r, int64_t position_ms, int64_t now) {
-    a->active = true;
-    buf_clear(&a->track_uri);
-    buf_put(&a->track_uri, buf_str(&r->track_uri));
-    a->position_ms = position_ms;
-    a->at_ms = now;
-    a->is_playing = r->is_playing;
-}
-
-static uint32_t along_ms(int64_t ms) {
-    return ms < 0 ? 0 : ms > (int64_t)UINT32_MAX ? UINT32_MAX : (uint32_t)ms;
-}
-
-void spt_along_step(struct spt_along *a, const struct spt_follow *f, str own_name, int64_t now,
-                    struct spt_along_do *out) {
-    const int64_t drift_ms = 3000; // how far the player may drift from the followed device before it seeks
-    *out = (struct spt_along_do){};
-    const struct spt_remote *r = &f->remote;
-    const bool wanted = f->has_remote && f->following && !str_eq(buf_str(&r->device), own_name);
-    if (!wanted) {
-        out->stop = a->active;
-        a->active = false;
-        return;
-    }
-    int64_t target = r->position_ms + (r->is_playing && now > r->at_ms ? now - r->at_ms : 0);
-    target = target < 0 ? 0 : target;
-    if (!a->active || !str_eq(buf_str(&a->track_uri), buf_str(&r->track_uri))) {
-        spt_log(spt_log_info, "Playing along with %.*s: %.*s from %lld ms", (int)buf_str(&r->device).len,
-                buf_str(&r->device).ptr, (int)buf_str(&r->track_uri).len, buf_str(&r->track_uri).ptr, (long long)target);
-        along_at(a, r, target, now);
-        out->load = true;
-        out->track_uri = buf_str(&a->track_uri);
-        out->position_ms = along_ms(target);
-        out->play = r->is_playing;
-        return;
-    }
-    const int64_t gap = along_position_at(a, now) - target;
-    const bool drifted = gap > drift_ms || gap < -drift_ms;
-    const bool toggled = a->is_playing != r->is_playing;
-    if (drifted) {
-        out->seek = true;
-        out->position_ms = along_ms(target);
-    }
-    if (toggled) {
-        out->play = r->is_playing;
-        out->pause = !r->is_playing;
-    }
-    if (drifted || toggled) {
-        along_at(a, r, target, now);
-    }
 }

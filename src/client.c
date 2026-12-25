@@ -646,7 +646,6 @@ STATUS static enum status client_new_playback(struct spt_client *c, struct error
 STATUS static enum status client_follow(struct spt_client *c, const struct spt_session_playback *pushed,
                                         int64_t progress_ahead_ms, struct error *err) {
     struct spt_state *s = c->state;
-    if (s->hooks.following != nullptr) s->hooks.following(s->hooks.ctx, pushed->following);
     struct spt_queue queue = {0};
     bool has_queue = false;
     if (pushed->queue.some && !str_eq(buf_str(&pushed->queue.value), STR("null"))) {
@@ -666,6 +665,7 @@ STATUS static enum status client_follow(struct spt_client *c, const struct spt_s
     spt_state_lock(s);
     spt_player_set_queue(&s->player, has_queue, &queue);
     bool new_playback = client_apply_playback(s, has_playback, &playback);
+    s->player.following = pushed->following;
     if (pushed->left_off || pushed->following) {
         // nothing of ours is loaded on Spotify, so play resumes the saved session, taking control back
         if (s->player.has_buffered) spt_playback_metadata_drop(&s->player.buffered);

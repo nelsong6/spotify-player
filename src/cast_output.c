@@ -11,10 +11,6 @@
 // What the visualization's queue holds at most; more is dropped, as the Rust's bounded channel does.
 #define OUTPUT_PLAYED_MAX ((size_t)64)
 
-bool spt_cast_mute_silent(struct spt_cast_mute *m) {
-    return atomic_load(&m->muted) || (atomic_load(&m->following) && !atomic_load(&m->play_followed));
-}
-
 void spt_cast_event_drop(struct spt_cast_event *e) {
     buf_drop(&e->name);
     platform_buf_list_drop(&e->names);
@@ -252,7 +248,7 @@ struct output_callback {
     struct allocator *a;
     struct spt_cast_shared *shared;
     struct spt_cast_clock *clock;
-    struct spt_cast_mute *mute;
+    const atomic_bool *muted;
     int64_t (*now_us)(void);
     struct platform_queue *played; // nullptr unless it feeds the visualization
     struct platform_queue *changes;
@@ -283,7 +279,7 @@ static void output_fill(void *ctx, float *out, size_t frames, size_t channels, i
         memcpy(p.samples, cb->buf.items, cb->buf.len * sizeof(float));
         if (!platform_queue_send(cb->played, &p)) alloc_c_free(cb->a, p.samples, ALLOC_SITE);
     }
-    float gain = spt_cast_mute_silent(cb->mute) ? 0.0F : 1.0F;
+    float gain = atomic_load(cb->muted) ? 0.0F : 1.0F;
     const float *src = cb->buf.items;
     for (size_t f = 0; f < frames; f++) {
         if (channels == 1) {
@@ -344,7 +340,7 @@ STATUS static enum status output_open(struct spt_cast_outputs *o, str name, bool
         .a = o->a,
         .shared = spt_cast_feed_output(o->feed, rate),
         .clock = o->clock,
-        .mute = o->mute,
+        .muted = o->muted,
         .now_us = o->now_us,
         .played = is_default ? o->played : nullptr,
         .changes = o->changes,

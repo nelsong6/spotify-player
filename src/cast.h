@@ -47,7 +47,7 @@ struct spt_cast {
     struct buf version;
     struct spt_cast_devices devices;
     struct spt_cast_hooks hooks;
-    struct spt_cast_mute mute;
+    atomic_bool muted; // this PC's output is silent, as the cast server records it
     struct spt_cast_clock clock;
     struct spt_cast_feed feed;
     struct platform_queue *changes; // of struct spt_cast_event, for the outputs thread
@@ -92,8 +92,7 @@ void spt_cast_drop(struct spt_cast *c);
 // Whether this PC plays the session's audio aloud (rather than only showing it).
 bool spt_cast_is_listening(struct spt_cast *c);
 // Switches between playing the session aloud here and only showing it. The session pauses when no
-// PC is left playing it aloud. While the session follows something playing elsewhere, this
-// switches playing that here.
+// PC is left playing it aloud.
 void spt_cast_toggle_listening(struct spt_cast *c);
 // The names of this PC's audio outputs, appended to out.
 void spt_cast_output_names(struct spt_cast *c, struct platform_buf_list *out);
@@ -106,12 +105,8 @@ void spt_cast_toggle_output(struct spt_cast *c, str name);
 void spt_cast_leave(struct spt_cast *c);
 // Mutes or unmutes this PC.
 void spt_cast_set_muted(struct spt_cast *c, bool muted);
-// Whether the session follows something playing elsewhere; that plays silently here until asked
-// for, each time following starts.
-void spt_cast_set_following(struct spt_cast *c, bool following);
 
-// The hooks the screen and the state call, with the cast as ctx.
+// The hook the screen calls, with the cast as ctx.
 void spt_cast_mute_hook(void *ctx, bool muted);
-void spt_cast_following_hook(void *ctx, bool following);
 
 #endif
