@@ -6,6 +6,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "drawn.h"
 #include "platform/core.h"
 
 // The world's KISS FFT is compiled with double samples (its pin's -Dkiss_fft_scalar=double).
@@ -215,8 +216,10 @@ void spt_viz_analyzer_push(struct spt_viz_analyzer *z, const float *samples, siz
         z->len = 0;
         return;
     }
+    const bool starts = !b->is_active;
     b->is_active = true;
     platform_mutex_unlock(&b->lock);
+    if (starts) spt_drawn_changed(); // from here on it is drawn frame by frame
 
     // the interleaved stereo mixed down to mono
     size_t mono = len / 2 + len % 2;

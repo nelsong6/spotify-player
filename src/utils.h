@@ -43,6 +43,7 @@ struct spt_log_lines {
     struct allocator *a;
     struct buf *lines; // a ring of max lines, the oldest at start
     size_t max, start, len;
+    bool copied; // since the last line: the window, which may show them, is told of the next (drawn.h)
 };
 void spt_log_lines_init(struct spt_log_lines *l, size_t max, struct allocator *a);
 void spt_log_lines_drop(struct spt_log_lines *l);
@@ -50,5 +51,20 @@ void spt_log_lines_drop(struct spt_log_lines *l);
 void spt_log_keep(struct spt_log_lines *l);
 // The lines kept, oldest first, pushed onto out.
 void spt_log_lines_copy(struct spt_log_lines *l, struct platform_buf_list *out);
+
+// The tries to reach the music session on the cluster while it is away, of its screen's link and of its sound's.
+struct spt_tries {
+    uint64_t there_ms; // when it was last there, or the link began
+    struct buf said;   // the last reason logged: the same one at every try is said once
+};
+void spt_tries_init(struct spt_tries *t, struct allocator *a);
+void spt_tries_drop(struct spt_tries *t);
+// It was there until now.
+void spt_tries_worked(struct spt_tries *t);
+// Whether why is another reason than the last, and so to be logged.
+bool spt_tries_new(struct spt_tries *t, str why);
+// How long to wait before the next: 2 s, as a session that starts again is back within seconds, and 15 s once it has
+// been away for a minute.
+uint64_t spt_tries_pause(const struct spt_tries *t);
 
 #endif

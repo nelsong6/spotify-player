@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "drawn.h"
 #include "logline.h"
 #include "platform.h"
 #include "uniseg.h"
@@ -23,6 +24,7 @@ static int64_t log_floor_div(int64_t a, int64_t b) {
 // (the crate's name: C has no module path) and the message, kept when lines are.
 static void log_keep_line(enum spt_log_level level, str message) {
     static const char *const words[] = {[spt_log_info] = "INFO", [spt_log_warn] = "WARN", [spt_log_error] = "ERROR"};
+    bool copied = false;
     platform_mutex_lock(&log_keeper.lock);
     struct spt_log_lines *l = log_keeper.lines;
     if (l != nullptr) {
@@ -40,9 +42,12 @@ static void log_keep_line(enum spt_log_level level, str message) {
         line->len = 0;
         buf_format(line, "%02d:%02d:%02d %5s spotify_player: %.*s", (int)(day / 3600), (int)(day % 3600 / 60),
                    (int)(day % 60), words[level], (int)message.len, message.ptr);
+        copied = l->copied;
+        l->copied = false;
         platform_mutex_unlock(&l->lock);
     }
     platform_mutex_unlock(&log_keeper.lock);
+    if (copied) spt_drawn_changed();
 }
 
 // The line in the log's file. A line opens and closes the file itself (logline), so nothing is held
@@ -101,6 +106,7 @@ void spt_log_keep(struct spt_log_lines *l) {
 void spt_log_lines_copy(struct spt_log_lines *l, struct platform_buf_list *out) {
     platform_mutex_lock(&l->lock);
     for (size_t i = 0; i < l->len; i++) platform_buf_list_push(out, buf_str(&l->lines[(l->start + i) % l->max]));
+    l->copied = true;
     platform_mutex_unlock(&l->lock);
 }
 
@@ -184,4 +190,31 @@ void spt_stable_sort(void *items, size_t count, size_t size, int (*compare)(cons
     }
     if (from != items) memcpy(items, from, count * size);
     alloc_drop(a, spare, count, size, alignof(max_align_t), ALLOC_SITE);
+}
+
+// --- The tries to reach the session --------------------------------------------------------------------
+
+void spt_tries_init(struct spt_tries *t, struct allocator *a) {
+    *t = (struct spt_tries){.there_ms = platform_timer_ms()};
+    buf_init(&t->said, a);
+}
+
+void spt_tries_drop(struct spt_tries *t) {
+    buf_drop(&t->said);
+}
+
+void spt_tries_worked(struct spt_tries *t) {
+    t->there_ms = platform_timer_ms();
+    buf_clear(&t->said);
+}
+
+bool spt_tries_new(struct spt_tries *t, str why) {
+    if (str_eq(buf_str(&t->said), why)) return false;
+    buf_clear(&t->said);
+    buf_put(&t->said, why);
+    return true;
+}
+
+uint64_t spt_tries_pause(const struct spt_tries *t) {
+    return platform_timer_ms() - t->there_ms < (uint64_t)60 * 1000 ? (uint64_t)2 * 1000 : (uint64_t)15 * 1000;
 }

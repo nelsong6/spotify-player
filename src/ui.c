@@ -151,6 +151,17 @@ static void ui_lock(struct tui_frame *f, struct tui_rect rect) {
     tui_line_render(&line, tui_rect(x, rect.y, width, 1), f->buffer);
 }
 
+void spt_ui_changes_in(const struct spt_view *v, int64_t in_ms) {
+    const uint64_t at = v->mono_ms + (in_ms > 0 ? (uint64_t)in_ms : 0);
+    if (at < *v->changes_ms) *v->changes_ms = at;
+}
+
+void spt_ui_progress_changes(const struct spt_view *v, int64_t progress_ms, int64_t duration_ms) {
+    if (v->state->player.playback.is_playing && progress_ms < duration_ms) {
+        spt_ui_changes_in(v, 1000 - progress_ms % 1000);
+    }
+}
+
 void spt_ui_draw(const struct spt_view *v, struct tui_frame *f) {
     struct allocator *a = &f->arena->base;
     struct tui_rect rect = f->area;
@@ -166,7 +177,7 @@ void spt_ui_draw(const struct spt_view *v, struct tui_frame *f) {
     if (shown.len > 0) {
         struct tui_rect parts[2];
         TUI_SPLIT(a, rect, tui_vertical, parts, TUI_LENGTH(1), TUI_FILL(1));
-        spt_ui_problems_render(f, &shown, v->now_ms, parts[0]);
+        spt_ui_problems_render(f, v, &shown, parts[0]);
         rect = parts[1];
     }
     platform_buf_list_drop(&shown);

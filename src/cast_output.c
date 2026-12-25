@@ -1,6 +1,7 @@
 // The sound card side of the home cast (cast/output.rs).
 #include "cast_output.h"
 
+#include "drawn.h"
 #include "platform/core.h"
 #include "problem.h"
 #include "utils.h"
@@ -492,10 +493,13 @@ void spt_cast_outputs_run(struct spt_cast_outputs *o) {
         buf_clear(&default_name);
         bool has_default = o->devices.default_name(o->devices.ctx, &default_name);
         platform_mutex_lock(o->default_lock);
+        const bool another =
+            has_default != *o->has_default_output || !str_eq(buf_str(o->default_output), buf_str(&default_name));
         buf_clear(o->default_output);
         buf_put(o->default_output, buf_str(&default_name));
         *o->has_default_output = has_default;
         platform_mutex_unlock(o->default_lock);
+        if (another) spt_drawn_changed(); // the list of outputs names it
 
         uint64_t idle_in = 0;
         if (!spt_cast_feed_until_idle(o->feed, platform_timer_ms(), &idle_in)) {

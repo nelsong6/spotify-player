@@ -3,6 +3,7 @@
 
 #include "platform.h"
 #include "problem.h"
+#include "save/save.h"
 #include "utils.h"
 
 DECL_DESCRIBE_CHOICE(spt_continue_mode, SPT_CONTINUE_MODES);
@@ -46,6 +47,11 @@ bool spt_saved_session_holds(const struct spt_saved_session *s, bool has_context
 }
 
 void spt_session_path(struct buf *out, str session_file, str cache_folder) {
+#ifdef TEST_BUILD
+    // A test keeps its session in its own cache folder, never where the built-in settings do: that is Nelson's file on
+    // the NAS, and a test run on Windows wrote over the radio saved there (2026-12-22). A path it names itself stands.
+    if (str_eq(session_file, spt_settings_of(nullptr).session_file)) session_file = STR("");
+#endif
     if (session_file.len > 0) {
         buf_put(out, session_file);
     } else {

@@ -390,6 +390,11 @@ void *spt_cache_get(struct spt_cache *c, str key, uint64_t now_ms) {
     return c->entries[at].value;
 }
 
+uint64_t spt_cache_ends(const struct spt_cache *c, str key, uint64_t now_ms) {
+    size_t at = find(c, key);
+    return at == c->len || c->entries[at].expires_ms <= now_ms ? 0 : c->entries[at].expires_ms;
+}
+
 void spt_cache_insert(struct spt_cache *c, str key, void *value, uint64_t ttl_ms, uint64_t now_ms) {
     for (size_t i = c->len; i > 0; i--) {
         if (c->entries[i - 1].expires_ms <= now_ms) remove_at(c, i - 1);

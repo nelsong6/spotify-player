@@ -142,8 +142,14 @@ struct relay_try {
     struct spt_relay_answer *out;
 };
 
+// Said once a request: what comes of the tries, the request's end says.
+static void relay_unreached_said(uint32_t attempt, str why) {
+    if (attempt == 1) {
+        spt_log(spt_log_info, "The session is out of reach; trying again: %.*s", (int)why.len, why.ptr);
+    }
+}
+
 static enum retry_try relay_try_once(void *context, uint32_t attempt, struct error *err) {
-    (void)attempt;
     struct relay_try *t = context;
     struct spt_relay *r = t->r;
     struct netclient_response *response = nullptr;
@@ -185,7 +191,7 @@ static enum retry_try relay_try_once(void *context, uint32_t attempt, struct err
     str why = netclient_error_text(&failure);
     error_set(err, "%s%.*s", unsent ? "" : SPT_RELAY_UNANSWERED, (int)why.len, why.ptr);
     if (!unsent && !dropped) return retry_refused;
-    spt_log(spt_log_info, "The session is out of reach; trying again: %.*s", (int)why.len, why.ptr);
+    relay_unreached_said(attempt, why);
     return retry_again;
 }
 
@@ -248,13 +254,12 @@ struct relay_own_try {
 };
 
 // The session's PC isn't there, or runs it no more: what a handover or a restart passes through.
-static enum retry_try relay_unreached(const struct error *why) {
-    spt_log(spt_log_info, "The session is out of reach; trying again: %s", why->text);
+static enum retry_try relay_unreached(uint32_t attempt, const struct error *why) {
+    relay_unreached_said(attempt, error_text(why));
     return retry_again;
 }
 
 static enum retry_try relay_own_try_once(void *context, uint32_t attempt, struct error *err) {
-    (void)attempt;
     const struct relay_own_try *t = context;
     const struct spt_cast_session *s = &t->r->session;
     if (s->link == nullptr) {
@@ -267,10 +272,10 @@ static enum retry_try relay_own_try_once(void *context, uint32_t attempt, struct
     enum retry_try result = retry_done;
     if (holder.len == 0) {
         error_set(err, "no PC holds the session");
-        result = relay_unreached(err);
+        result = relay_unreached(attempt, err);
     } else if (!authclient_link_up(s->link, buf_str(&holder))) {
         error_set(err, "%.*s, which holds the session, is out of reach", (int)holder.len, holder.ptr);
-        result = relay_unreached(err);
+        result = relay_unreached(attempt, err);
     } else {
         struct buf got;
         buf_init(&got, t->r->a);
@@ -284,7 +289,7 @@ static enum retry_try relay_own_try_once(void *context, uint32_t attempt, struct
             // refused by a PC that no longer holds it, it did nothing; any other failure may have done it
             const bool undone = str_find(error_text(err), STR(SPT_CAST_NOT_HERE)) < error_text(err).len;
             if (undone || t->get) {
-                result = relay_unreached(err);
+                result = relay_unreached(attempt, err);
             } else {
                 const struct error why = *err;
                 error_set(err, SPT_RELAY_UNANSWERED "%s", why.text);

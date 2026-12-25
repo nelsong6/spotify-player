@@ -4,6 +4,7 @@
 #include "cast_os.h"
 #include "cast_serve.h"
 #include "cli.h"
+#include "drawn.h"
 #include "spt_doors.h"
 #include "platform/core.h"
 #include "platform/file.h"
@@ -430,6 +431,7 @@ static bool cast_handle(struct spt_cast *c, const struct spt_cast_header *header
         // replaces; any later settings come from another PC muting or unmuting this one.
         if (*hello_answered) {
             atomic_store(&c->mute.muted, s->muted);
+            spt_drawn_changed();
             cast_save_muted(c, s->muted);
         }
         if (c->own && !*hello_answered) spt_problem_clear(spt_problem_audio);
@@ -844,6 +846,8 @@ static void cast_connection_run(void *arg) {
     str server = buf_str(&c->server);
     uint64_t there = platform_timer_ms(); // when the session was there last, or this began
     bool said = false;                    // that it isn't, since then
+    struct spt_tries tries;               // the cluster's
+    spt_tries_init(&tries, c->a);
     while (!cast_stopping(c)) {
         const uint64_t from = platform_timer_ms();
         buf_clear(&f.context);
@@ -855,6 +859,8 @@ static void cast_connection_run(void *arg) {
         if (now - from >= CAST_RECONNECT_MS) {
             there = now;
             said = false;
+            // a machine that is off takes as long to be found out as a short connection
+            if (!spt_problem_get(spt_problem_audio, nullptr)) spt_tries_worked(&tries);
         }
         const bool moves = c->own && now - there < CAST_MOVES_MS;
         if (!cast_stopping(c) && !(moves && said)) {
@@ -870,18 +876,27 @@ static void cast_connection_run(void *arg) {
                                        : "No sound: the music session sends none this PC can play: %s",
                            f.root.text);
             } else {
-                spt_log(spt_log_warn, "The cast connection to %.*s ended: %.*s", (int)server.len, server.ptr,
-                        (int)text.len, text.ptr);
+                if (spt_tries_new(&tries, buf_str(&text))) {
+                    spt_log(spt_log_warn, "The cast connection to %.*s ended: %.*s", (int)server.len, server.ptr,
+                            (int)text.len, text.ptr);
+                }
                 buf_clear(&text);
                 // the screen says it in plain words: the log above has the error itself
-                buf_format(&text, "No sound: the music session on %.*s ", (int)server.len, server.ptr);
-                if (f.unreached) buf_put(&text, STR("can't be reached; still trying"));
-                else buf_format(&text, "sends none this PC can play: %s", f.root.text);
+                if (f.unreached) {
+                    buf_put(&text, STR("No sound: the house's music session doesn't answer"));
+                } else {
+                    buf_format(&text, "No sound: the music session on %.*s sends none this PC can play: %s",
+                               (int)server.len, server.ptr, f.root.text);
+                }
             }
             spt_problem_set(spt_problem_audio, buf_str(&text));
         }
-        (void)cast_pause(c, moves ? CAST_MOVES_RECONNECT_MS : CAST_RECONNECT_MS, false);
+        const uint64_t pause = moves    ? CAST_MOVES_RECONNECT_MS
+                               : c->own ? CAST_RECONNECT_MS
+                                        : spt_tries_pause(&tries);
+        (void)cast_pause(c, pause, false);
     }
+    spt_tries_drop(&tries);
     buf_drop(&text);
     buf_drop(&f.context);
 }
@@ -896,7 +911,7 @@ static void cast_vis_run(void *arg) {
     bool active = false;
     for (;;) {
         struct spt_cast_played p;
-        enum platform_recv got = platform_queue_recv_ms(c->played, &p, CAST_SILENCE_MS);
+        enum platform_recv got = platform_queue_recv_ms(c->played, &p, active ? CAST_SILENCE_MS : UINT64_MAX);
         if (got == platform_recv_closed) break;
         if (got == platform_recv_timeout) {
             if (active && c->hooks.vis_stop != nullptr) c->hooks.vis_stop(c->hooks.ctx);
@@ -1009,6 +1024,7 @@ void spt_cast_leave(struct spt_cast *c) {
 void spt_cast_set_muted(struct spt_cast *c, bool muted) {
     if (c == nullptr) return;
     atomic_store(&c->mute.muted, muted);
+    spt_drawn_changed();
     cast_save_muted(c, muted);
     spt_log(spt_log_info, "Cast: %s", muted ? "play here off" : "play here on");
     cast_send_client_info(c, muted);
@@ -1016,7 +1032,9 @@ void spt_cast_set_muted(struct spt_cast *c, bool muted) {
 
 void spt_cast_set_following(struct spt_cast *c, bool following) {
     if (c == nullptr) return;
-    if (!atomic_exchange(&c->mute.following, following) && following) atomic_store(&c->mute.play_followed, false);
+    const bool was = atomic_exchange(&c->mute.following, following);
+    if (!was && following) atomic_store(&c->mute.play_followed, false);
+    if (was != following) spt_drawn_changed();
 }
 
 void spt_cast_mute_hook(void *ctx, bool muted) { spt_cast_set_muted(ctx, muted); }

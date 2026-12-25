@@ -6,6 +6,7 @@
 #include "base/dates.h"
 #include "command.h"
 #include "key.h"
+#include "screen_pc.h"
 
 // --- The parts the pages share ---------------------------------------------------------------------
 
@@ -47,9 +48,10 @@ static void page_awaited(struct tui_frame *f, const struct spt_view *v, str key,
     struct buf why;
     buf_init(&why, &f->arena->base);
     const bool failed = spt_loads_failed(&v->state->loads, key, &why);
+    const bool away = v->screen != nullptr && !spt_screen_is_connected(v->screen);
     page_wrapped(f,
-                 failed ? tui_arena_format(f->arena, "Couldn't load this: %.*s. It is tried again every half minute.",
-                                           (int)why.len, why.ptr)
+                 failed ? tui_arena_format(f->arena, "Couldn't load this: %.*s. It is tried again %s.", (int)why.len,
+                                           why.ptr, away ? "once the session is back" : "every half minute")
                         : loading,
                  rect);
 }
@@ -164,7 +166,8 @@ void spt_ui_human_time(struct buf *out, int64_t at_ms, int64_t now_ms) {
 }
 
 // The Added column: "%b %d, %Y" (UTC) when added over a month ago, else how long ago.
-static str page_added(struct tui_frame *f, uint64_t added_at, int64_t now_ms) {
+static str page_added(struct tui_frame *f, const struct spt_view *v, uint64_t added_at) {
+    const int64_t now_ms = v->now_ms;
     int64_t at_ms = (int64_t)added_at * 1000;
     struct buf out;
     buf_init(&out, &f->arena->base);
@@ -172,6 +175,9 @@ static str page_added(struct tui_frame *f, uint64_t added_at, int64_t now_ms) {
         date_format(&out, (struct date_moment){.unix = (int64_t)added_at}, "Jan 02, 2006");
     } else {
         spt_ui_human_time(&out, at_ms, now_ms);
+        // it counts seconds, then minutes, then hours
+        const int64_t since = now_ms - at_ms;
+        spt_ui_changes_in(v, since < 2 * 60000 ? 1000 : since < 2 * 3600000 ? 60000 : 3600000);
     }
     return buf_str(&out);
 }
@@ -241,7 +247,7 @@ static void page_track_table(struct tui_frame *f, const struct spt_view *v, stru
         cells[3] = page_cell(f, page_bidi(f, buf_str(&name)), false);
         cells[4] = page_cell(f, page_bidi(f, buf_str(&artists)), false);
         cells[5] = page_cell(f, page_bidi(f, buf_str(&album)), false);
-        cells[6] = page_cell(f, added ? page_added(f, t->added_at, v->now_ms) : STR(""), false);
+        cells[6] = page_cell(f, added ? page_added(f, v, t->added_at) : STR(""), false);
         cells[7] = page_duration_cell(f, t->duration.secs);
         rows[i] = tui_row(cells, 8);
         if (playing) rows[i].style = spt_theme_component(theme, spt_component_current_playing);
@@ -823,7 +829,9 @@ static void page_lyrics(struct tui_frame *f, const struct spt_view *v, struct tu
     // the line playing (1-based; 0 before the first), those before it played
     size_t last = 0, n = lyrics->lines.len;
     for (size_t i = 0; i < n; i++) {
-        if (lyrics->lines.items[i].start_ms <= progress) last = i + 1;
+        const int64_t until = lyrics->lines.items[i].start_ms - progress;
+        if (until <= 0) last = i + 1;
+        else if (v->state->player.playback.is_playing) spt_ui_changes_in(v, until);
     }
     struct tui_line *lines = n > 0 ? ALLOC(a, struct tui_line, n) : nullptr;
     struct tui_span *spans = n > 0 ? ALLOC(a, struct tui_span, n) : nullptr;

@@ -45,7 +45,9 @@ void spt_state_init(struct spt_state *s, const struct spt_configs *configs, stru
 void spt_state_drop(struct spt_state *s);
 
 void spt_state_lock(struct spt_state *s);
+// The window is drawn again (drawn.h), unless the state was only read: spt_state_unlock_read.
 void spt_state_unlock(struct spt_state *s);
+void spt_state_unlock_read(struct spt_state *s);
 
 // Called, under the lock, wherever the playback is set (State::playback_set).
 void spt_state_playback_set(struct spt_state *s);

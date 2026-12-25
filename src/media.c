@@ -163,12 +163,13 @@ STATUS enum status spt_media_open(struct spt_media *m, struct spt_client *client
     return status_ok;
 }
 
-void spt_media_update(struct spt_media *m, const struct spt_player_state *p, uint64_t now_ms) {
-    if (m->controls == nullptr) return;
-    if (m->given && now_ms - m->given_ms < MEDIA_REFRESH_MS) return;
+uint64_t spt_media_update(struct spt_media *m, const struct spt_player_state *p, uint64_t now_ms) {
+    if (m->controls == nullptr) return UINT64_MAX;
+    if (m->given && now_ms - m->given_ms < MEDIA_REFRESH_MS) return m->given_ms + MEDIA_REFRESH_MS;
     m->given = true;
     m->given_ms = now_ms;
-    if (spt_player_currently_playing(p) == nullptr) return;
+    if (spt_player_currently_playing(p) == nullptr) return UINT64_MAX;
+    const uint64_t again = p->playback.is_playing ? now_ms + MEDIA_REFRESH_MS : UINT64_MAX;
     int64_t ms = 0;
     bool has_progress = spt_player_progress_ms(p, now_ms, &ms) && ms >= 0;
     enum platform_media_playback playback = p->playback.is_playing ? platform_media_playing : platform_media_paused;
@@ -178,7 +179,7 @@ void spt_media_update(struct spt_media *m, const struct spt_player_state *p, uin
     // only when the item's name or album changed, as the Rust's prev_info
     bool changed = media_info(&p->playback, &info) && !str_eq(buf_str(&info), buf_str(&m->info));
     buf_drop(&info);
-    if (!changed) return;
+    if (!changed) return again;
     struct buf artist, cover;
     buf_init(&info, m->a);
     buf_init(&artist, m->a);
@@ -192,6 +193,7 @@ void spt_media_update(struct spt_media *m, const struct spt_player_state *p, uin
     buf_drop(&cover);
     buf_drop(&artist);
     buf_drop(&info);
+    return again;
 }
 
 void spt_media_close(struct spt_media *m) {

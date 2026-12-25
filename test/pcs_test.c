@@ -11,6 +11,7 @@
 //   playing cut_off, and numbers on;
 // - the kept playlists (keeper.c), what Spotify says made up: what was played leaves one, and a radio's is refilled;
 // - a play deleted from the app, asked first, and every play of a song;
+// - an update waits for a song's end, but never for good (not_yet.c), on a made-up clock;
 // - the job's run, with nobody listening where Spotify would be: each ends within the second it has.
 #include "../src/asks.h"
 #include "../src/brought.h"
@@ -19,6 +20,7 @@
 #include "client.h"
 #include "history.h"
 #include "keeper.h"
+#include "not_yet.h"
 #include "platform.h"
 #include "session_app.h"
 #include "spotify_player.h"
@@ -884,8 +886,29 @@ static void test_job_ends_in_time(void) {
     secrets_for_test(); // its save closed
 }
 
+// --- An update waits for a song, never for good
+
+static bool song_holds(struct spt_not_yet *n, uint64_t at_ms) {
+    (void)spt_not_yet_tell(n, at_ms);
+    return n->said;
+}
+
+static void test_song_waited_for(void) {
+    struct spt_not_yet n;
+    spt_not_yet_init(&n, nullptr);
+    spt_not_yet_along_loads(&n, true, 1000);
+    CHECK(song_holds(&n, 60'000));
+    spt_not_yet_along_loads(&n, true, 200'000); // the next song
+    CHECK(!song_holds(&n, 201'000) && song_holds(&n, 204'000));
+    // One that never ends nor pauses, looked at as often as the window does: let go of, and it stays so.
+    spt_not_yet_along(&n, true, 200'000 + HOUSE_JOB_NOT_YET_MS);
+    CHECK(!song_holds(&n, 200'000 + HOUSE_JOB_NOT_YET_MS) && !song_holds(&n, 200'000 + 10 * HOUSE_JOB_NOT_YET_MS));
+    platform_mutex_finish(&n.lock);
+}
+
 int main(void) {
     heap = alloc_heap();
+    test_song_waited_for();
     struct lang_trio *b = lang_trio_new(59, &spt_rec_records_tables, true);
     for (uint32_t i = 0; i < LANG_TRIO_COPIES; i++) {
         pc_up(&pcs[i], b, i);

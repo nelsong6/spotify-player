@@ -1830,8 +1830,9 @@ static bool client_lyrics_page(struct spt_state *s, const struct spt_lyrics_vari
     return true;
 }
 
-void spt_client_page_events(struct spt_client *c, bool settled, bool visualization_shown, uint64_t now_ms) {
+uint64_t spt_client_page_events(struct spt_client *c, bool settled, bool visualization_shown, uint64_t now_ms) {
     struct spt_state *s = c->state;
+    uint64_t next = spt_loads_next(&s->loads, now_ms);
     spt_state_lock(s);
     struct spt_page *page = spt_ui_current_page(&s->ui);
     struct spt_client_request request = {0};
@@ -1866,18 +1867,20 @@ void spt_client_page_events(struct spt_client *c, bool settled, bool visualizati
             struct buf uri;
             buf_init(&uri, s->a);
             spt_context_id_uri(&uri, &v->id.value);
-            bool cached = spt_cache_get(&s->data.caches.context, buf_str(&uri), now_ms) != nullptr;
+            // What the page shows is asked for again as its hour is over, before a key finds it gone.
+            const uint64_t ends = spt_cache_ends(&s->data.caches.context, buf_str(&uri), now_ms);
+            next = ends != 0 && ends < next ? ends : next;
             // a radio's page while a song is picked for it isn't asked for; one of an earlier run waits for the
             // saved radio, which may be it, before its tracks are made anew
             bool radio = str_starts_with(buf_str(&uri), STR("radio:"));
-            bool ask = !cached && spt_loads_due(&s->loads, buf_str(&uri), now_ms) &&
+            bool ask = ends == 0 && spt_loads_due(&s->loads, buf_str(&uri), now_ms) &&
                        !str_starts_with(buf_str(&uri), STR("radio:pending:")) &&
                        !(radio && spt_loads_awaited(&s->loads, STR(SPT_LOAD_SAVED_RADIO)));
             buf_drop(&uri);
-            if (ask &&
-                (new_id ||
-                 (now_ms > c->last_get_context_ms &&
-                  now_ms - c->last_get_context_ms > CLIENT_CONTEXT_REFRESH_THROTTLE_MS))) {
+            const uint64_t open_ms = c->last_get_context_ms + CLIENT_CONTEXT_REFRESH_THROTTLE_MS + 1;
+            if (ask && !new_id && now_ms < open_ms) {
+                next = open_ms < next ? open_ms : next;
+            } else if (ask) {
                 request.kind = spt_request_get_context;
                 request.context.some = true;
                 spt_context_id_copy(&request.context.value, &v->id.value, s->a);
@@ -1895,10 +1898,12 @@ void spt_client_page_events(struct spt_client *c, bool settled, bool visualizati
             client_library_part(c, spt_request_get_user_playlists, STR(SPT_LOAD_PLAYLISTS), first, now_ms);
             client_library_part(c, spt_request_get_user_saved_albums, STR(SPT_LOAD_ALBUMS), first, now_ms);
             client_library_part(c, spt_request_get_user_followed_artists, STR(SPT_LOAD_ARTISTS), first, now_ms);
-            return;
+            return next;
         }
     } else if (page->search.some) {
         send = client_search_page(s, &page->search.value, &request, now_ms);
+        const uint64_t ends = spt_cache_ends(&s->data.caches.search, buf_str(&page->search.value.current_query), now_ms);
+        next = ends != 0 && ends < next ? ends : next;
     } else if (page->browse.some) {
         send = client_browse_page(s, &page->browse.value.state, &request, now_ms);
     } else if (page->lyrics.some) {
@@ -1930,4 +1935,5 @@ void spt_client_page_events(struct spt_client *c, bool settled, bool visualizati
     }
     spt_state_unlock(s);
     if (send) spt_client_send(c, &request);
+    return next;
 }

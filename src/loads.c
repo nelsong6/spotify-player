@@ -58,7 +58,7 @@ void spt_loads_answered(struct spt_loads *l, str key, str why, uint64_t now_ms) 
     if (item != nullptr) {
         if (item->asked > 0) item->asked--;
         item->failed = why.len > 0;
-        item->at_ms = now_ms;
+        item->again_ms = now_ms + SPT_LOAD_AGAIN_MS;
         buf_clear(&item->why);
         buf_put(&item->why, why);
         if (!item->failed && item->asked == 0) loads_remove(l, at); // it had one: a new place is made for a failure alone
@@ -91,11 +91,31 @@ bool spt_loads_due(struct spt_loads *l, str key, uint64_t now_ms) {
     const struct spt_load *item = at < l->len ? &l->items[at] : nullptr;
     bool due = false;
     if (item != nullptr) {
-        due = item->asked == 0 && (!item->failed || now_ms - item->at_ms >= SPT_LOAD_AGAIN_MS);
+        due = item->asked == 0 && (!item->failed || (!l->away && now_ms >= item->again_ms));
     } else { // one more than the places couldn't be noted, and would be asked for over and over
         due = l->len < SPT_LOADS_MAX;
         for (size_t i = 0; i < l->len && !due; i++) due = l->items[i].asked == 0;
     }
     platform_mutex_unlock(&l->lock);
     return due;
+}
+
+void spt_loads_reached(struct spt_loads *l, bool reached) {
+    platform_mutex_lock(&l->lock);
+    if (reached && l->away) {
+        for (size_t i = 0; i < l->len; i++) l->items[i].again_ms = 0;
+    }
+    l->away = !reached;
+    platform_mutex_unlock(&l->lock);
+}
+
+uint64_t spt_loads_next(struct spt_loads *l, uint64_t now_ms) {
+    uint64_t next = UINT64_MAX;
+    platform_mutex_lock(&l->lock);
+    for (size_t i = 0; i < l->len && !l->away; i++) {
+        const struct spt_load *item = &l->items[i];
+        if (item->failed && item->asked == 0 && item->again_ms > now_ms && item->again_ms < next) next = item->again_ms;
+    }
+    platform_mutex_unlock(&l->lock);
+    return next;
 }

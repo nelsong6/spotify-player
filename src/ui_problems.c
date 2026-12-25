@@ -4,7 +4,7 @@
 #include "platform/system.h"
 #include "screen_pc.h"
 
-// A request a person asked for shows once it has run this long.
+// A request a person asked for shows once it has run this long, a whole second.
 #define PROBLEMS_SLOW_ACTION_MS ((uint64_t)1000)
 // How long each of several problems shows before the next.
 #define PROBLEMS_TURN_SECS ((int64_t)4)
@@ -50,6 +50,19 @@ void spt_ui_problem_describe(struct buf *out, const struct spt_problem *p, int64
     buf_put(out, text);
 }
 
+// When the row says p otherwise: it is over, less of its time is left (by the second, then by the minute), or it has
+// lasted long enough to say since when.
+static void problems_changes(const struct spt_view *v, const struct spt_problem *p) {
+    if (!p->until_ms.some) {
+        const int64_t lasted = v->now_ms - p->since_ms;
+        if (lasted < PROBLEMS_SAY_SINCE_AFTER_MS) spt_ui_changes_in(v, PROBLEMS_SAY_SINCE_AFTER_MS - lasted);
+        return;
+    }
+    const int64_t left = p->until_ms.value - v->now_ms;
+    const int64_t step = left < 60000 ? 1000 : 60000;
+    spt_ui_changes_in(v, p->kind.kind == spt_problem_waiting ? left % step + 1 : left);
+}
+
 struct problems_entry {
     enum spt_problem_kind kind;
     struct buf text;
@@ -67,6 +80,7 @@ void spt_ui_problems_shown(const struct spt_view *v, struct platform_buf_list *o
         entries[len].kind = p->kind.kind;
         buf_init(&entries[len].text, a);
         spt_ui_problem_describe(&entries[len++].text, p, v->now_ms);
+        problems_changes(v, p);
     }
     for (size_t i = 0; i < session.items.len; i++) {
         const struct spt_problem *p = &session.items.items[i];
@@ -74,10 +88,13 @@ void spt_ui_problems_shown(const struct spt_view *v, struct platform_buf_list *o
         entries[len].kind = p->kind.kind;
         buf_init(&entries[len].text, a);
         spt_ui_problem_describe(&entries[len++].text, p, v->now_ms);
+        problems_changes(v, p);
     }
     str action = {0};
     uint64_t running_ms = 0;
-    if (spt_request_slowest_action(&v->state->requests, PROBLEMS_SLOW_ACTION_MS, &action, &running_ms)) {
+    const bool asked = spt_request_slowest_action(&v->state->requests, &action, &running_ms);
+    if (asked) spt_ui_changes_in(v, 1000 - (int64_t)(running_ms % 1000));
+    if (asked && running_ms >= PROBLEMS_SLOW_ACTION_MS) {
         struct buf *text = &entries[len].text;
         entries[len++].kind = spt_problem_command;
         buf_init(text, a);
@@ -106,10 +123,12 @@ void spt_ui_problems_shown(const struct spt_view *v, struct platform_buf_list *o
     decl_drop(&spt_problems_decl, &session);
 }
 
-void spt_ui_problems_render(struct tui_frame *f, const struct platform_buf_list *shown, int64_t now_ms,
+void spt_ui_problems_render(struct tui_frame *f, const struct spt_view *v, const struct platform_buf_list *shown,
                             struct tui_rect rect) {
     if (shown->len == 0) return;
-    int64_t turn = problems_floor_div(now_ms, 1000) / PROBLEMS_TURN_SECS;
+    const int64_t turn_ms = PROBLEMS_TURN_SECS * 1000;
+    int64_t turn = problems_floor_div(v->now_ms, turn_ms);
+    if (shown->len > 1) spt_ui_changes_in(v, (turn + 1) * turn_ms - v->now_ms);
     size_t index = turn > 0 ? (size_t)turn % shown->len : 0;
     str item = buf_str(&shown->items[index]);
     str text = shown->len == 1 ? tui_arena_format(f->arena, " ! %.*s", (int)item.len, item.ptr)

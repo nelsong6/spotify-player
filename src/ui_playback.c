@@ -298,6 +298,7 @@ struct tui_rect spt_ui_playback(struct tui_frame *f, const struct spt_view *v, s
         int64_t progress_ms = 0;
         (void)spt_player_progress_ms(player, v->mono_ms, &progress_ms);
         if (progress_ms > duration_ms) progress_ms = duration_ms;
+        spt_ui_progress_changes(v, progress_ms, duration_ms);
         playback_progress_bar(f, v, progress_ms, duration_ms, split[1]);
         return other;
     }
@@ -310,6 +311,7 @@ struct tui_rect spt_ui_playback(struct tui_frame *f, const struct spt_view *v, s
                                              "\xE2\xA0\xBC", "\xE2\xA0\xB4", "\xE2\xA0\xA6", "\xE2\xA0\xA7",
                                              "\xE2\xA0\x87", "\xE2\xA0\x8F"};
         size_t frame = v->now_ms > 0 ? (size_t)(v->now_ms / 100) % (sizeof frames / sizeof frames[0]) : 0;
+        spt_ui_changes_in(v, 100 - v->now_ms % 100);
         struct tui_rect rows3[3];
         TUI_SPLIT(a, inner, tui_vertical, rows3, TUI_FILL(1), TUI_LENGTH(1), TUI_FILL(1));
         struct tui_text text;

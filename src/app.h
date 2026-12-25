@@ -6,11 +6,16 @@
 #ifndef SPT_APP_H
 #define SPT_APP_H
 
+#include <stdatomic.h>
+
+#include <view_kit_waker.h>
+
 #include "app_state.h"
 #include "cast.h"
 #include "client.h"
 #include "events.h"
 #include "media.h"
+#include "not_yet.h"
 #include "saved.h"
 #include "screen_pc.h"
 #include "viz.h"
@@ -39,14 +44,15 @@ struct spt_app {
     // Its save, once spt_app_save has opened it (saved.h).
     struct spt_saving save;
     struct buf host; // this machine's name, as the PC list names it
-    // The events spt_app_loop takes (struct tui_event): the tests' (spt_app_run reads the
-    // terminal's on the loop's thread).
-    struct platform_queue *inputs;
     // Its World in the one process, which its pane's channel is opened on and whose turn is the
     // loop's stopping spot for a move; nullptr in a process of its own.
     struct lang_world *world;
-    // The page watcher's last step, on the monotonic clock.
-    uint64_t last_watch_ms;
+    // What wakes the loop, and whether something it draws changed since its last turn (drawn.h).
+    struct vk_waker *waker;
+    atomic_bool changed;
+    // Whether a song is heard here that the session on another PC plays (app_song_heard), and which.
+    struct spt_not_yet heard;
+    struct buf heard_song;
     struct tui_native *pane; // the native pane it draws in; null for a console
     bool mouse_captured;
     // The screen last drawn, as lines of text (the Rust's state.screen, which the CLI reads).
@@ -73,22 +79,21 @@ STATUS enum status spt_app_attach(struct spt_app *app, struct error *err);
 // changes it, and spt_app_drop closes it.
 STATUS enum status spt_app_save(struct spt_app *app, str path, bool restore, struct error *err);
 
-// The page watcher's step at now_ms (start_player_event_watcher, every 100 ms): a PC's playback
-// and queue come from the session, so only the page's changes are watched.
-void spt_app_watch(struct spt_app *app, uint64_t now_ms);
-// The terminal's loop on t (ui::run, with the terminal's events handled between draws): it draws
-// every app_refresh_duration_in_ms and after each event from inputs, and the page watcher steps
-// every 100 ms, until the app stops running or inputs is closed. console says t is the console,
-// whose mouse capture follows the app's.
-STATUS enum status spt_app_loop(struct spt_app *app, struct tui_terminal *t, bool console, struct error *err);
+// The page watcher's step at now_ms (start_player_event_watcher), before each draw: a PC's playback
+// and queue come from the session, so only the page's changes are watched. When it steps again, if
+// nothing changes before (UINT64_MAX: not by itself).
+uint64_t spt_app_watch(struct spt_app *app, uint64_t now_ms);
 // Takes the terminal (ix/tui's native pane, or the console) and runs the loop until the app stops,
 // reading the terminal's events on this thread between draws; the terminal is given back on the
-// way out.
+// way out. The loop (ui::run) sleeps until a key, a change of what is drawn (drawn.h) or the moment
+// what is drawn changes by itself (spt_ui_changes_in): a second of a song, the next line of its
+// lyrics, a frame of the visualization while it sounds. But for a key, it draws at most once in
+// app_refresh_duration_in_ms.
 STATUS enum status spt_app_run(struct spt_app *app, struct error *err);
 // The same in the one process, on the thread entry started for it (its World w the thread's): it
 // opens a native pane on w, and fails when the world refuses one (spt never takes ix.exe's
-// console). The loop is a busy one, drawing every app_refresh_duration_in_ms, so each turn starts
-// at lang_world_turn, its stopping spot for a move (kb c-world-hangs-designed-out). When the pane's
+// console). Its stopping spots for a move are the loop's sleep and lang_world_turn at the start of
+// each turn, which the visualization's frames pass (kb c-world-hangs-designed-out). When the pane's
 // channel ends (entry stopped it, or the world ended) the loop returns: a stop, not a failure, and
 // the save still says open.
 STATUS enum status spt_app_run_in(struct spt_app *app, struct lang_world *w, struct error *err);

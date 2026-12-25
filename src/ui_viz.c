@@ -123,6 +123,7 @@ static void uiviz_bars(struct tui_frame *f, const struct spt_view *v, const stru
     if (v->viz == nullptr) return;
     float levels[SPT_VIZ_BANDS], peaks[SPT_VIZ_BANDS];
     if (!spt_viz_band_levels(&v->viz->bands, v->mono_ms, levels)) return;
+    spt_ui_changes_in(v, 0); // while it sounds they move with every frame
     if (tui_rect_is_empty(rect)) return;
     spt_viz_track_peaks(&v->viz->bands, levels, v->mono_ms, peaks);
     float rows = (float)rect.height;
@@ -186,6 +187,7 @@ static void uiviz_transport(struct tui_frame *f, const struct spt_view *v, const
     int64_t progress_ms = 0;
     if (!spt_player_progress_ms(&s->player, v->mono_ms, &progress_ms)) progress_ms = 0;
     progress_ms = progress_ms < 0 ? 0 : progress_ms > duration_ms ? duration_ms : progress_ms;
+    spt_ui_progress_changes(v, progress_ms, duration_ms);
     struct tui_color accent = spt_bar_colors_accent(colors);
     struct tui_style quiet = uiviz_fg(TUI_COLOR(dark_gray));
 

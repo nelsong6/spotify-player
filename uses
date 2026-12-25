@@ -13,6 +13,8 @@ ix/tui
 ix/language
 ix/tcell-types
 ix/uniseg
+# What wakes the window's loop, which sleeps until something it draws changes (view_kit_waker.h).
+ix/view-kit
 # The command palette: fzt's menu over menu.yaml, and the info panel's lines.
 ix/fzt
 ix/buildinfo

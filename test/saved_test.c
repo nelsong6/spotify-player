@@ -11,6 +11,7 @@
 #include "saved.h"
 
 #include "save/save.h"
+#include "spotify_player.h"
 
 static struct allocator *heap;
 static struct spt_configs configs;
@@ -200,6 +201,8 @@ static void nelsons_settings(void) {
     const struct spt_settings *s = &configs.app;
     CHECK(str_eq(s->theme, STR("dracula")));
     CHECK(str_eq(s->session_file, STR("\\\\NelsonNAS\\spt\\last_session.json")));
+    // which no test saves to
+    CHECK(SPT_OWN_SESSION || str_starts_with(buf_str(&state.session.path), buf_str(&configs.cache_folder)));
     CHECK(str_eq(s->cast_server, STR("spt.home.romaine.life")));
     CHECK(str_eq(s->device_name, STR("Home")));
     CHECK(str_eq(s->playback_format, STR("{status} {track} \u2022 {artists} {liked}\n{album} \u2022 {genres}\n{metadata}")));

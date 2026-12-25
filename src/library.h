@@ -101,6 +101,8 @@ void spt_cache_init(struct spt_cache *c, const struct decl_type *type, size_t ca
 void spt_cache_drop(struct spt_cache *c);
 // The value under key, or nullptr when there is none or its time ran out.
 void *spt_cache_get(struct spt_cache *c, str key, uint64_t now_ms);
+// When the value under key runs out; 0 when there is none, or its time ran out.
+uint64_t spt_cache_ends(const struct spt_cache *c, str key, uint64_t now_ms);
 // Puts a value under key, taking what *value owns (it is left empty), for ttl_ms.
 void spt_cache_insert(struct spt_cache *c, str key, void *value, uint64_t ttl_ms, uint64_t now_ms);
 void spt_cache_remove(struct spt_cache *c, str key);

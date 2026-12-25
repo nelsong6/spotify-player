@@ -50,6 +50,7 @@ struct spt_screen_link {
     bool heard, went;
     struct buf holder; // the own way's: the PC last asked for the screen, the follower's to change
     bool take_due; // and this PC took control, and the session hasn't been told yet
+    bool whole; // the sender sends the screen whatever it sent last: the link ended, or another PC had control, since
     bool calling; // and the follower is in call, the screen's
     struct authclient_link_call call;
     bool has_stream;
@@ -58,7 +59,7 @@ struct spt_screen_link {
     struct spt_problems problems; // what's wrong on the session, as it last said while connected
     bool stopping;
     struct retry_ready *stopped; // told when stopping is set (ix/retry's)
-    // The threads, and the wake that sends the screen after a key press.
+    // The threads, and the wake that sends the screen when it may have changed.
     struct platform_queue *wake; // bool
     struct platform_thread *follower;
     struct platform_thread *sender;
@@ -80,6 +81,8 @@ STATUS enum status spt_screen_start(struct spt_screen_link *l, struct error *err
 void spt_screen_drop(struct spt_screen_link *l);
 
 bool spt_screen_is_settled(struct spt_screen_link *l);
+// Whether the session is reached now.
+bool spt_screen_is_connected(struct spt_screen_link *l);
 // Whether another PC is in control, so this one only shows the screen.
 bool spt_screen_is_locked(struct spt_screen_link *l);
 // What's wrong on the session, as it last said while connected, copied into out.
@@ -93,7 +96,7 @@ void spt_screen_follow_spotify(struct spt_screen_link *l);
 void spt_screen_take_control(struct spt_screen_link *l);
 // He went to another page here.
 void spt_screen_went(struct spt_screen_link *l);
-// Send the screen now, after a key press may have changed it.
+// Send the screen now if it isn't as it was sent last: a key press, or data that arrived, may have changed it.
 void spt_screen_changed(struct spt_screen_link *l);
 // Mute or unmute a PC: this one directly, another through the session's relay.
 void spt_screen_set_muted(struct spt_screen_link *l, const struct spt_pc *pc, bool muted);

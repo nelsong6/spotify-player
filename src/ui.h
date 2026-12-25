@@ -27,10 +27,16 @@ struct spt_view {
     struct spt_viz *viz;            // the visualization's bands and cover, or nullptr (none)
     int64_t now_ms;                 // the wall clock, ms since the Unix epoch
     uint64_t mono_ms;               // the monotonic clock (platform_timer_ms)
+    uint64_t *changes_ms;           // when what is drawn changes by itself, on it (spt_ui_changes_in); UINT64_MAX: never
 };
 
 // render_application, after the app's background: everything onto the frame.
 void spt_ui_draw(const struct spt_view *v, struct tui_frame *f);
+// What was just drawn says another thing in_ms from now: nothing wakes the window for that but its own wait, so whatever
+// is drawn from a clock says when it changes. 0: at the next frame.
+void spt_ui_changes_in(const struct spt_view *v, int64_t in_ms);
+// The same for the time into what plays, said by the second, until its end.
+void spt_ui_progress_changes(const struct spt_view *v, int64_t progress_ms, int64_t duration_ms);
 // The drawn frame as lines of text, as the terminal shows it: each row's symbols, trimmed at the
 // end (screen_text), pushed onto out.
 void spt_ui_screen_text(const struct tui_buffer *b, struct platform_buf_list *out);
@@ -73,8 +79,8 @@ void spt_ui_problems_shown(const struct spt_view *v, struct platform_buf_list *o
 void spt_ui_problem_describe(struct buf *out, const struct spt_problem *p, int64_t now_ms);
 // "5 s", "2 min" or "19 h 0 min", appended to out.
 void spt_ui_duration(struct buf *out, uint64_t secs);
-// The row, the problems taking turns at now_ms.
-void spt_ui_problems_render(struct tui_frame *f, const struct platform_buf_list *shown, int64_t now_ms,
+// The row, the problems taking turns.
+void spt_ui_problems_render(struct tui_frame *f, const struct spt_view *v, const struct platform_buf_list *shown,
                             struct tui_rect rect);
 
 // The playback window at its place in rect; the rest of rect.

@@ -1,5 +1,7 @@
 // A PC's side of the shared screen (screen/pc.rs).
 #include "screen_pc.h"
+
+#include "drawn.h"
 #include "session_app.h"
 #include "spotify_player.h"
 #include "spt_doors.h"
@@ -15,15 +17,11 @@
 
 DECL_DESCRIBE(spt_pc_list, SPT_PC_LIST_FIELDS);
 
-// How long the follower waits before trying the session again.
+// How long the follower waits before trying the session again, and the sender before sending it the screen again.
 #define SCREEN_RECONNECT_MS ((uint64_t)2000)
-// How often the PC in control checks for changes nothing announced, such as a page opened once its
-// data arrived.
-#define SCREEN_POLL_MS ((uint64_t)100)
-// Bounds on the connection's waits: a connect, a write, and a read between checks for stopping.
+// Bounds on the connection's waits: a connect and a write. A read ends as the link stops (spt_screen_drop).
 #define SCREEN_DIAL_MS ((uint64_t)5000)
 #define SCREEN_WRITE_MS ((uint64_t)5000)
-#define SCREEN_READ_MS ((uint64_t)250)
 // How long saying something to ix's own session may take.
 #define SCREEN_SAY_MS ((uint64_t)5000)
 // How the error of a message this PC can't read begins.
@@ -128,6 +126,13 @@ bool spt_screen_is_settled(struct spt_screen_link *l) {
     bool settled = l->settled;
     platform_mutex_unlock(&l->lock);
     return settled;
+}
+
+bool spt_screen_is_connected(struct spt_screen_link *l) {
+    platform_mutex_lock(&l->lock);
+    bool connected = l->connected;
+    platform_mutex_unlock(&l->lock);
+    return connected;
 }
 
 bool spt_screen_is_locked(struct spt_screen_link *l) {
@@ -333,6 +338,7 @@ STATUS static enum status screen_message(struct spt_screen_link *l, str line, st
     screen_swap_lists(&l->pcs.items, &message.pcs);
     screen_swap_lists(&l->problems.items, &message.problems);
     platform_mutex_unlock(&l->lock);
+    spt_drawn_changed();
 
     if (!last->seen_playback ||
         !screen_same_raw(message.playback.some, &message.playback.value, last->playback_some, &last->playback)) {
@@ -378,9 +384,11 @@ STATUS static enum status screen_message(struct spt_screen_link *l, str line, st
     // only once it shows, or the sender would send what this window had before
     platform_mutex_lock(&l->lock);
     l->in_control = in_control || l->take_due;
+    l->whole = l->whole || !l->in_control;
     l->settled = true;
     l->heard = true;
     platform_mutex_unlock(&l->lock);
+    spt_drawn_changed();
     if (in_control) spt_screen_changed(l);
     decl_drop(&spt_from_session_decl, &message);
     return status_ok;
@@ -395,6 +403,17 @@ static bool screen_stopping(struct spt_screen_link *l) {
 
 static bool screen_stopped(void *context) {
     return screen_stopping(context);
+}
+
+// The session is out of reach: what it said is no longer known. The window is told the first time, not at each try.
+static void screen_away_locked(struct spt_screen_link *l) {
+    const bool was = l->connected || !l->settled || l->problems.items.len > 0;
+    l->settled = true;
+    l->connected = false;
+    l->whole = true;
+    decl_drop(&spt_problems_decl, &l->problems);
+    l->problems = (struct spt_problems){0};
+    if (was) spt_drawn_changed();
 }
 
 // Connects to the session at one of the host's addresses.
@@ -461,8 +480,7 @@ STATUS static enum status screen_follow(struct spt_screen_link *l, struct error 
         }
         size_t got = 0;
         enum platform_stream_failure why;
-        if (platform_stream_read_within(stream, chunk, sizeof chunk, SCREEN_READ_MS, &got, &why, err) != status_ok) {
-            if (why == platform_stream_timed_out) continue;
+        if (platform_stream_read_within(stream, chunk, sizeof chunk, 0, &got, &why, err) != status_ok) {
             result = status_failed;
             break;
         }
@@ -613,11 +631,7 @@ static void screen_own_follower(void *arg) {
             buf_drop(&text);
         }
         platform_mutex_lock(&l->lock);
-        l->settled = true;
-        l->connected = false;
-        // what the session said is no longer known
-        decl_drop(&spt_problems_decl, &l->problems);
-        l->problems = (struct spt_problems){0};
+        screen_away_locked(l);
         platform_mutex_unlock(&l->lock);
         // the next ask's pace, cut short by stopping (the time running out is the pause done)
         struct error paused;
@@ -625,6 +639,22 @@ static void screen_own_follower(void *arg) {
                                &paused);
     }
     buf_drop(&said);
+}
+
+// Sleeps until the screen may have changed, or for wait_ms (UINT64_MAX: no more than that); false as the link stops.
+// *sending: whether this PC sends it now; *take: and whether it has to take control first. last, the screen as it was sent
+// last, is emptied when it is to go whole.
+static bool screen_sender_wait(struct spt_screen_link *l, uint64_t wait_ms, struct buf *last, bool *sending,
+                               bool *take) {
+    bool woken = false;
+    if (platform_queue_recv_ms(l->wake, &woken, wait_ms) == platform_recv_closed) return false;
+    platform_mutex_lock(&l->lock);
+    *sending = l->connected && l->in_control;
+    *take = *sending && l->take_due;
+    if (l->whole) buf_clear(last);
+    l->whole = false;
+    platform_mutex_unlock(&l->lock);
+    return true;
 }
 
 // While in control, tells the session so, and sends the screen whenever it changes (send_changes).
@@ -635,35 +665,30 @@ static void screen_own_sender(void *arg) {
     buf_init(&screen, l->a);
     buf_init(&line, l->a);
     buf_init(&holder, l->a);
-    for (;;) {
-        bool woken = false;
-        if (platform_queue_recv_ms(l->wake, &woken, SCREEN_POLL_MS) == platform_recv_closed) break;
-        platform_mutex_lock(&l->lock);
-        const bool sending = l->connected && l->in_control;
-        const bool take = sending && l->take_due;
-        platform_mutex_unlock(&l->lock);
-        if (!sending) {
-            // sent again in full once this PC is in control
-            buf_clear(&last);
-            continue;
-        }
+    uint64_t wait = UINT64_MAX;
+    bool sending = false, take = false;
+    while (screen_sender_wait(l, wait, &last, &sending, &take)) {
+        wait = UINT64_MAX;
+        if (!sending) continue;
         buf_clear(&holder);
         screen_holder(l, &holder);
         struct error err;
         if (holder.len == 0) continue; // the session is moving: the follower asks for its next PC
         if (take && screen_take(l, buf_str(&holder), &err) != status_ok) {
             spt_log(spt_log_warn, "Failed to take control of the shared screen: %s", err.text);
+            wait = SCREEN_RECONNECT_MS;
             continue;
         }
         buf_clear(&screen);
         spt_state_lock(l->state);
         decl_json_write(&spt_screen_decl, &l->state->ui.screen, decl_json_compact, &screen);
-        spt_state_unlock(l->state);
+        spt_state_unlock_read(l->state);
         if (str_eq(buf_str(&screen), buf_str(&last))) continue;
         buf_clear(&line);
         spt_to_session_screen(&line, buf_str(&l->pc), buf_str(&screen));
         if (screen_say(l, buf_str(&holder), buf_str(&line), &err) != status_ok) {
             spt_log(spt_log_warn, "Failed to send the shared screen: %s", err.text);
+            wait = SCREEN_RECONNECT_MS;
             continue;
         }
         buf_clear(&last);
@@ -679,36 +704,41 @@ static void screen_own_sender(void *arg) {
 
 static void screen_follower(void *arg) {
     struct spt_screen_link *l = arg;
+    struct spt_tries tries;
+    spt_tries_init(&tries, l->a);
     while (!screen_stopping(l)) {
         struct error err;
         if (screen_follow(l, &err) != status_ok && !screen_stopping(l)) {
-            spt_log(spt_log_warn, "The shared screen's connection to %.*s ended: %s", (int)l->server.len,
-                    l->server.ptr, err.text);
+            platform_mutex_lock(&l->lock);
+            if (l->connected) spt_tries_worked(&tries);
+            platform_mutex_unlock(&l->lock);
+            if (spt_tries_new(&tries, error_text(&err))) {
+                spt_log(spt_log_warn, "The shared screen's connection to %.*s ended: %s", (int)l->server.len,
+                        l->server.ptr, err.text);
+            }
             // The screen says it in plain words: the log above has the error itself.
             struct buf text;
             buf_init(&text, l->a);
-            buf_format(&text,
-                       str_starts_with(str_from(err.text), STR(SCREEN_UNREAD))
-                           ? "The music session on %.*s says what this spt can't read; the log says what"
-                           : "Can't reach the music session on %.*s; still trying",
-                       (int)l->server.len, l->server.ptr);
+            if (str_starts_with(error_text(&err), STR(SCREEN_UNREAD))) {
+                buf_format(&text, "The music session on %.*s says what this spt can't read; the log says what",
+                           (int)l->server.len, l->server.ptr);
+            } else {
+                buf_put(&text, STR("The house's music session doesn't answer"));
+            }
             spt_problem_set(spt_problem_screen, buf_str(&text));
             buf_drop(&text);
         }
         platform_mutex_lock(&l->lock);
-        l->settled = true;
-        l->connected = false;
         if (l->has_stream) platform_stream_close(&l->stream);
         l->has_stream = false;
-        // what the session said is no longer known
-        decl_drop(&spt_problems_decl, &l->problems);
-        l->problems = (struct spt_problems){0};
+        screen_away_locked(l);
         platform_mutex_unlock(&l->lock);
         // the reconnect's pace, cut short by stopping (the time running out is the pause done)
         struct error paused;
-        (void)retry_ready_wait(l->stopped, STR("the link's end"), SCREEN_RECONNECT_MS, nullptr, screen_stopped, l,
+        (void)retry_ready_wait(l->stopped, STR("the link's end"), spt_tries_pause(&tries), nullptr, screen_stopped, l,
                                &paused);
     }
+    spt_tries_drop(&tries);
 }
 
 // While in control, sends the screen whenever it changes (send_changes).
@@ -718,27 +748,22 @@ static void screen_sender(void *arg) {
     buf_init(&last, l->a);
     buf_init(&screen, l->a);
     buf_init(&line, l->a);
-    for (;;) {
-        bool woken = false;
-        if (platform_queue_recv_ms(l->wake, &woken, SCREEN_POLL_MS) == platform_recv_closed) break;
-        platform_mutex_lock(&l->lock);
-        bool sending = l->connected && l->in_control;
-        platform_mutex_unlock(&l->lock);
-        if (!sending) {
-            // sent again in full once this PC is in control
-            buf_clear(&last);
-            continue;
-        }
+    uint64_t wait = UINT64_MAX;
+    bool sending = false, take = false; // spt_screen_take_control says it itself here
+    while (screen_sender_wait(l, wait, &last, &sending, &take)) {
+        wait = UINT64_MAX;
+        if (!sending) continue;
         buf_clear(&screen);
         spt_state_lock(l->state);
         decl_json_write(&spt_screen_decl, &l->state->ui.screen, decl_json_compact, &screen);
-        spt_state_unlock(l->state);
+        spt_state_unlock_read(l->state);
         if (str_eq(buf_str(&screen), buf_str(&last))) continue;
         buf_clear(&line);
         spt_to_session_screen(&line, buf_str(&l->pc), buf_str(&screen));
         struct error err;
         if (screen_send(l, buf_str(&line), &err) != status_ok) {
             spt_log(spt_log_warn, "Failed to send the shared screen: %s", err.text);
+            wait = SCREEN_RECONNECT_MS;
             continue;
         }
         buf_clear(&last);

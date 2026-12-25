@@ -1,6 +1,7 @@
 // The app's shared state (state/mod.rs).
 #include "app_state.h"
 
+#include "drawn.h"
 #include "spotify_player.h"
 
 void spt_state_init(struct spt_state *s, const struct spt_configs *configs, struct allocator *a) {
@@ -40,6 +41,11 @@ void spt_state_lock(struct spt_state *s) {
 }
 
 void spt_state_unlock(struct spt_state *s) {
+    platform_mutex_unlock(&s->lock);
+    spt_drawn_changed();
+}
+
+void spt_state_unlock_read(struct spt_state *s) {
     platform_mutex_unlock(&s->lock);
 }
 

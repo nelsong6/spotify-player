@@ -1,6 +1,7 @@
 // What's wrong right now (problem.rs).
 #include "problem.h"
 
+#include "drawn.h"
 #include "platform.h"
 #include "yyjson.h"
 
@@ -65,10 +66,17 @@ struct problem_list {
     struct platform_mutex lock;
     uint64_t version;
     struct spt_problems list;
-    void (*told)(void *ctx); // called after each change, under no lock of the list's; the session's alone
+    void (*told)(void *ctx); // called after each change, under no lock of the list's
     void *ctx;
 };
-static struct problem_list problems = {.lock = PLATFORM_MUTEX_INIT}, session = {.lock = PLATFORM_MUTEX_INIT};
+
+static void problems_drawn(void *ctx) {
+    (void)ctx;
+    spt_drawn_changed();
+}
+
+static struct problem_list problems = {.lock = PLATFORM_MUTEX_INIT, .told = problems_drawn},
+                           session = {.lock = PLATFORM_MUTEX_INIT};
 
 static void lock(struct problem_list *l) {
     platform_mutex_lock(&l->lock);

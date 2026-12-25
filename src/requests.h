@@ -42,10 +42,8 @@ void spt_request_tracker_drop(struct spt_request_tracker *t);
 uint64_t spt_request_start(struct spt_request_tracker *t, str request, str action);
 // It ends; a failure is kept, the oldest past SPT_MAX_FAILURES dropped.
 void spt_request_finish(struct spt_request_tracker *t, uint64_t id, bool failed, str error);
-// The longest-running request a person asked for, once it has run for after_ms: its action and
-// how long it has run. False when there is none.
-bool spt_request_slowest_action(const struct spt_request_tracker *t, uint64_t after_ms, str *action,
-                                uint64_t *running_ms);
+// The longest-running request a person asked for: its action and how long it has run. False when there is none.
+bool spt_request_slowest_action(const struct spt_request_tracker *t, str *action, uint64_t *running_ms);
 // The requests running (by id, as spt_in_flight records) and the failures, each written by w as a
 // JSON list, as the CLI's get key app shows them.
 void spt_request_write_in_flight(const struct spt_request_tracker *t, struct decl_json_writer *w);

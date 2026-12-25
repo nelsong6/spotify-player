@@ -60,8 +60,7 @@ void spt_request_finish(struct spt_request_tracker *t, uint64_t id, bool failed,
     f->at = now > 0 ? (uint64_t)now / 1000 : 0;
 }
 
-bool spt_request_slowest_action(const struct spt_request_tracker *t, uint64_t after_ms, str *action,
-                                uint64_t *running_ms) {
+bool spt_request_slowest_action(const struct spt_request_tracker *t, str *action, uint64_t *running_ms) {
     uint64_t now = platform_timer_ms();
     bool found = false;
     for (size_t i = 0; i < t->in_flight_len; i++) {
@@ -69,7 +68,7 @@ bool spt_request_slowest_action(const struct spt_request_tracker *t, uint64_t af
         if (r->action.len == 0) continue;
         uint64_t running = now - r->started_ms;
         // max_by_key keeps the last of equals
-        if (running >= after_ms && (!found || running >= *running_ms)) {
+        if (!found || running >= *running_ms) {
             found = true;
             *action = r->action;
             *running_ms = running;
