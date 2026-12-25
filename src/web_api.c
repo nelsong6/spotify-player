@@ -419,7 +419,7 @@ STATUS enum status spt_web_followed_artists(struct spt_web *w, struct spt_artist
     // cursor-based: each page names the next
     struct buf endpoint;
     buf_init(&endpoint, w->a);
-    buf_put(&endpoint, STR("me/following?type=artist"));
+    buf_put(&endpoint, STR("me/following?type=artist&limit=50"));
     enum status result = status_ok;
     for (;;) {
         yyjson_doc *doc = nullptr;
