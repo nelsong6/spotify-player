@@ -1029,14 +1029,25 @@ STATUS static enum status app_sure(struct spt_session_app *app, uint64_t turn, s
     return app_wanted(app, turn, err);
 }
 
+// Whether what lay on the house's log is in the database. Where a last session is there already, as after every update,
+// nothing of before can come instead of it: the music isn't kept waiting until this run has looked at the log.
+STATUS static enum status app_brought(struct app_run *r, struct error *err) {
+    if (spt_brought_is()) return status_ok;
+    struct allocator *a = r->app->a;
+    struct spt_rec_last_session last;
+    bool found = false;
+    struct error why;
+    const bool read = spt_last_session_read(a, &last, &found, r->asks, &why) == status_ok;
+    if (read) lang_clear(a, &spt_rec_last_session_desc, &last);
+    if (read && found) return status_ok;
+    error_set(err, "the plays from before aren't in spotify-player's database yet");
+    return status_failed;
+}
+
 // lib.rs's start_app, session half, and new_connection: signed in, and playing as the Connect device. A stop meanwhile
 // cuts it short.
 STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t turn, struct app_run **out,
                                         struct error *err) {
-    if (!spt_brought_is()) {
-        error_set(err, "the plays from before aren't in spotify-player's database yet");
-        return status_failed;
-    }
     struct allocator *a = app->a;
     struct app_run *r = ALLOC_ZEROED(a, struct app_run, 1);
     r->app = app;
@@ -1080,6 +1091,9 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
         app->cut = r;
         platform_mutex_unlock(&app->lock);
         result = app_wanted(app, turn, err); // looked at once a stop would cut it
+        if (result == status_ok) {
+            result = app_brought(r, err);
+        }
         // the access points apresolve gives, in its order, as connect_with_retry tries them
         struct buf hosts[3];
         struct librespot_access_point points[3] = {};

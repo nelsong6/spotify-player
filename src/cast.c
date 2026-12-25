@@ -16,6 +16,10 @@
 #include <string.h>
 
 #define CAST_RECONNECT_MS ((uint64_t)2000)
+// ix's own session is away for a second or two as it goes to another PC or an update: it is called again sooner for so
+// long after it was there.
+#define CAST_MOVES_MS ((uint64_t)15000)
+#define CAST_MOVES_RECONNECT_MS ((uint64_t)100)
 #define CAST_TIME_SYNC_MS ((uint64_t)1000)
 // Time requests sent back to back after connecting, so the clock is right before the first chunk.
 #define CAST_QUICK_SYNCS ((uint32_t)50)
@@ -838,13 +842,23 @@ static void cast_connection_run(void *arg) {
     struct buf text;
     buf_init(&text, c->a);
     str server = buf_str(&c->server);
+    uint64_t there = platform_timer_ms(); // when the session was there last, or this began
+    bool said = false;                    // that it isn't, since then
     while (!cast_stopping(c)) {
+        const uint64_t from = platform_timer_ms();
         buf_clear(&f.context);
         f.root = (struct error){0};
         f.unreached = false;
         if (c->own) cast_own_connect(c, &f);
         else cast_connect(c, &f);
-        if (!cast_stopping(c)) {
+        const uint64_t now = platform_timer_ms();
+        if (now - from >= CAST_RECONNECT_MS) {
+            there = now;
+            said = false;
+        }
+        const bool moves = c->own && now - there < CAST_MOVES_MS;
+        if (!cast_stopping(c) && !(moves && said)) {
+            said = true;
             buf_clear(&text);
             if (f.context.len > 0) buf_format(&text, "%.*s: ", (int)f.context.len, f.context.ptr);
             buf_format(&text, "%s", f.root.text);
@@ -866,7 +880,7 @@ static void cast_connection_run(void *arg) {
             }
             spt_problem_set(spt_problem_audio, buf_str(&text));
         }
-        (void)cast_pause(c, CAST_RECONNECT_MS, false);
+        (void)cast_pause(c, moves ? CAST_MOVES_RECONNECT_MS : CAST_RECONNECT_MS, false);
     }
     buf_drop(&text);
     buf_drop(&f.context);
