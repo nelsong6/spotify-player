@@ -178,6 +178,7 @@ struct app_ask {
     struct platform_queue *done; // enum status
     str what;                    // app_msg_steer's (spt_steer's), and how it went
     enum spt_steered how;
+    uint64_t until_ms; // on platform_timer_ms(), 0 for none: nothing is done after it, as nobody waits for it any more
     struct error *err;
 };
 
@@ -1045,11 +1046,20 @@ static void app_keeper_run(void *arg) {
     } while (retry_pause(r->stop, SPT_KEEPER_EVERY_MS));
 }
 
+// Whether it is past until_ms (0: it never is), so that nothing is done any more: music a person asked for, and was told
+// didn't come, doesn't begin by itself later.
+static bool app_too_late(uint64_t until_ms, struct error *err) {
+    if (until_ms == 0 || platform_timer_ms() <= until_ms) return false;
+    error_set(err, "it was asked for too long ago");
+    return true;
+}
+
 // The last session, loaded into Spirc where the PC before left it (restore_session, at each start): the same
 // track and place, playing or paused as it was, and on to the next song when its own had played out.
 //
-// play: a PC asked for it (/spt/resume), so it plays, and fails when there is nothing to resume.
-STATUS static enum status app_resume(struct spt_session_app *app, struct app_run *r, bool play, struct error *err) {
+// play: a PC asked for it (/spt/resume), so it plays, and fails when there is nothing to resume, or past until_ms.
+STATUS static enum status app_resume(struct spt_session_app *app, struct app_run *r, bool play, uint64_t until_ms,
+                                     struct error *err) {
     struct spt_rec_last_session saved;
     bool found = false;
     struct error why;
@@ -1060,7 +1070,9 @@ STATUS static enum status app_resume(struct spt_session_app *app, struct app_run
     enum status st = status_ok;
     struct librespot_load_request load;
     bool then_next = false;
-    if (found && spt_last_session_resume(&saved, &load, &then_next)) {
+    if (app_too_late(until_ms, err)) { // the read waits for the database, which may have no PC for a while
+        st = status_failed;
+    } else if (found && spt_last_session_resume(&saved, &load, &then_next)) {
         if (play) load.start_playing = true;
         const str at = saved.has_current_uri ? saved.current_uri : STR("its start");
         spt_log(spt_log_info, "Resuming the last session at %.*s, %u ms, %s", (int)at.len, at.ptr,
@@ -1095,6 +1107,7 @@ STATUS static enum status app_resume(struct spt_session_app *app, struct app_run
 // spt_steer: the session's own player told, whatever Spotify plays elsewhere. A song is on it only while Spotify counts
 // it as the active player: once another took over, or nothing played for long, it has none, and play loads the last one.
 STATUS static enum status app_steer(struct spt_session_app *app, struct app_run *r, struct app_ask *ask) {
+    if (app_too_late(ask->until_ms, ask->err)) return status_failed;
     spt_cast_server_look(app->cast);
     platform_mutex_lock(&app->lock);
     const bool playing = r->shown.is_playing, on = r->shown.track_uri.len > 0;
@@ -1107,7 +1120,7 @@ STATUS static enum status app_steer(struct spt_session_app *app, struct app_run 
             ask->how = spt_steered_unheard;
             return status_ok;
         }
-        if (!on) return app_resume(app, r, true, ask->err);
+        if (!on) return app_resume(app, r, true, ask->until_ms, ask->err);
         order = (struct librespot_spirc_order){.kind = librespot_spirc_play};
     } else if (str_eq(ask->what, STR("pause"))) {
         order = (struct librespot_spirc_order){.kind = librespot_spirc_pause};
@@ -1326,7 +1339,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
     }
     if (result == status_ok) {
         // queued for Spirc's loop, before the threads that read the place start
-        if (app_resume(app, r, false, err) != status_ok) {
+        if (app_resume(app, r, false, 0, err) != status_ok) {
             spt_log(spt_log_warn, "The last session wasn't resumed: %s", err->text);
         }
         // the player playing along with a followed device, into the same sink (only one of them plays at a time)
@@ -1503,7 +1516,7 @@ static void app_control_run(void *arg) {
             enum status st = status_failed;
             if (app->run != nullptr) {
                 st = m.kind == app_msg_steer ? app_steer(app, app->run, m.ask)
-                                             : app_resume(app, app->run, true, m.ask->err);
+                                             : app_resume(app, app->run, true, m.ask->until_ms, m.ask->err);
             } else {
                 error_set(m.ask->err, SPT_CAST_NOT_HERE);
             }
@@ -1846,7 +1859,9 @@ STATUS static enum status app_relay_resume(void *ctx, struct error *err) {
 }
 
 STATUS static enum status app_relay_steer(void *ctx, str what, enum spt_steered *how, struct error *err) {
-    struct app_ask ask = {.what = what, .how = spt_steered_done, .err = err};
+    // a little less than the asker waits, so that what is done is also told
+    struct app_ask ask = {.what = what, .how = spt_steered_done, .err = err,
+                          .until_ms = platform_timer_ms() + SPT_STEER_MS - 500};
     const enum status st = app_relay_ask(ctx, app_msg_steer, &ask);
     *how = ask.how;
     return st;

@@ -41,6 +41,8 @@ void spt_relay_unserve(struct authclient_link *link);
 
 // The answer to /spt/steer/<what>, in a word.
 str spt_relay_steered(enum spt_steered how);
+// How long spt_steer tries to reach the session, and then waits for its answer. The session does nothing after that.
+#define SPT_STEER_MS ((uint64_t)4 * 1000)
 
 // An answer's status line for a Web API call that failed as why says: Spotify's own ("404 Not Found") when it
 // answered, or 502 when it didn't.

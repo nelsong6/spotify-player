@@ -38,8 +38,6 @@ struct secrets_app spt_relay_secrets(void) {
 #define RELAY_TIMEOUT_MS ((uint64_t)3 * 60 * 1000)
 #define RELAY_RECONNECT_MS ((uint64_t)30 * 1000)
 #define RELAY_RECONNECT_INTERVAL_MS ((uint64_t)1000)
-// How long spt_steer tries to reach the session, and then waits for it.
-#define RELAY_STEER_MS ((uint64_t)4 * 1000)
 #define RELAY_KEY_HEADER "x-spt-key"
 
 void spt_relay_base_url(struct buf *out, str cast_server) {
@@ -481,8 +479,8 @@ STATUS enum status spt_steer(str what, enum spt_steered *how, struct error *err)
     struct spt_relay r;
     spt_relay_init_own(&r, spt_cast_session_ix(), alloc_heap());
     // a person waits for it, and music that starts half a minute late is worse than none
-    r.reconnect_ms = RELAY_STEER_MS;
-    r.answer_ms = RELAY_STEER_MS;
+    r.reconnect_ms = SPT_STEER_MS;
+    r.answer_ms = SPT_STEER_MS;
     struct buf path;
     buf_init(&path, r.a);
     buf_format(&path, "/spt/steer/%.*s", (int)what.len, what.ptr);
