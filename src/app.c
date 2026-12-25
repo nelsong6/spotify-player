@@ -185,10 +185,11 @@ void spt_app_screen(struct spt_app *app, struct platform_buf_list *out) {
     platform_mutex_unlock(&app->screen_lock);
 }
 
-// The mouse capture on or off, as the app takes the mouse or leaves it to the terminal.
+// The mouse capture on or off, as the app takes the mouse or leaves it to the terminal. In a native pane a drag
+// selects text either way.
 static void app_mouse(const struct spt_app *app, bool capture) {
     if (app->pane != nullptr) {
-        tui_native_mouse_mode(app->pane, capture ? lang_mouse_mode_any : lang_mouse_mode_none);
+        tui_native_mouse_mode(app->pane, capture ? lang_mouse_mode_standard : lang_mouse_mode_none);
         return;
     }
     struct error err;
