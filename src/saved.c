@@ -65,11 +65,31 @@ void spt_saved_read(str path, struct spt_save *out, struct allocator *a) {
 
 // How long the next window says what the last one left undone.
 #define SAVED_UNDONE_SHOWN_MS ((uint64_t)60 * 1000)
+// A press older than this isn't told again, but named: he has pressed again, or changed his mind.
+#define SAVED_AGAIN_MS ((int64_t)10 * 1000)
+
+// What of the last window's words is told again; the rest is named with what else is undone.
+static void saved_again(struct spt_saving *s, str left, struct buf *undone) {
+    const int64_t now = platform_unix_ms();
+    int64_t at = 0;
+    str words;
+    while (spt_changes_next(&left, &at, &words)) {
+        if (at <= now && now - at <= SAVED_AGAIN_MS) {
+            buf_put(&s->again, words);
+            buf_put_byte(&s->again, '\n');
+        } else {
+            if (undone->len > 0) buf_put(undone, STR(", "));
+            buf_put(undone, words);
+        }
+    }
+}
 
 STATUS enum status spt_saving_open(struct spt_saving *s, str path, bool restore, struct spt_state *state,
                                    struct allocator *a, struct error *err) {
     *s = (struct spt_saving){.a = a};
     buf_init(&s->was_undone, a);
+    buf_init(&s->was_again, a);
+    buf_init(&s->again, a);
     if (saved_file_open(path, &s->file, err) != status_ok) return status_failed;
     s->open = true;
     struct spt_save saved = {0};
@@ -84,14 +104,19 @@ STATUS enum status spt_saving_open(struct spt_saving *s, str path, bool restore,
             spt_save_restore(&saved, state);
             spt_state_unlock(state);
         }
-        if (saved.undone.len > 0) {
+        struct buf undone;
+        buf_init(&undone, a);
+        buf_put(&undone, saved.undone);
+        saved_again(s, saved.again, &undone);
+        if (undone.len > 0) {
             struct buf text;
             buf_init(&text, a);
-            buf_format(&text, "As spt closed last time, this may not have gone through: %.*s", (int)saved.undone.len,
-                       saved.undone.ptr);
+            buf_format(&text, "As spt closed last time, this may not have gone through: %.*s", (int)undone.len,
+                       undone.ptr);
             spt_problem_show_for(spt_problem_command, buf_str(&text), SAVED_UNDONE_SHOWN_MS);
             buf_drop(&text);
         }
+        buf_drop(&undone);
     }
     lang_clear(a, &spt_save_desc, &saved);
     spt_saving_write(s, state);
@@ -100,19 +125,23 @@ STATUS enum status spt_saving_open(struct spt_saving *s, str path, bool restore,
 
 void spt_saving_write(struct spt_saving *s, struct spt_state *state) {
     if (!s->open || save_lent()) return;
-    struct buf undone;
+    struct buf undone, again;
     buf_init(&undone, s->a);
-    spt_changes_text(&state->changes, &undone);
+    buf_init(&again, s->a);
+    spt_changes_text(&state->changes, &undone, &again);
     spt_state_lock(state);
     struct spt_save save;
     spt_save_fill(&save, state);
     save.undone = buf_str(&undone);
+    save.again = buf_str(&again);
     const struct spt_theme *theme = state->ui.theme;
     spt_state_unlock(state);
     // the theme's name lives in the configs, which outlive the state, so it holds past the lock
     if (s->written && s->was_open == save.open && s->was_mouse_to_terminal == save.mouse_to_terminal &&
-        s->was_theme == theme && str_eq(buf_str(&s->was_undone), save.undone)) {
+        s->was_theme == theme && str_eq(buf_str(&s->was_undone), save.undone) &&
+        str_eq(buf_str(&s->was_again), save.again)) {
         buf_drop(&undone);
+        buf_drop(&again);
         return;
     }
     struct error err;
@@ -120,6 +149,7 @@ void spt_saving_write(struct spt_saving *s, struct spt_state *state) {
         if (!s->failed) spt_log(spt_log_error, "The save can't be written: %s", err.text);
         s->failed = true;
         buf_drop(&undone);
+        buf_drop(&again);
         return;
     }
     s->written = true;
@@ -128,7 +158,10 @@ void spt_saving_write(struct spt_saving *s, struct spt_state *state) {
     s->was_theme = theme;
     buf_clear(&s->was_undone);
     buf_put(&s->was_undone, save.undone);
+    buf_clear(&s->was_again);
+    buf_put(&s->was_again, save.again);
     buf_drop(&undone);
+    buf_drop(&again);
 }
 
 void spt_saving_close(struct spt_saving *s) {
@@ -141,6 +174,8 @@ void spt_saving_close(struct spt_saving *s) {
     }
     save_close(&s->file);
     buf_drop(&s->was_undone);
+    buf_drop(&s->was_again);
+    buf_drop(&s->again);
     *s = (struct spt_saving){.a = s->a};
 }
 

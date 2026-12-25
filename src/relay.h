@@ -106,6 +106,17 @@ STATUS enum status spt_relay_lyrics(struct spt_relay *r, str track_id, struct sp
 DECL_RECORD(spt_radio_ids, SPT_RADIO_IDS_FIELDS);
 // A radio's track ids, from its seed's URI.
 STATUS enum status spt_relay_radio(struct spt_relay *r, str seed_uri, struct spt_radio_ids *out, struct error *err);
+// How the session's reason begins for words it doesn't know: it runs an older ix.
+#define SPT_STEER_UNKNOWN "the session can't be told "
+// Told whether it is certain that no session has heard what it is to be told: before each try that it may have been, after
+// one that didn't reach it that it hasn't.
+struct spt_relay_unheard {
+    void (*tell)(void *ctx, bool certain);
+    void *ctx;
+};
+// spt_steer over this relay to ix's own session, whose tries it has. unheard: nullptr, or told as it goes.
+STATUS enum status spt_relay_steer(struct spt_relay *r, str what, const struct spt_relay_unheard *unheard,
+                                   enum spt_steered *how, struct error *err);
 // Has the session resume the radio where it left off.
 STATUS enum status spt_relay_resume(struct spt_relay *r, struct error *err);
 // Has the session mute or unmute a PC, by its cast id.

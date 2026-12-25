@@ -100,4 +100,7 @@ message Save {
   // What he asked for that has no answer yet, or failed as spt closed ("add to the playlist, play"): the next window
   // says it, also after a crash or a release.
   string undone = 6;
+  // What of it the session was being told, in words that say how the music is to be (changes.h): a line each, when it was
+  // asked for (Unix ms), a space, the words ("pause"). The next window tells the session again, if it isn't long ago.
+  string again = 7;
 }

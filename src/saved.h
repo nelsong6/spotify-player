@@ -32,7 +32,8 @@ struct spt_saving {
     bool written;
     bool was_open, was_mouse_to_terminal;
     const struct spt_theme *was_theme;
-    struct buf was_undone;
+    struct buf was_undone, was_again;
+    struct buf again; // what the last window was telling the session as it ended: words of spt_steer's, a line each
     bool failed; // a write that failed, said once
 };
 
