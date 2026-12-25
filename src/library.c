@@ -57,6 +57,7 @@ STATUS static enum status read_part(struct spt_user_data *data, enum spt_file_ca
         struct spt_liked_file file;
         if (decl_json_read(&spt_liked_file_decl, text, &file, a, err) != status_ok) return status_failed;
         data->saved_tracks.left_out = file.left_out;
+        data->saved_tracks.read_at = file.read_at;
         for (size_t i = 0; i < file.tracks.len; i++) {
             struct spt_liked_track *from = &file.tracks.items[i].value;
             typeof(data->saved_tracks.tracks.items) to = DECL_PUSH(data->saved_tracks.tracks, a); // in key order too
@@ -134,6 +135,8 @@ STATUS enum status spt_user_data_store(const struct spt_user_data *data, enum sp
         decl_json_object_begin(&w);
         decl_json_key(&w, STR("left_out"));
         decl_json_u64(&w, data->saved_tracks.left_out);
+        decl_json_key(&w, STR("read_at"));
+        decl_json_u64(&w, data->saved_tracks.read_at);
         decl_json_key(&w, STR("tracks"));
         decl_json_object_begin(&w);
         for (size_t i = 0; i < data->saved_tracks.tracks.len; i++) {
@@ -310,18 +313,18 @@ bool spt_user_data_liked_now(struct spt_user_data *data, const struct spt_track 
     return true;
 }
 
-void spt_user_data_liked_all(struct spt_user_data *data, const struct spt_track *tracks, size_t count,
-                             size_t left_out) {
+void spt_user_data_liked_all(struct spt_user_data *data, const struct spt_track *tracks, size_t count, size_t total,
+                             uint64_t read_at) {
     decl_drop(&spt_saved_tracks_decl, &data->saved_tracks);
-    data->saved_tracks = (struct spt_saved_tracks){.left_out = left_out};
+    data->saved_tracks = (struct spt_saved_tracks){.read_at = read_at};
     for (size_t i = 0; i < count; i++) {
         struct spt_track track = tracks[i]; // its texts stay the caller's
         track.place = i;
-        const struct spt_track *same = liked_as(data, &track);
-        if (same == nullptr) spt_user_data_save_track(data, &track);
-        // else liked twice, as two songs; or read twice, as the list moved between two pages
-        else if (same->added_at != track.added_at) data->saved_tracks.left_out++;
+        // one that is there already was liked twice, as two songs, or read twice, as the list moved between two pages
+        if (liked_as(data, &track) == nullptr) spt_user_data_save_track(data, &track);
     }
+    const size_t kept = data->saved_tracks.tracks.len;
+    data->saved_tracks.left_out = total > kept ? total - kept : 0;
 }
 
 static int liked_compare(const void *x, const void *y, void *ctx) {

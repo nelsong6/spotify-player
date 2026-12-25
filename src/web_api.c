@@ -391,13 +391,15 @@ STATUS enum status spt_web_liked_page(struct spt_web *w, size_t from, struct spt
     buf_drop(&url);
     if (result != status_ok) return result;
     yyjson_val *root = yyjson_doc_get_root(doc), *items = yyjson_obj_get(root, "items");
-    if (yyjson_is_arr(items)) {
+    yyjson_val *total = yyjson_obj_get(root, "total");
+    if (yyjson_is_arr(items) && yyjson_is_uint(total)) {
+        const size_t size = yyjson_arr_size(items);
         web_each_of(items, web_each_track_item, &(struct web_fill){&out->tracks.items, w->a});
-        out->left_out = yyjson_arr_size(items) - out->tracks.items.len;
-        out->total = (size_t)yyjson_get_uint(yyjson_obj_get(root, "total"));
-        out->last = yyjson_arr_size(items) < WEB_PAGE_LIMIT;
+        out->left_out = size - out->tracks.items.len;
+        out->total = (size_t)yyjson_get_uint(total);
+        out->last = size == 0 || from + size >= out->total;
     } else {
-        error_set(err, "json parse error: a page without its items");
+        error_set(err, "json parse error: a page without its items or their total");
         result = status_failed;
     }
     yyjson_doc_free(doc);

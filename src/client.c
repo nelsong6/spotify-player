@@ -1011,6 +1011,10 @@ static void client_tracks_context(struct spt_context *out, struct spt_track_list
     buf_put(&out->desc, desc);
 }
 
+// How long after the liked tracks were last read to the end the count is taken to say that they are the known ones. It
+// says nothing of one that can't be played any more, or can again.
+#define CLIENT_LIKED_KNOWN_MS ((uint64_t)30 * 24 * 60 * 60 * 1000)
+
 // The liked tracks as they are known, put on their page; ttl_ms 0: it is still to be loaded. Under the lock.
 static void client_show_known(struct spt_client *c, uint64_t ttl_ms) {
     struct spt_state *s = c->state;
@@ -1048,6 +1052,7 @@ STATUS static enum status client_get_liked(struct spt_client *c, uint64_t reques
     struct spt_track_list tracks = {0};
     size_t left_out = 0, total = 0;
     bool known = false, whole = false, moved = false;
+    const uint64_t now = (uint64_t)platform_unix_ms();
     enum status result = status_ok;
     spt_state_lock(s);
     if (c->liked != nullptr) { // they are being read: their page gets them
@@ -1078,15 +1083,15 @@ STATUS static enum status client_get_liked(struct spt_client *c, uint64_t reques
         decl_drop(&spt_track_list_decl, &page.tracks);
         left_out += page.left_out;
         whole = page.last;
-        known = !whole && !moved && spt_user_data_liked_now(data, tracks.items.items, tracks.items.len, total);
+        known = !whole && !moved && now - data->saved_tracks.read_at < CLIENT_LIKED_KNOWN_MS &&
+                spt_user_data_liked_now(data, tracks.items.items, tracks.items.len, total);
         if (!whole && !known) {
             client_show_liked(c, &tracks, total);
             spt_request_shows(&s->requests, request);
         }
     }
     c->liked = nullptr;
-    // with one more left out than there is, the count doesn't agree the next time, and they are read whole again
-    if (whole) spt_user_data_liked_all(data, tracks.items.items, tracks.items.len, left_out + (moved ? 1 : 0));
+    if (whole) spt_user_data_liked_all(data, tracks.items.items, tracks.items.len, total, moved ? 0 : now);
     decl_drop(&spt_track_list_decl, &tracks);
     if (result == status_ok) {
         client_show_known(c, SPT_TTL_MS);

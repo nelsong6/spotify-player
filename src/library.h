@@ -17,10 +17,12 @@ DECL_RECORD(spt_user, SPT_USER_FIELDS);
 
 // The liked tracks, keyed by the track's URI, in key order (a HashMap in the Rust); a track's place says which is first
 // of those liked in one second. left_out: how many more Spotify counts, that can't be played, or that it gives as a
-// track that is here already (one song of two albums).
+// track that is here already (one song of two albums). read_at: when they were last read to the end, in ms since 1970;
+// 0: never, or Spotify's list changed while they were.
 #define SPT_SAVED_TRACKS_FIELDS(X)                                                                                     \
     X(map(record(spt_track)), tracks, "tracks")                                                                        \
-    X(usize, left_out, "left_out")
+    X(usize, left_out, "left_out")                                                                                     \
+    X(u64, read_at, "read_at")
 DECL_RECORD(spt_saved_tracks, SPT_SAVED_TRACKS_FIELDS);
 
 // The SavedTracks file: the same, with what a track's own JSON hasn't.
@@ -31,7 +33,8 @@ DECL_RECORD(spt_saved_tracks, SPT_SAVED_TRACKS_FIELDS);
 DECL_RECORD(spt_liked_track, SPT_LIKED_TRACK_FIELDS);
 #define SPT_LIKED_FILE_FIELDS(X)                                                                                       \
     X(map(record(spt_liked_track)), tracks, "tracks")                                                                  \
-    X(usize, left_out, "left_out")
+    X(usize, left_out, "left_out")                                                                                     \
+    X(u64, read_at, "read_at")
 DECL_RECORD(spt_liked_file, SPT_LIKED_FILE_FIELDS);
 
 #define SPT_USER_DATA_FIELDS(X)                                                                                        \
@@ -83,9 +86,9 @@ void spt_track_copy(const struct spt_track *from, struct spt_track *to, struct a
 // The liked tracks by what Spotify says now: newest, the first count of its list, and total, how many it counts. The
 // others stay as they are known, when the count says that they are the same; else false, and nothing is changed.
 bool spt_user_data_liked_now(struct spt_user_data *data, const struct spt_track *newest, size_t count, size_t total);
-// All the liked tracks, read whole in Spotify's order, and how many of that list were left out as they were read.
-void spt_user_data_liked_all(struct spt_user_data *data, const struct spt_track *tracks, size_t count,
-                             size_t left_out);
+// All the liked tracks, read to the end in Spotify's order, and total, how many it counts.
+void spt_user_data_liked_all(struct spt_user_data *data, const struct spt_track *tracks, size_t count, size_t total,
+                             uint64_t read_at);
 // Copies of the liked tracks in Spotify's order, the newest first, into out.
 struct spt_track_list;
 void spt_user_data_liked(const struct spt_user_data *data, struct spt_track_list *out, struct allocator *a);
