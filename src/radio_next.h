@@ -24,10 +24,11 @@ struct spt_next_from {
     struct retry_stop *stop; // ends its waits for the last session's record; nullptr: none
     void *ctx;
     enum spt_next_now (*now)(void *ctx);
-    // The Web API, waiting out its rate limit; a song's details as the Web API's track JSON; the ids of the radio a
-    // song or playlist seeds, a JSON array.
+    // The Web API, waiting out its rate limit; songs' details as librespot_tracks_web_json gives them; the ids of the radio
+    // a song or playlist seeds, a JSON array.
     spt_web_get_fn *web;
-    enum status (*song)(void *ctx, const struct librespot_spotify_uri *track, struct buf *out, struct error *err);
+    enum status (*songs)(void *ctx, const struct librespot_spotify_uri *songs, size_t count, struct buf *out,
+                         struct error *err);
     enum status (*radio)(void *ctx, str seed_uri, struct buf *out, struct error *err);
     enum status (*load)(void *ctx, const struct librespot_load_request *load, struct error *err);
 };

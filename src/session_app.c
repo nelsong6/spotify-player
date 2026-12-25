@@ -1098,10 +1098,10 @@ STATUS static enum status app_next_web(void *ctx, str endpoint, struct buf *out,
     return spt_web_session_accepted(&web, STR("GET"), endpoint, false, STR(""), out, err);
 }
 
-STATUS static enum status app_next_song(void *ctx, const struct librespot_spotify_uri *track, struct buf *out,
-                                        struct error *err) {
+STATUS static enum status app_next_songs(void *ctx, const struct librespot_spotify_uri *songs, size_t count,
+                                         struct buf *out, struct error *err) {
     const struct app_run *r = ctx;
-    return librespot_track_web_json(r->http, track, out, err);
+    return librespot_tracks_web_json(r->http, songs, count, out, err);
 }
 
 STATUS static enum status app_next_ids(void *ctx, str seed_uri, struct buf *out, struct error *err) {
@@ -1130,7 +1130,7 @@ static void app_next_run(void *arg) {
                                        .ctx = r,
                                        .now = app_next_now,
                                        .web = app_next_web,
-                                       .song = app_next_song,
+                                       .songs = app_next_songs,
                                        .radio = app_next_ids,
                                        .load = app_next_load};
     struct librespot_spotify_uri ended;
@@ -2094,23 +2094,38 @@ static void app_web_done(struct spt_session_app *app) {
     retry_ready_tell(app->web_idle);
 }
 
-// A song's details as a PC asks for them of the Web API ("tracks/<id>?..."), from the player's own metadata: a radio begun on
-// a PC asks for those of its fifty songs, which the budget would let out over two minutes. False: it isn't such a request, or
-// they didn't come.
-static bool app_relay_song(const struct app_run *r, str method, str endpoint, struct buf *out) {
-    const str tracks = STR("tracks/");
-    if (!str_eq(method, STR("GET")) || !str_starts_with(endpoint, tracks)) return false;
-    const str asked = str_slice(endpoint, tracks.len, endpoint.len - tracks.len);
-    struct buf uri;
-    buf_init(&uri, r->app->a);
-    spt_id_uri(&uri, spt_id_track, str_slice(asked, 0, str_find(asked, STR("?"))));
-    struct librespot_spotify_uri song;
+// Songs' details as a PC asks for them of the Web API, one's or several's ("tracks/<id>?...", "tracks?ids=<id>,<id>&..."), from
+// the player's own metadata: a radio begun on a PC asks for those of its fifty songs, which the budget would let out over two
+// minutes, and several at once Spotify refuses an app of one's own. False: it isn't such a request, or they didn't come.
+static bool app_relay_songs(const struct app_run *r, str method, str endpoint, struct buf *out) {
+    const str one = STR("tracks/"), many = STR(SPT_TRACKS_AT_ONCE);
+    const bool several = str_starts_with(endpoint, many);
+    if (!str_eq(method, STR("GET")) || (!several && !str_starts_with(endpoint, one))) return false;
+    const size_t from = several ? many.len : one.len;
+    str ids = str_slice(endpoint, from, endpoint.len - from);
+    ids = str_slice(ids, 0, str_find(ids, several ? STR("&") : STR("?")));
+    struct alloc_arena arena;
+    alloc_arena_init(&arena, r->app->a);
+    size_t most = 1, count = 0;
+    for (size_t i = 0; i < ids.len; i++) most += ids.ptr[i] == ',';
+    struct librespot_spotify_uri *songs = ALLOC_ZEROED(&arena.allocator, struct librespot_spotify_uri, most);
     struct error err;
-    const bool came = librespot_spotify_uri_read(buf_str(&uri), &song, &err) == status_ok &&
-                      librespot_track_web_json(r->http, &song, out, &err) == status_ok;
-    if (!came) spt_log(spt_log_warn, "%.*s's details come from the Web API: %s", (int)uri.len, uri.ptr, err.text);
-    buf_drop(&uri);
-    return came;
+    enum status st = status_ok;
+    while (st == status_ok && count < most) {
+        const size_t end = str_find(ids, STR(","));
+        struct buf uri;
+        buf_init(&uri, &arena.allocator);
+        spt_id_uri(&uri, spt_id_track, str_slice(ids, 0, end));
+        st = librespot_spotify_uri_read(buf_str(&uri), &songs[count++], &err);
+        ids = end < ids.len ? str_slice(ids, end + 1, ids.len - end - 1) : STR("");
+    }
+    if (st == status_ok) {
+        st = several ? librespot_tracks_web_json(r->http, songs, count, out, &err)
+                     : librespot_track_web_json(r->http, &songs[0], out, &err);
+    }
+    alloc_arena_finish(&arena);
+    if (st != status_ok) spt_log(spt_log_warn, "The Web API is asked for songs' details: %s", error_text(&err).ptr);
+    return st == status_ok;
 }
 
 // A PC's Web API request, on the session's token.
@@ -2119,7 +2134,7 @@ STATUS static enum status app_relay_web(void *ctx, str method, str endpoint, con
     struct spt_session_app *app = ctx;
     struct app_run *r = app_web_run(app, err);
     if (r == nullptr) return status_failed;
-    if (app_relay_song(r, method, endpoint, out)) {
+    if (app_relay_songs(r, method, endpoint, out)) {
         app_web_done(app);
         return status_ok;
     }

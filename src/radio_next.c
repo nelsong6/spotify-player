@@ -1,8 +1,8 @@
 // The next radio when the playback runs out. See radio_next.h.
 //
 // Where it departs from the Rust:
-// - Each of the radio's songs is asked of the player's own metadata, not of the Web API: fifty requests there are more
-//   than the budget lets out in two minutes, and the music would have stopped for as long.
+// - The radio's songs are asked of the player's own metadata at once, not of the Web API one by one: fifty requests there are
+//   more than the budget lets out in two minutes, and the music would have stopped for as long.
 // - The radio is loaded into the session's own player, not started through the Web API on the session's device, and
 //   its page and its playback are recorded in one change, before it plays.
 #include "radio_next.h"
@@ -12,21 +12,19 @@
 
 #include <yyjson.h>
 
-STATUS static enum status next_song(const struct spt_next_from *f, str uri, struct spt_track *out, struct error *err) {
-    struct librespot_spotify_uri id;
-    if (librespot_spotify_uri_read(uri, &id, err) != status_ok) return status_failed;
-    if (id.kind != librespot_uri_track) {
-        error_set(err, "%.*s isn't a track", (int)uri.len, uri.ptr);
-        return status_failed;
-    }
+// The songs uris name, in their order, those without details left out.
+STATUS static enum status next_songs(const struct spt_next_from *f, const struct librespot_spotify_uri *uris, size_t count,
+                                     struct spt_track_list *out, struct error *err) {
     struct buf json;
     buf_init(&json, f->a);
-    enum status st = f->song(f->ctx, &id, &json, err);
+    enum status st = f->songs(f->ctx, uris, count, &json, err);
     if (st == status_ok) {
         yyjson_doc *doc = yyjson_read(json.ptr, json.len, 0);
-        if (doc == nullptr || !spt_track_from_api(yyjson_doc_get_root(doc), 0, out, f->a)) {
-            error_set(err, "%.*s's details don't read", (int)uri.len, uri.ptr);
+        if (doc == nullptr) {
+            error_set(err, "the songs' details don't read");
             st = status_failed;
+        } else {
+            spt_tracks_read(yyjson_doc_get_root(doc), out, f->a);
         }
         yyjson_doc_free(doc);
     }
@@ -34,34 +32,58 @@ STATUS static enum status next_song(const struct spt_next_from *f, str uri, stru
     return st;
 }
 
-// radio_tracks: the radio's songs in its order, those whose details fail left out, the seed first.
+STATUS static enum status next_song(const struct spt_next_from *f, str uri, struct spt_track *out, struct error *err) {
+    struct librespot_spotify_uri id;
+    if (librespot_spotify_uri_read(uri, &id, err) != status_ok) return status_failed;
+    if (id.kind != librespot_uri_track) {
+        error_set(err, "%.*s isn't a track", (int)uri.len, uri.ptr);
+        return status_failed;
+    }
+    struct spt_track_list one = {0};
+    enum status st = next_songs(f, &id, 1, &one, err);
+    if (st == status_ok && one.items.len != 1) {
+        error_set(err, "%.*s has no details", (int)uri.len, uri.ptr);
+        st = status_failed;
+    }
+    if (st == status_ok) {
+        *out = one.items.items[0]; // moved
+        one.items.len = 0;
+    }
+    decl_drop(&spt_track_list_decl, &one);
+    return st;
+}
+
+// radio_tracks: the radio's songs in its order, those without details left out, the seed first.
 STATUS static enum status next_tracks(const struct spt_next_from *f, str seed_uri, struct spt_track *seed,
                                       struct spt_track_list *out, struct error *err) {
     struct buf ids;
     buf_init(&ids, f->a);
     enum status st = f->radio(f->ctx, seed_uri, &ids, err);
     yyjson_doc *doc = st == status_ok ? yyjson_read(ids.ptr, ids.len, 0) : nullptr;
-    if (st == status_ok && !yyjson_is_arr(yyjson_doc_get_root(doc))) {
+    yyjson_val *root = yyjson_doc_get_root(doc);
+    if (st == status_ok && !yyjson_is_arr(root)) {
         error_set(err, "the radio's songs don't read");
         st = status_failed;
     }
-    size_t at = 0, max = 0;
+    struct alloc_arena arena;
+    alloc_arena_init(&arena, f->a);
+    struct librespot_spotify_uri *uris =
+        ALLOC_ZEROED(&arena.allocator, struct librespot_spotify_uri, yyjson_arr_size(root) + 1);
+    size_t count = 0, at = 0, max = 0;
     yyjson_val *id = nullptr;
-    struct buf uri;
-    buf_init(&uri, f->a);
-    yyjson_arr_foreach(yyjson_doc_get_root(doc), at, max, id) {
-        if (st != status_ok || f->now(f->ctx) != spt_next_silent) break;
-        buf_clear(&uri);
+    yyjson_arr_foreach(root, at, max, id) {
+        struct buf uri;
+        buf_init(&uri, &arena.allocator);
         spt_id_uri(&uri, spt_id_track, (str){yyjson_get_str(id), yyjson_get_len(id)});
-        struct spt_track track;
         struct error why;
-        if (next_song(f, buf_str(&uri), &track, &why) != status_ok) {
-            spt_log(spt_log_warn, "Failed to fetch radio track %.*s: %s", (int)uri.len, uri.ptr, why.text);
-            continue;
+        if (librespot_spotify_uri_read(buf_str(&uri), &uris[count], &why) == status_ok) {
+            count++;
+        } else {
+            spt_log(spt_log_warn, "The radio's song %.*s is left out: %s", (int)uri.len, uri.ptr, why.text);
         }
-        *DECL_PUSH(out->items, f->a) = track;
     }
-    buf_drop(&uri);
+    if (st == status_ok && count > 0) st = next_songs(f, uris, count, out, err);
+    alloc_arena_finish(&arena);
     yyjson_doc_free(doc);
     buf_drop(&ids);
     if (st == status_ok) spt_move_seed_track_to_front(out, seed);
