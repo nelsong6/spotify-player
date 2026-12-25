@@ -133,8 +133,8 @@ void spt_cast_feed_clear(struct spt_cast_feed *f) {
     platform_mutex_unlock(&f->lock);
 }
 
-void spt_cast_feed_push_chunk(struct spt_cast_feed *f, int64_t start, str pcm, int64_t server_now, uint64_t now_ms) {
-    platform_mutex_lock(&f->lock);
+// With the lock held: audio comes, which the outputs are open for.
+static void feed_wakes(struct spt_cast_feed *f, uint64_t now_ms) {
     f->has_last_chunk = true;
     f->last_chunk_ms = now_ms;
     if (f->closed) {
@@ -142,6 +142,17 @@ void spt_cast_feed_push_chunk(struct spt_cast_feed *f, int64_t start, str pcm, i
         struct spt_cast_event e = output_event(spt_cast_event_audio, f->a);
         output_send(f->events, &e);
     }
+}
+
+void spt_cast_feed_comes(struct spt_cast_feed *f, uint64_t now_ms) {
+    platform_mutex_lock(&f->lock);
+    feed_wakes(f, now_ms);
+    platform_mutex_unlock(&f->lock);
+}
+
+void spt_cast_feed_push_chunk(struct spt_cast_feed *f, int64_t start, str pcm, int64_t server_now, uint64_t now_ms) {
+    platform_mutex_lock(&f->lock);
+    feed_wakes(f, now_ms);
     if (f->recent_count == f->recent_cap) {
         size_t cap = f->recent_cap < 16 ? 16 : f->recent_cap * 2;
         struct spt_cast_recent *recent =
@@ -332,8 +343,6 @@ STATUS static enum status output_open(struct spt_cast_outputs *o, str name, bool
     if (o->devices.open(o->devices.ctx, name, is_default, &handle, &rate, &channels, err) != status_ok) {
         return status_failed;
     }
-    spt_log(spt_log_info, "Using audio device: %.*s (%zu channels at %u Hz)", (int)name.len, name.ptr, channels,
-            rate);
     struct output_callback *cb =
         (struct output_callback *)alloc_c_malloc(o->a, sizeof(struct output_callback), ALLOC_SITE);
     *cb = (struct output_callback){
@@ -362,6 +371,8 @@ STATUS static enum status output_open(struct spt_cast_outputs *o, str name, bool
         buf_drop(&out->name);
         return status_failed;
     }
+    spt_log(spt_log_info, "Using audio device: %.*s (%zu channels at %u Hz), open after %llu ms", (int)name.len,
+            name.ptr, channels, rate, (unsigned long long)(platform_timer_ms() - o->woke_ms));
     bool synced = spt_cast_clock_is_synced(o->clock);
     spt_cast_feed_attach(o->feed, cb->shared, synced, synced ? spt_cast_clock_server_now(o->clock, o->now_us()) : 0);
     return status_ok;
@@ -486,6 +497,7 @@ void spt_cast_outputs_run(struct spt_cast_outputs *o) {
     struct buf failures;
     buf_init(&failures, o->a);
     for (;;) {
+        o->woke_ms = platform_timer_ms();
         buf_clear(&default_name);
         bool has_default = o->devices.default_name(o->devices.ctx, &default_name);
         platform_mutex_lock(o->default_lock);

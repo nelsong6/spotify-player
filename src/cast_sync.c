@@ -11,6 +11,8 @@
 #define SYNC_CORRECTION_BEGIN ((int64_t)100)
 // Chunks this much older than the buffer are no use and are dropped on arrival.
 #define SYNC_TOO_OLD ((int64_t)5000000)
+// A chunk begins where the one before it ends, but for the resampler's rounding, which is less than this.
+#define SYNC_NEXT_TO ((int64_t)1000)
 
 // --- Samples --------------------------------------------------------------------------------------------
 
@@ -238,12 +240,42 @@ void spt_cast_stream_drop(struct spt_cast_stream *s) {
 
 void spt_cast_stream_set_buffer(struct spt_cast_stream *s, int64_t buffer) { s->buffer = buffer > 0 ? buffer : 0; }
 
+static int64_t stream_frames_to_micros(const struct spt_cast_stream *s, size_t frames) {
+    return ((int64_t)frames * 1000000) / (int64_t)s->rate;
+}
+
+static size_t stream_micros_to_frames(const struct spt_cast_stream *s, int64_t us) {
+    return (size_t)(((us > 0 ? us : 0) * (int64_t)s->rate) / 1000000);
+}
+
+// The queue made to end at start, where the next chunk begins: what it has after that the session has cut off, and a
+// hole before it is silence.
+static void stream_end_at(struct spt_cast_stream *s, int64_t start) {
+    while (s->chunk_count > 0) {
+        struct spt_cast_chunk *last = &s->chunks[s->chunk_count - 1];
+        const int64_t end = last->start + stream_frames_to_micros(s, last->samples.len / s->channels);
+        if (start - end > SYNC_NEXT_TO && start - end < s->buffer) {
+            spt_cast_samples_grow(&last->samples, stream_micros_to_frames(s, start - end) * s->channels);
+        }
+        if (end - start <= SYNC_NEXT_TO) return;
+        const size_t kept = stream_micros_to_frames(s, start - last->start);
+        if (kept > last->read) {
+            last->samples.len = kept * s->channels;
+            return;
+        }
+        spt_cast_samples_drop(&last->samples);
+        s->chunk_count--;
+    }
+}
+
 void spt_cast_stream_push(struct spt_cast_stream *s, int64_t start, struct spt_cast_samples *samples,
                           int64_t server_now) {
     if (server_now - start > SYNC_TOO_OLD + s->buffer) {
         spt_cast_samples_drop(samples);
         return;
     }
+    stream_end_at(s, start);
+    if (samples->len == 0) return;
     if (s->chunk_count == s->chunk_cap) {
         size_t cap = s->chunk_cap < 16 ? 16 : s->chunk_cap * 2;
         struct spt_cast_chunk *chunks =
@@ -257,14 +289,6 @@ void spt_cast_stream_push(struct spt_cast_stream *s, int64_t start, struct spt_c
     s->chunk_count++;
     spt_cast_samples_init(samples, samples->a);
     while (s->chunk_count > 0 && server_now - s->chunks[0].start > SYNC_TOO_OLD + s->buffer) stream_pop_front(s);
-}
-
-static int64_t stream_frames_to_micros(const struct spt_cast_stream *s, size_t frames) {
-    return ((int64_t)frames * 1000000) / (int64_t)s->rate;
-}
-
-static size_t stream_micros_to_frames(const struct spt_cast_stream *s, int64_t us) {
-    return (size_t)(((us > 0 ? us : 0) * (int64_t)s->rate) / 1000000);
 }
 
 // Server time of the next frame to play, when there is one.

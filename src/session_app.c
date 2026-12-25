@@ -1283,6 +1283,7 @@ STATUS static enum status app_resume(struct spt_session_app *app, struct app_run
         r->loads = !waits;
         r->asked = asked;
         platform_mutex_unlock(&app->lock);
+        if (load.start_playing && !waits) spt_cast_server_soon(app->cast);
         // A song from its start is fetched while Spirc connects still: its load takes it over, however far it is.
         struct librespot_spotify_uri song;
         if (load.start_playing && load.seek_to == 0 && !then_next && first.len > 0 &&
@@ -1367,6 +1368,7 @@ STATUS static enum status app_start_load(struct app_run *r, const struct spt_las
     } else if (load.shuffle) { // its first, or it would begin with any
         load.playing_track = (struct librespot_playing_track){.by = librespot_playing_track_index};
     }
+    if (!unheard) spt_cast_server_soon(r->app->cast);
     // The song it begins with is fetched while Spirc looks the list up still, as app_resume has it.
     const str first = song.len == 0 && start->is_tracks ? start->uris[0] : song;
     struct librespot_spotify_uri id;

@@ -127,7 +127,8 @@ void spt_cast_stream_drop(struct spt_cast_stream *s);
 void spt_cast_stream_set_buffer(struct spt_cast_stream *s, int64_t buffer);
 // Drops everything queued, for a new stream.
 void spt_cast_stream_clear(struct spt_cast_stream *s);
-// Queues samples recorded at server time start, taking them (samples is left empty).
+// Queues samples recorded at server time start, taking them (samples is left empty). What is queued from that time on
+// goes: the session has cut it off. None: only that.
 void spt_cast_stream_push(struct spt_cast_stream *s, int64_t start, struct spt_cast_samples *samples,
                           int64_t server_now);
 // Fills out (n interleaved samples) with what should reach the speaker dac microseconds from now,

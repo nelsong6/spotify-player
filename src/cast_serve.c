@@ -4,6 +4,7 @@
 #include "cast_serve.h"
 
 #include "cast_os.h"
+#include "cast_output.h"
 #include "cast_wire.h"
 #include "platform/core.h"
 #include "platform/thread.h"
@@ -20,8 +21,13 @@
 // listening, so the music goes on meanwhile. One whose window is quit mutes itself first (cast.c's spt_cast_leave).
 #define SERVE_GONE_MS ((uint64_t)30000)
 
+// How far ahead of what is heard the sound is cut off at a press: this long the word to the PCs may take, and what they
+// have given to their speakers already.
+#define SERVE_CUT_MS ((int64_t)100)
+
 struct serve_chunk {
     int64_t timestamp;
+    size_t samples; // 0: nothing sent before is to be heard from there on
     int16_t pcm[SPT_CAST_CHUNK_FRAMES * LIBRESPOT_NUM_CHANNELS];
 };
 
@@ -48,11 +54,13 @@ struct spt_cast_server {
     // The chunks, the next to be stamped at published % SPT_CAST_RING.
     struct serve_chunk ring[SPT_CAST_RING];
     uint64_t published;
-    // The chunk being filled from the players' writes, and the server time its first frame plays at.
+    // The chunk being filled from the players' writes, and the server time its first frame is stamped with.
     int16_t filling[SPT_CAST_CHUNK_FRAMES * LIBRESPOT_NUM_CHANNELS];
     size_t filled; // samples
     int64_t stream_us;
-    bool stream_started;
+    int64_t began_us; // the stamp from which the chunks follow each other without a hole
+    int64_t sent_us;  // when the last chunk was stamped
+    int64_t opens_us; // when the PCs began to open their speakers for the chunks
 
     struct serve_pc pcs[SPT_CAST_PCS_MAX];
 };
@@ -133,25 +141,59 @@ static struct serve_pc *serve_pc_find(struct spt_cast_server *s, str name) {
 
 static void serve_sink_start(void *ctx) { (void)ctx; }
 
-// A player paused or stopped: what is half a chunk, 20 ms at most, is dropped (the PCs play silence there), and the
-// next start stamps from the time it starts.
+// A player paused or stopped: what is half a chunk, 20 ms at most, is dropped.
 static void serve_sink_stop(void *ctx) {
     struct spt_cast_server *s = ctx;
     platform_mutex_lock(&s->lock);
-    s->stream_started = false;
     s->filled = 0;
     platform_mutex_unlock(&s->lock);
 }
 
-// With the lock held: the chunk filled is stamped and kept for the PCs.
-static void serve_publish(struct spt_cast_server *s) {
+// With the lock held: whether the PCs have closed their speakers since the last chunk, or are about to.
+static bool serve_closed(const struct spt_cast_server *s, int64_t now) {
+    return s->sent_us == 0 || now - s->sent_us > ((int64_t)SPT_CAST_IDLE_MS - 1000) * 1000;
+}
+
+// With the lock held: the stream carries on where it was while that isn't too late to be heard, so a load, a seek or a
+// pause that takes a moment leaves no hole. Else it starts anew, heard SPT_CAST_SOON_MS from now, or once the PCs have
+// had their buffer's time to open their speakers. What a player writes then is sent faster than it plays, until the
+// PCs have as much of it as ever.
+static void serve_carry_on(struct spt_cast_server *s, int64_t now) {
+    if (serve_closed(s, now)) s->opens_us = now;
+    int64_t first = now - (SPT_CAST_BUFFER_MS - SPT_CAST_SOON_MS) * 1000;
+    if (first < s->opens_us) first = s->opens_us;
+    if (s->stream_us < first) s->stream_us = s->began_us = first;
+}
+
+// With the lock held: the chunk filled is stamped and kept for the PCs; or, with nothing in it, their stream's end.
+static void serve_publish(struct spt_cast_server *s, size_t samples) {
     struct serve_chunk *c = &s->ring[s->published % SPT_CAST_RING];
     c->timestamp = s->stream_us;
-    memcpy(c->pcm, s->filling, sizeof c->pcm);
+    c->samples = samples;
+    memcpy(c->pcm, s->filling, samples * sizeof(int16_t));
     s->published++;
-    s->stream_us += SPT_CAST_CHUNK_MS * 1000;
+    s->sent_us = serve_now();
+    if (samples > 0) s->stream_us += SPT_CAST_CHUNK_MS * 1000;
     s->filled = 0;
     retry_ready_tell(s->ready);
+}
+
+// A press paused the song, or something else comes: what the PCs have of it still is cut off. How long that is.
+static uint32_t serve_sink_drop(void *ctx) {
+    struct spt_cast_server *s = ctx;
+    platform_mutex_lock(&s->lock);
+    const int64_t filled_us =
+        (int64_t)(s->filled / LIBRESPOT_NUM_CHANNELS) * 1000000 / (int64_t)LIBRESPOT_SAMPLE_RATE;
+    const int64_t end = s->stream_us + filled_us;
+    int64_t cut = serve_now() - (SPT_CAST_BUFFER_MS - SERVE_CUT_MS) * 1000;
+    if (cut < s->began_us) cut = s->began_us;
+    const int64_t unheard = end - cut;
+    if (unheard > 0) {
+        s->stream_us = cut;
+        serve_publish(s, 0);
+    }
+    platform_mutex_unlock(&s->lock);
+    return unheard > 0 ? (uint32_t)(unheard / 1000) : 0;
 }
 
 // Takes the samples into chunks, and returns once what it was given is due to play: snapserver read its pipe at
@@ -165,19 +207,14 @@ STATUS static enum status serve_sink_write(void *ctx, const int16_t *samples, si
         error_set(err, "the cast has ended");
         return status_failed;
     }
-    const int64_t now = serve_now();
-    if (!s->stream_started || s->stream_us < now) {
-        // the stream starts now, or fell behind (a load that took long): it carries on from now
-        s->stream_us = now;
-        s->stream_started = true;
-    }
+    serve_carry_on(s, serve_now());
     for (size_t i = 0; i < count;) {
         size_t take = chunk - s->filled;
         if (take > count - i) take = count - i;
         memcpy(&s->filling[s->filled], &samples[i], take * sizeof(int16_t));
         s->filled += take;
         i += take;
-        if (s->filled == chunk) serve_publish(s);
+        if (s->filled == chunk) serve_publish(s, chunk);
     }
     const int64_t ahead_us = s->stream_us - serve_now();
     platform_mutex_unlock(&s->lock);
@@ -192,9 +229,23 @@ STATUS static enum status serve_sink_write(void *ctx, const int16_t *samples, si
     return status_ok;
 }
 
+void spt_cast_server_soon(struct spt_cast_server *s) {
+    platform_mutex_lock(&s->lock);
+    const int64_t now = serve_now();
+    if (serve_closed(s, now)) {
+        serve_carry_on(s, now);
+        memset(s->filling, 0, sizeof s->filling);
+        serve_publish(s, sizeof s->filling / sizeof s->filling[0]);
+    }
+    platform_mutex_unlock(&s->lock);
+}
+
 struct librespot_sink spt_cast_server_sink(struct spt_cast_server *s) {
-    return (struct librespot_sink){
-        .ctx = s, .start = serve_sink_start, .stop = serve_sink_stop, .write = serve_sink_write};
+    return (struct librespot_sink){.ctx = s,
+                                   .start = serve_sink_start,
+                                   .stop = serve_sink_stop,
+                                   .write = serve_sink_write,
+                                   .drop = serve_sink_drop};
 }
 
 // --- The calls
@@ -288,7 +339,14 @@ STATUS static enum status serve_cast(void *ctx, const struct authclient_link_ask
     pc->gone_ms = 0;
     pc->call = ++s->calls;
     s->alone_ms = 0;
-    struct serve_wait w = {.s = s, .q = q, .pc = pc, .call = pc->call, .next = s->published};
+    // from the oldest chunk it can still play
+    const int64_t played = serve_now() - SPT_CAST_BUFFER_MS * 1000;
+    uint64_t next = s->published;
+    while (next > 0 && s->published - next < SPT_CAST_RING &&
+           s->ring[(next - 1) % SPT_CAST_RING].timestamp > played) {
+        next--;
+    }
+    struct serve_wait w = {.s = s, .q = q, .pc = pc, .call = pc->call, .next = next};
     serve_heard_copy(s, &heard);
     platform_mutex_unlock(&s->lock);
     serve_heard_tell(s, &heard);
@@ -320,7 +378,8 @@ STATUS static enum status serve_cast(void *ctx, const struct authclient_link_ask
         } else if (w.next < s->published) {
             if (s->published - w.next > SPT_CAST_RING) w.next = s->published - SPT_CAST_RING;
             const struct serve_chunk *c = &s->ring[w.next % SPT_CAST_RING];
-            spt_cast_say_chunk(&frame, c->timestamp, (str){(const char *)c->pcm, sizeof c->pcm}, serve_now());
+            const str pcm = {(const char *)c->pcm, c->samples * sizeof c->pcm[0]};
+            spt_cast_say_chunk(&frame, c->timestamp, pcm, serve_now());
             w.next++;
         }
         platform_mutex_unlock(&s->lock);
@@ -443,7 +502,6 @@ void spt_cast_server_live(struct spt_cast_server *s, bool live) {
     s->live = live;
     s->alone_ms = live ? platform_timer_ms() : 0;
     if (!live) {
-        s->stream_started = false;
         s->filled = 0;
         for (size_t i = 0; i < SPT_CAST_PCS_MAX; i++) {
             if (s->pcs[i].gone_ms != 0) s->pcs[i] = (struct serve_pc){0};
