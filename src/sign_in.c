@@ -107,7 +107,7 @@ STATUS static enum status sign_in_first(struct spt_sign_in *s, struct spt_web_to
         return status_ok; // another PC's, or another caller's, which is newer
     }
     if (closed) {
-        error_set(err, "the session stopped here");
+        error_set(err, SPT_STOPPED_HERE);
         return status_failed;
     }
     if (!t->refresh_token.some) {
@@ -192,7 +192,7 @@ STATUS enum status spt_sign_in_renew(struct spt_sign_in *s, str stale, struct re
         platform_mutex_lock(&s->lock);
         if (sign_in_closed(s)) {
             platform_mutex_unlock(&s->lock);
-            error_set(err, "the session stopped here");
+            error_set(err, SPT_STOPPED_HERE);
             return status_failed;
         }
         const bool waits = s->runs && s->known == s->begun; // the one before has still to reach home

@@ -29,6 +29,10 @@ void spt_stable_sort(void *items, size_t count, size_t size, int (*compare)(cons
 // to_bidi_string: s as a terminal shows it, reordered by the Unicode Bidirectional Algorithm when it
 // holds right-to-left letters (bidi.c says what it leaves out), else s itself. Appended to out.
 void spt_bidi(struct buf *out, str s);
+// In an error of the session's: it ended here before Spotify was asked, or once Spotify had refused it for now. Nothing of
+// the request is done.
+#define SPT_STOPPED_HERE "the session stopped here"
+
 // A line in the app's log (tracing's info!, warn! and error!), which is where the world has every
 // app's (kb world-owns-every-log: %LOCALAPPDATA%\spotify-player\spotify-player.log), whichever part of
 // spt says it. Its lines are kept for good: a song's, playlist's or device's name may be in one, never

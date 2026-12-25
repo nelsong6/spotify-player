@@ -1,6 +1,7 @@
 // spotify-player's save (saved.h).
 #include "saved.h"
 
+#include "platform/core.h"
 #include "problem.h"
 #include "utils.h"
 

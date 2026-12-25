@@ -51,6 +51,7 @@ str spt_client_request_action(const struct spt_client_request *r) {
     case spt_request_follow_session_playback: return (str){0};
     case spt_request_keep_continue_mode: return STR("set what plays after the end");
     case spt_request_mute_pc: return STR("mute a PC");
+    case spt_request_steer: return client_steer_action(buf_str(&r->text));
     case spt_request_get_browse_categories:
     case spt_request_get_browse_category_playlists: return STR("load the categories");
     case spt_request_refresh_library: return STR("refresh the library");
@@ -72,7 +73,6 @@ str spt_client_request_action(const struct spt_client_request *r) {
     case spt_request_create_playlist: return STR("create the playlist");
     case spt_request_player: break;
     }
-    if (r->kind == spt_request_steer) return client_steer_action(buf_str(&r->text));
     if (!r->player.some) return STR("play");
     switch (r->player.value.kind) {
     case spt_player_next: return STR("skip to the next song");
@@ -147,6 +147,7 @@ static bool client_load_key(const struct spt_client_request *r, struct buf *out)
     case spt_request_get_lyrics: spt_id_uri(out, spt_id_track, buf_str(&r->id)); return true;
     case spt_request_show_saved_radio: buf_put(out, STR(SPT_LOAD_SAVED_RADIO)); return true;
     case spt_request_player:
+    case spt_request_steer:
     case spt_request_mute_pc:
     case spt_request_start_random_track_radio:
     case spt_request_add_playable_to_queue:
