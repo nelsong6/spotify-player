@@ -95,6 +95,16 @@ message SavedRadio {
   optional string source_playlist = 4;
 }
 
+// spotify-player.carried, keyed "shared": what the session takes along beside what it plays, onto whichever PC and over
+// each release of ix: its volume, and what was asked of Spotify, whose limits count by the account.
+message Carried {
+  option (record) = true;
+  option (given_key) = true;
+  optional uint32 volume = 1; // Spotify's, 0 to 65535; none: the config's
+  repeated int64 asked_at_ms = 2; // when each Web API request of the last hour was sent, the oldest first (src/budget.h)
+  int64 refused_until_ms = 3; // until when Spotify's last refusal holds; 0: none does
+}
+
 // How the session was as it was last recorded. Paused is the default, as a restore of last_session.json was.
 enum SessionState {
   SESSION_PAUSED = 0;

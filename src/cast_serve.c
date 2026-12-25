@@ -5,6 +5,7 @@
 
 #include "cast_os.h"
 #include "cast_wire.h"
+#include "platform/core.h"
 #include "platform/thread.h"
 #include "utils.h"
 
@@ -42,6 +43,7 @@ struct spt_cast_server {
     bool live;
     bool ending;
     uint64_t calls; // the calls taken so far, numbering them
+    uint64_t alone_ms; // since when the session runs here with no PC having called yet; 0: one has
 
     // The chunks, the next to be stamped at published % SPT_CAST_RING.
     struct serve_chunk ring[SPT_CAST_RING];
@@ -92,10 +94,12 @@ static void serve_heard_tell(struct spt_cast_server *s, const struct serve_heard
     if (s->config.heard != nullptr) s->config.heard(s->config.ctx, aloud, count);
 }
 
-// With the lock held: the PCs that dropped off and didn't come back in time are forgotten. Whether there was one.
+// With the lock held: the PCs that dropped off and didn't come back in time are forgotten. Whether there was one, or
+// none came at all to a session that moved here: the one that listened went off with the PC that had it.
 static bool serve_gone_over(struct spt_cast_server *s) {
     const uint64_t now = platform_timer_ms();
-    bool over = false;
+    bool over = s->alone_ms != 0 && now - s->alone_ms >= SERVE_GONE_MS;
+    if (over) s->alone_ms = 0;
     for (size_t i = 0; i < SPT_CAST_PCS_MAX; i++) {
         struct serve_pc *p = &s->pcs[i];
         if (p->gone_ms == 0 || now - p->gone_ms < SERVE_GONE_MS) continue;
@@ -170,7 +174,7 @@ STATUS static enum status serve_sink_write(void *ctx, const int16_t *samples, si
     if (over) serve_heard_copy(s, &heard);
     platform_mutex_unlock(&s->lock);
     if (over) {
-        spt_log(spt_log_info, "A PC that dropped off didn't come back: it no longer counts as listening");
+        spt_log(spt_log_info, "A PC that listened didn't come back: it no longer counts");
         serve_heard_tell(s, &heard);
     }
     if (ahead_us > SPT_CAST_CHUNK_MS * 1000) {
@@ -278,6 +282,7 @@ STATUS static enum status serve_cast(void *ctx, const struct authclient_link_ask
     pc->settings_due = false;
     pc->gone_ms = 0;
     pc->call = ++s->calls;
+    s->alone_ms = 0;
     struct serve_wait w = {.s = s, .q = q, .pc = pc, .call = pc->call, .next = s->published};
     serve_heard_copy(s, &heard);
     platform_mutex_unlock(&s->lock);
@@ -431,6 +436,7 @@ STATUS enum status spt_cast_server_start(const struct spt_cast_server_config *co
 void spt_cast_server_live(struct spt_cast_server *s, bool live) {
     platform_mutex_lock(&s->lock);
     s->live = live;
+    s->alone_ms = live ? platform_timer_ms() : 0;
     if (!live) {
         s->stream_started = false;
         s->filled = 0;

@@ -146,6 +146,37 @@ enum status spt_rec_keep_screen_on(struct house_node *node, struct lang_writing 
     return spt_rec_screen_put_in(w, STR(BE_SCREEN_KEY), &s, &version, err);
 }
 
+// --- What the session takes along: one
+
+#define BE_CARRIED_KEY "shared"
+
+enum status spt_rec_read_carried_on(struct house_node *node, struct allocator *a, const struct spt_rec_read_carried_ask *in,
+                                    struct spt_rec_read_carried_answer *out, struct error *err) {
+    (void)in;
+    struct spt_rec_carried *c = lang_new(a, &spt_rec_carried_desc);
+    uint64_t version = 0;
+    if (spt_rec_carried_get_on(node, a, STR(BE_CARRIED_KEY), c, &version, err) != status_ok) {
+        return status_failed;
+    }
+    out->carried = version != 0 ? c : nullptr;
+    return status_ok;
+}
+
+enum status spt_rec_keep_carried_on(struct house_node *node, struct lang_writing *w, struct allocator *a,
+                                    const struct spt_rec_keep_carried_ask *in, struct spt_rec_carried_kept *out,
+                                    struct error *err) {
+    (void)out;
+    if (in->carried == nullptr || spt_last_place_gone(in->pc, house_backend_pc_holder(STR(HOUSE_BACKEND_JOB_SPOTIFY)))) {
+        return status_ok;
+    }
+    struct spt_rec_carried there = {};
+    uint64_t version = 0;
+    if (spt_rec_carried_get_on(node, a, STR(BE_CARRIED_KEY), &there, &version, err) != status_ok) {
+        return status_failed;
+    }
+    return spt_rec_carried_put_in(w, STR(BE_CARRIED_KEY), in->carried, &version, err);
+}
+
 // --- The kept playlists
 
 enum status spt_rec_read_playlist_on(struct house_node *node, struct allocator *a,
