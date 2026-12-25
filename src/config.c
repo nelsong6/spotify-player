@@ -159,6 +159,7 @@ static const struct {
     {"P", SPT_COMMAND(play_here_on_pc)},
     {"D", SPT_COMMAND(play_here_outputs)},
     {"F", SPT_COMMAND(follow_spotify)},
+    {"S", SPT_COMMAND(approve_spotify)},
 };
 
 static struct spt_key_sequence sequence_of(const char *keys) {

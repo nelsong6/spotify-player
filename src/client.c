@@ -1,6 +1,7 @@
 // A PC's client (client/mod.rs, client/handlers.rs, client/pc_side.rs).
 #include "client.h"
 
+#include "approval.h"
 #include "asks.h"
 #include "drawn.h"
 #include "last_session.h"
@@ -42,6 +43,7 @@ str spt_client_request_action(const struct spt_client_request *r) {
     case spt_request_get_browse_categories:
     case spt_request_get_browse_category_playlists: return STR("load the categories");
     case spt_request_refresh_library: return STR("refresh the library");
+    case spt_request_approve: return STR("get Spotify's approval, on its page in this PC's browser");
     case spt_request_get_user_playlists:
     case spt_request_get_user_saved_albums:
     case spt_request_get_user_saved_shows:
@@ -98,6 +100,7 @@ static bool client_changes(enum spt_client_request_kind kind) {
     case spt_request_get_browse_categories:
     case spt_request_get_browse_category_playlists:
     case spt_request_refresh_library:
+    case spt_request_approve:
     case spt_request_get_user_playlists:
     case spt_request_get_user_saved_albums:
     case spt_request_get_user_saved_shows:
@@ -147,6 +150,7 @@ static bool client_load_key(const struct spt_client_request *r, struct buf *out)
     case spt_request_delete_from_library:
     case spt_request_create_playlist:
     case spt_request_refresh_library:
+    case spt_request_approve:
     case spt_request_get_user_saved_shows:
     case spt_request_get_current_playback:
     case spt_request_follow_session_playback:
@@ -1585,6 +1589,20 @@ STATUS static enum status client_album_to_queue(struct spt_client *c, str album_
     return result;
 }
 
+// Spotify's page opened in this PC's browser, and what it gives handed to the session; then the library, which was away.
+STATUS static enum status client_approve(struct spt_client *c, struct error *err) {
+    struct spt_approval approval;
+    if (spt_approval_ask(&approval, c->relay.stop, err) != status_ok) return status_failed;
+    enum status result = status_ok;
+    if (approval.code.len > 0) { // else the page was opened anew, by a later ask
+        result = spt_relay_approve(&c->relay, &approval, err);
+        struct spt_client_request library = {.kind = spt_request_refresh_library};
+        if (result == status_ok) spt_client_send(c, &library);
+    }
+    decl_drop(&spt_approval_decl, &approval);
+    return result;
+}
+
 STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_client_request *r, struct error *err) {
     struct spt_state *s = c->state;
     uint64_t started = client_now();
@@ -1675,6 +1693,7 @@ STATUS enum status spt_client_handle(struct spt_client *c, const struct spt_clie
         }
         break;
     }
+    case spt_request_approve: result = client_approve(c, err); break;
     case spt_request_get_user_playlists: result = client_playlists(c, err); break;
     case spt_request_get_user_followed_artists: result = client_followed_artists(c, err); break;
     case spt_request_get_user_saved_albums: result = client_saved_albums(c, err); break;

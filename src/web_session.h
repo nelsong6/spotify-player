@@ -3,8 +3,8 @@
 // (spotify-player/web-api-token, which the release that starts the session brings from spt-session's cache and sign_in.h
 // renews). The requests go through ix/librespot's web_api and accounts doors (librespot_web_api_*).
 //
-// When Spotify ends the refresh token (after about six months), the sign-in in a browser is D2's loopback_given door,
-// which isn't here: until then each call fails, saying so.
+// Spotify ends the refresh token six months after the account's owner agreed on its page. Each call fails then, and says so
+// in every PC's window (spt_problem_approval), until they agree there anew (approval.h, D2).
 #ifndef SPT_WEB_SESSION_H
 #define SPT_WEB_SESSION_H
 

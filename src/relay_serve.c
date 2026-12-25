@@ -3,6 +3,7 @@
 
 #include "decl.h"
 #include "cast_serve.h"
+#include "platform/secret.h"
 #include "relay.h"
 #include "utils.h"
 
@@ -92,6 +93,22 @@ static void relay_mute_pc(const struct spt_relay_hooks *h, const struct spt_rela
     decl_drop(&spt_relay_mute_body_decl, &mute);
 }
 
+static void relay_approve(const struct spt_relay_hooks *h, const struct spt_relay_ask *ask, struct relay_reply *reply) {
+    struct spt_approval approval = {0};
+    struct error why = {0};
+    if (!ask->json.some || decl_json_read(&spt_approval_decl, buf_str(&ask->json.value), &approval, platform_secret_heap(),
+                                          &why) != status_ok) {
+        relay_says(reply, 400, "400 Bad Request", STR("the approval takes {\"code\", \"redirect_uri\", \"verifier\"}"));
+        return;
+    }
+    if (h->approve(h->ctx, &approval, &why) == status_ok) {
+        relay_says(reply, 200, "200 OK", STR(""));
+    } else {
+        relay_says(reply, 502, "502 Bad Gateway", error_text(&why));
+    }
+    decl_drop(&spt_approval_decl, &approval);
+}
+
 str spt_relay_steered(enum spt_steered how) {
     switch (how) {
     case spt_steered_done: return STR("done");
@@ -142,6 +159,8 @@ static void relay_own(const struct spt_relay_hooks *h, const struct spt_relay_as
     } else if (post && str_eq(path, STR("/spt/refresh"))) {
         h->refresh(h->ctx);
         relay_says(reply, 200, "200 OK", STR(""));
+    } else if (post && str_eq(path, STR("/spt/approval"))) {
+        relay_approve(h, ask, reply);
     } else if (post && str_eq(path, STR("/spt/mute"))) {
         relay_mute_pc(h, ask, reply);
     } else if (post && str_eq(path, STR("/spt/resume"))) {

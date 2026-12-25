@@ -120,6 +120,9 @@ struct spt_relay_unheard {
 // spt_steer over this relay to ix's own session, whose tries it has. unheard: nullptr, or told as it goes.
 STATUS enum status spt_relay_steer(struct spt_relay *r, str what, const struct spt_relay_unheard *unheard,
                                    enum spt_steered *how, struct error *err);
+// Has the session trade a new approval, as this PC's browser brought it, and keep what it gets for every PC.
+struct spt_approval;
+STATUS enum status spt_relay_approve(struct spt_relay *r, const struct spt_approval *approval, struct error *err);
 // Has the session resume the radio where it left off.
 STATUS enum status spt_relay_resume(struct spt_relay *r, struct error *err);
 // Has the session mute or unmute a PC, by its cast id.

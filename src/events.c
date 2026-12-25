@@ -810,6 +810,7 @@ STATUS enum status spt_event_global_command(struct spt_event *c, struct spt_comm
     case spt_command_cycle_ascii_cover: ui->screen.ascii_cover = spt_ascii_cover_next(ui->screen.ascii_cover); break;
     case spt_command_refresh_playback: events_send_kind(c, spt_request_get_current_playback); break;
     case spt_command_refresh_library: events_send_kind(c, spt_request_refresh_library); break;
+    case spt_command_approve_spotify: events_send_kind(c, spt_request_approve); break;
     case spt_command_show_actions_on_current_track: events_show_actions_on_playing(c); break;
     case spt_command_currently_playing_context_page: {
         struct spt_page page;

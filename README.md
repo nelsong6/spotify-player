@@ -242,6 +242,7 @@ List of supported commands:
 | `ChooseSelected`                | choose the selected item                                                                           | `enter`            |
 | `RefreshPlayback`               | manually refresh the current playback                                                              | `r`                |
 | `RefreshLibrary`                | load the library from Spotify again: playlists, liked songs, albums, artists                       | `R`                |
+| `ApproveSpotify`                | open Spotify's page in the browser, to approve ix there anew (Spotify asks every six months)       | `S`                |
 | `ShowActionsOnSelectedItem`     | open a popup showing actions on a selected item                                                    | `g a`, `C-space`   |
 | `ShowActionsOnCurrentTrack`     | open a popup showing actions on the current track                                                  | `a`                |
 | `ShowActionsOnCurrentContext`   | open a popup showing actions on the current context                                                | `A`                |

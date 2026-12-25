@@ -4,6 +4,7 @@
 #include <retry.h>
 #include <secrets/declare.h>
 
+#include "approval.h"
 #include "base/codec.h"
 #include "cast_serve.h"
 #include "changes.h"
@@ -13,6 +14,7 @@
 #include "spotify_player.h"
 #include "spt_doors.h"
 #include "platform/core.h"
+#include "platform/secret.h"
 #include "utils.h"
 #include "yyjson.h"
 
@@ -479,6 +481,18 @@ STATUS enum status spt_relay_radio(struct spt_relay *r, str seed_uri, struct spt
     buf_drop(&wrapped);
     spt_relay_answer_drop(&answer);
     return result;
+}
+
+STATUS enum status spt_relay_approve(struct spt_relay *r, const struct spt_approval *approval, struct error *err) {
+    struct buf json;
+    buf_init(&json, platform_secret_heap());
+    decl_json_write(&spt_approval_decl, approval, decl_json_compact, &json);
+    const str body = buf_str(&json);
+    struct spt_relay_answer answer;
+    const enum status st = relay_call(r, STR("POST"), STR("/spt/approval"), &body, &answer, err);
+    buf_drop(&json);
+    if (st == status_ok) spt_relay_answer_drop(&answer);
+    return st;
 }
 
 STATUS enum status spt_relay_resume(struct spt_relay *r, struct error *err) {

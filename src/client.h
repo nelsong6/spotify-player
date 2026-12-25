@@ -49,6 +49,7 @@ DECL_RECORD(spt_player_request, SPT_PLAYER_REQUEST_FIELDS);
     X(spt_request_get_browse_categories, "GetBrowseCategories")                                                        \
     X(spt_request_get_browse_category_playlists, "GetBrowseCategoryPlaylists")                                         \
     X(spt_request_refresh_library, "RefreshLibrary")                                                                   \
+    X(spt_request_approve, "Approve")                                                                                  \
     X(spt_request_get_user_playlists, "GetUserPlaylists")                                                              \
     X(spt_request_get_user_saved_albums, "GetUserSavedAlbums")                                                         \
     X(spt_request_get_user_saved_shows, "GetUserSavedShows")                                                           \

@@ -2165,6 +2165,20 @@ static void app_relay_refresh(void *ctx) {
     spt_budget_refresh(app->budget);
 }
 
+// The account's owner agreed on Spotify's page again, in a PC's browser.
+STATUS static enum status app_relay_approve(void *ctx, const struct spt_approval *approval, struct error *err) {
+    struct app_run *r = app_web_run(ctx, err);
+    if (r == nullptr) return status_failed;
+    const enum status st = spt_sign_in_approve(r->app->sign_in, approval, r->stop, err);
+    app_web_done(ctx);
+    if (st == status_ok) {
+        spt_log(spt_log_info, "Spotify has approved ix anew: its requests have a new sign-in");
+        spt_session_problem_clear(spt_problem_approval);
+        spt_session_problem_clear(spt_problem_sign_in);
+    }
+    return st;
+}
+
 STATUS static enum status app_relay_lyrics(void *ctx, str track_id, struct buf *out, struct error *err) {
     struct app_run *r = app_web_run(ctx, err);
     if (r == nullptr) return status_failed;
@@ -2303,6 +2317,7 @@ enum status spt_session_app_new(const struct spt_session_app_config *config, str
                                           .live = app_relay_live,
                                           .web = app_relay_web,
                                           .refresh = app_relay_refresh,
+                                          .approve = app_relay_approve,
                                           .mute = app_relay_mute,
                                           .resume = app_relay_resume,
                                           .steer = app_relay_steer,
