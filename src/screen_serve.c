@@ -137,19 +137,22 @@ static bool screen_keep_due(void *ctx) {
 // The screen kept once it changes, and then at most every SPT_SCREEN_KEEP_MS, however many keys are pressed.
 static void screen_keeper(void *arg) {
     struct spt_screen_server *s = arg;
-    struct buf screen;
+    struct buf screen, controller;
     buf_init(&screen, s->config.a);
+    buf_init(&controller, s->config.a);
     for (;;) {
         struct error err = {0};
         (void)retry_ready_wait(s->ready, STR("a screen to keep"), 60000, nullptr, screen_keep_due, s, &err);
         buf_clear(&screen);
+        buf_clear(&controller);
         platform_mutex_lock(&s->lock);
         const bool ending = s->ending;
         const bool keep = s->to_keep && s->shown.screen.some;
         if (keep) buf_put(&screen, buf_str(&s->shown.screen.value));
+        if (keep && s->shown.controller.some) buf_put(&controller, buf_str(&s->shown.controller.value));
         s->to_keep = false;
         platform_mutex_unlock(&s->lock);
-        if (keep && s->config.keep(s->config.ctx, buf_str(&screen), &err) != status_ok) {
+        if (keep && s->config.keep(s->config.ctx, buf_str(&screen), buf_str(&controller), &err) != status_ok) {
             spt_log(spt_log_warn, "The shared screen wasn't kept: %s", err.text);
         }
         if (ending) {
@@ -162,22 +165,25 @@ static void screen_keeper(void *arg) {
         if (keep) (void)retry_pause(s->stop, SPT_SCREEN_KEEP_MS);
     }
     buf_drop(&screen);
+    buf_drop(&controller);
 }
 
 // --- What the session says
 
 void spt_screen_server_live(struct spt_screen_server *s, bool live) {
-    struct buf kept;
+    struct buf kept, controller;
     buf_init(&kept, s->config.a);
+    buf_init(&controller, s->config.a);
     struct error err = {0};
-    if (live && s->config.load(s->config.ctx, &kept, &err) != status_ok) {
+    if (live && s->config.load(s->config.ctx, &kept, &controller, &err) != status_ok) {
         spt_log(spt_log_warn, "The shared screen kept couldn't be read, so it starts afresh: %s", err.text);
         buf_clear(&kept);
+        buf_clear(&controller);
     }
     platform_mutex_lock(&s->lock);
     if (live) {
-        // as the session's start in the Rust: the screen kept, nobody in control. The PCs stay the cast's to say.
-        screen_set(s, &s->shown.controller.some, &s->shown.controller.value, STR(""));
+        // the screen kept, and who was in control. The PCs stay the cast's to say.
+        screen_set(s, &s->shown.controller.some, &s->shown.controller.value, buf_str(&controller));
         screen_set(s, &s->shown.playback.some, &s->shown.playback.value, STR(""));
         screen_set(s, &s->shown.screen.some, &s->shown.screen.value, buf_str(&kept));
         s->to_keep = false;
@@ -187,6 +193,7 @@ void spt_screen_server_live(struct spt_screen_server *s, bool live) {
     s->live = live;
     platform_mutex_unlock(&s->lock);
     buf_drop(&kept);
+    buf_drop(&controller);
     retry_ready_tell(s->ready);
 }
 

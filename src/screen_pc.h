@@ -43,6 +43,7 @@ struct spt_screen_link {
     struct platform_mutex lock;
     bool connected;
     bool in_control;
+    bool nobody; // and the session has said that no PC is
     // Whether this PC knows what it shows: the session's screen arrived, or the session is out of
     // reach and the PC is its own screen.
     bool settled;
@@ -85,6 +86,8 @@ bool spt_screen_is_settled(struct spt_screen_link *l);
 bool spt_screen_is_connected(struct spt_screen_link *l);
 // Whether another PC is in control, so this one only shows the screen.
 bool spt_screen_is_locked(struct spt_screen_link *l);
+// He pressed something here: while no PC is in control, this one is from now on, and the press does what it always does.
+void spt_screen_pressed(struct spt_screen_link *l);
 // What's wrong on the session, as it last said while connected, copied into out.
 void spt_screen_session_problems(struct spt_screen_link *l, struct spt_problems *out, struct allocator *a);
 // The PCs playing the session's audio, copied into out.

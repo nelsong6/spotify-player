@@ -108,6 +108,7 @@ message ReadScreenAnswer {
 
 message KeepScreenAsk {
   string screen_json = 1;
+  string controller = 2;
 }
 
 message ScreenKept {}
