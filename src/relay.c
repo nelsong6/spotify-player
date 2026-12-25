@@ -252,7 +252,7 @@ STATUS static enum status relay_read_answer(struct allocator *a, str got, struct
 struct relay_own_try {
     struct spt_relay *r;
     str body;
-    bool get;
+    bool twice; // asked again when its answer is lost: once more does no harm
     const struct spt_relay_unheard *unheard; // nullptr: nobody
     struct spt_relay_answer *out;
 };
@@ -298,7 +298,7 @@ static enum retry_try relay_own_try_once(void *context, uint32_t attempt, struct
         if (authclient_link_ask(s->link, &call, err) != status_ok) {
             // refused by a PC that no longer holds it, it did nothing; any other failure may have done it
             const bool undone = str_find(error_text(err), STR(SPT_CAST_NOT_HERE)) < error_text(err).len;
-            if (undone || t->get) {
+            if (undone || t->twice) {
                 result = relay_unreached(t, attempt, err);
             } else {
                 const struct error why = *err;
@@ -314,13 +314,14 @@ static enum retry_try relay_own_try_once(void *context, uint32_t attempt, struct
     return result;
 }
 
-STATUS static enum status relay_own_send(struct spt_relay *r, str method, str path, const str *json,
+static bool relay_reads(str method) { return method.len == 0 || str_eq(method, STR("GET")); }
+
+STATUS static enum status relay_own_send(struct spt_relay *r, str method, str path, const str *json, bool twice,
                                          const struct spt_relay_unheard *unheard, struct spt_relay_answer *out,
                                          struct error *err) {
-    const bool get = method.len == 0 || str_eq(method, STR("GET"));
     struct spt_relay_ask ask = {.json.some = json != nullptr};
     buf_init(&ask.method, r->a);
-    buf_put(&ask.method, get ? STR("GET") : method);
+    buf_put(&ask.method, relay_reads(method) ? STR("GET") : method);
     buf_init(&ask.path, r->a);
     buf_put(&ask.path, path);
     if (json != nullptr) {
@@ -331,7 +332,7 @@ STATUS static enum status relay_own_send(struct spt_relay *r, str method, str pa
     buf_init(&body, r->a);
     decl_json_write(&spt_relay_ask_decl, &ask, decl_json_compact, &body);
     decl_drop(&spt_relay_ask_decl, &ask);
-    struct relay_own_try t = {.r = r, .body = buf_str(&body), .get = get, .unheard = unheard, .out = out};
+    struct relay_own_try t = {.r = r, .body = buf_str(&body), .twice = twice, .unheard = unheard, .out = out};
     const struct retry_plan plan = {.what = STR("the session"),
                                     .limit_ms = r->reconnect_ms,
                                     .first_pause_ms = r->reconnect_interval_ms,
@@ -345,7 +346,7 @@ STATUS static enum status relay_own_send(struct spt_relay *r, str method, str pa
 
 STATUS enum status spt_relay_send(struct spt_relay *r, str method, str path, const str *json,
                                   struct spt_relay_answer *out, struct error *err) {
-    if (r->own) return relay_own_send(r, method, path, json, nullptr, out, err);
+    if (r->own) return relay_own_send(r, method, path, json, relay_reads(method), nullptr, out, err);
     struct buf url;
     buf_init(&url, r->a);
     buf_put(&url, buf_str(&r->base));
@@ -489,7 +490,9 @@ STATUS enum status spt_relay_steer(struct spt_relay *r, str what, const struct s
     buf_init(&path, r->a);
     buf_format(&path, "/spt/steer/%.*s", (int)what.len, what.ptr);
     struct spt_relay_answer answer;
-    enum status st = relay_own_send(r, STR("POST"), buf_str(&path), nullptr, unheard, &answer, err);
+    // the rest say how the music is to be, so once more changes nothing
+    const bool steps = str_eq(what, STR("next")) || str_eq(what, STR("previous"));
+    enum status st = relay_own_send(r, STR("POST"), buf_str(&path), nullptr, !steps, unheard, &answer, err);
     if (st == status_ok && relay_answered(&answer, err) != status_ok) {
         spt_relay_answer_drop(&answer);
         st = status_failed;

@@ -28,19 +28,6 @@ DECL_DESCRIBE(spt_client_request, SPT_CLIENT_REQUEST_FIELDS);
 
 // --- Requests ----------------------------------------------------------------------------------------
 
-// What the session is told, as the screen names it.
-static str client_steer_action(str words) {
-    const str word = str_slice(words, 0, str_find(words, STR("/")));
-    if (str_eq(word, STR("next"))) return STR("skip to the next song");
-    if (str_eq(word, STR("previous"))) return STR("go back a song");
-    if (str_eq(word, STR("pause"))) return STR("pause");
-    if (str_eq(word, STR("seek"))) return STR("seek");
-    if (str_eq(word, STR("repeat"))) return STR("change repeat");
-    if (str_eq(word, STR("shuffle"))) return STR("change shuffle");
-    if (str_eq(word, STR("volume"))) return STR("change the volume");
-    return STR("play");
-}
-
 str spt_client_request_action(const struct spt_client_request *r) {
     switch (r->kind) {
     case spt_request_get_current_user:
@@ -51,7 +38,7 @@ str spt_client_request_action(const struct spt_client_request *r) {
     case spt_request_follow_session_playback: return (str){0};
     case spt_request_keep_continue_mode: return STR("set what plays after the end");
     case spt_request_mute_pc: return STR("mute a PC");
-    case spt_request_steer: return client_steer_action(buf_str(&r->text));
+    case spt_request_steer: return spt_changes_named(buf_str(&r->text));
     case spt_request_get_browse_categories:
     case spt_request_get_browse_category_playlists: return STR("load the categories");
     case spt_request_refresh_library: return STR("refresh the library");

@@ -69,6 +69,18 @@ void spt_changes_text(struct spt_changes *c, struct buf *undone, struct buf *aga
     platform_mutex_unlock(&c->lock);
 }
 
+str spt_changes_named(str words) {
+    const str word = str_slice(words, 0, str_find(words, STR("/")));
+    if (str_eq(word, STR("next"))) return STR("skip to the next song");
+    if (str_eq(word, STR("previous"))) return STR("go back a song");
+    if (str_eq(word, STR("pause"))) return STR("pause");
+    if (str_eq(word, STR("seek"))) return STR("seek");
+    if (str_eq(word, STR("repeat"))) return STR("change repeat");
+    if (str_eq(word, STR("shuffle"))) return STR("change shuffle");
+    if (str_eq(word, STR("volume"))) return STR("change the volume");
+    return STR("play");
+}
+
 bool spt_changes_next(str *again, int64_t *at_ms, str *words) {
     const size_t end = str_find(*again, STR("\n"));
     const str line = str_slice(*again, 0, end);

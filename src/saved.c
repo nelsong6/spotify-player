@@ -80,7 +80,7 @@ static void saved_again(struct spt_saving *s, str left, struct buf *undone) {
             buf_put_byte(&s->again, '\n');
         } else {
             if (undone->len > 0) buf_put(undone, STR(", "));
-            buf_put(undone, words);
+            buf_put(undone, spt_changes_named(words));
         }
     }
 }
