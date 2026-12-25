@@ -381,6 +381,29 @@ STATUS enum status spt_web_saved_tracks(struct spt_web *w, struct spt_track_list
     return result;
 }
 
+STATUS enum status spt_web_liked_page(struct spt_web *w, size_t from, struct spt_liked_page *out, struct error *err) {
+    *out = (struct spt_liked_page){0};
+    struct buf url;
+    buf_init(&url, w->a);
+    buf_format(&url, "me/tracks?market=from_token&limit=%zu&offset=%zu", WEB_PAGE_LIMIT, from);
+    yyjson_doc *doc = nullptr;
+    enum status result = web_get_json(w, buf_str(&url), &doc, err);
+    buf_drop(&url);
+    if (result != status_ok) return result;
+    yyjson_val *root = yyjson_doc_get_root(doc), *items = yyjson_obj_get(root, "items");
+    if (yyjson_is_arr(items)) {
+        web_each_of(items, web_each_track_item, &(struct web_fill){&out->tracks.items, w->a});
+        out->left_out = yyjson_arr_size(items) - out->tracks.items.len;
+        out->total = (size_t)yyjson_get_uint(yyjson_obj_get(root, "total"));
+        out->last = yyjson_arr_size(items) < WEB_PAGE_LIMIT;
+    } else {
+        error_set(err, "json parse error: a page without its items");
+        result = status_failed;
+    }
+    yyjson_doc_free(doc);
+    return result;
+}
+
 STATUS enum status spt_web_recently_played(struct spt_web *w, struct spt_track_list *out, struct error *err) {
     *out = (struct spt_track_list){0};
     yyjson_doc *doc = nullptr;

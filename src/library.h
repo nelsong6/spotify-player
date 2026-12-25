@@ -15,10 +15,24 @@
     X(opt(string), display_name, "display_name")
 DECL_RECORD(spt_user, SPT_USER_FIELDS);
 
-// The liked tracks, keyed by the track's URI, in key order (a HashMap in the Rust): the
-// SavedTracks file's object is the map.
-#define SPT_SAVED_TRACKS_FIELDS(X) X(map(record(spt_track)), tracks, "tracks")
+// The liked tracks, keyed by the track's URI, in key order (a HashMap in the Rust); a track's place says which is first
+// of those liked in one second. left_out: how many more Spotify counts, that can't be played, or that it gives as a
+// track that is here already (one song of two albums).
+#define SPT_SAVED_TRACKS_FIELDS(X)                                                                                     \
+    X(map(record(spt_track)), tracks, "tracks")                                                                        \
+    X(usize, left_out, "left_out")
 DECL_RECORD(spt_saved_tracks, SPT_SAVED_TRACKS_FIELDS);
+
+// The SavedTracks file: the same, with what a track's own JSON hasn't.
+#define SPT_LIKED_TRACK_FIELDS(X)                                                                                      \
+    X(record(spt_track), track, "track")                                                                               \
+    X(u64, added_at, "added_at")                                                                                       \
+    X(usize, place, "place")
+DECL_RECORD(spt_liked_track, SPT_LIKED_TRACK_FIELDS);
+#define SPT_LIKED_FILE_FIELDS(X)                                                                                       \
+    X(map(record(spt_liked_track)), tracks, "tracks")                                                                  \
+    X(usize, left_out, "left_out")
+DECL_RECORD(spt_liked_file, SPT_LIKED_FILE_FIELDS);
 
 #define SPT_USER_DATA_FIELDS(X)                                                                                        \
     X(opt(record(spt_user)), user, "user")                                                                             \
@@ -63,6 +77,18 @@ const struct spt_track *spt_user_data_saved_track(const struct spt_user_data *da
 // Saves the track (a copy) under its URI, replacing one there.
 void spt_user_data_save_track(struct spt_user_data *data, const struct spt_track *track);
 void spt_user_data_unsave_track(struct spt_user_data *data, str uri);
+// A copy of the track, with when it was added and its place.
+void spt_track_copy(const struct spt_track *from, struct spt_track *to, struct allocator *a);
+
+// The liked tracks by what Spotify says now: newest, the first count of its list, and total, how many it counts. The
+// others stay as they are known, when the count says that they are the same; else false, and nothing is changed.
+bool spt_user_data_liked_now(struct spt_user_data *data, const struct spt_track *newest, size_t count, size_t total);
+// All the liked tracks, read whole in Spotify's order, and how many of that list were left out as they were read.
+void spt_user_data_liked_all(struct spt_user_data *data, const struct spt_track *tracks, size_t count,
+                             size_t left_out);
+// Copies of the liked tracks in Spotify's order, the newest first, into out.
+struct spt_track_list;
+void spt_user_data_liked(const struct spt_user_data *data, struct spt_track_list *out, struct allocator *a);
 
 // The liked tracks by the artist, newest liked first: pointers into the user data, into out (which
 // grows from a), and how many.

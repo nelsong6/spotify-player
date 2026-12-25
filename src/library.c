@@ -3,6 +3,7 @@
 
 #include "platform.h"
 #include "utils.h"
+#include "web_api.h"
 
 #include <string.h>
 
@@ -18,6 +19,8 @@ DECL_DESCRIBE(spt_cover_image, SPT_COVER_IMAGE_FIELDS);
 DECL_DESCRIBE(spt_browse_data, SPT_BROWSE_DATA_FIELDS);
 
 DECL_DESCRIBE(spt_saved_tracks, SPT_SAVED_TRACKS_FIELDS);
+DECL_DESCRIBE(spt_liked_track, SPT_LIKED_TRACK_FIELDS);
+DECL_DESCRIBE(spt_liked_file, SPT_LIKED_FILE_FIELDS);
 DECL_DESCRIBE(spt_playlist_list, SPT_PLAYLIST_LIST_FIELDS);
 
 // --- The cache files ---------------------------------------------------------------------------------
@@ -51,14 +54,21 @@ STATUS static enum status read_part(struct spt_user_data *data, enum spt_file_ca
     case spt_file_cache_saved_albums:
         return decl_json_read_list(&spt_album_decl, text, &data->saved_albums, a, err);
     case spt_file_cache_saved_tracks: {
-        struct buf wrapped;
-        buf_init(&wrapped, alloc_heap());
-        buf_put(&wrapped, STR("{\"tracks\":"));
-        buf_put(&wrapped, text);
-        buf_put_byte(&wrapped, '}');
-        enum status s = decl_json_read(&spt_saved_tracks_decl, buf_str(&wrapped), &data->saved_tracks, a, err);
-        buf_drop(&wrapped);
-        return s;
+        struct spt_liked_file file;
+        if (decl_json_read(&spt_liked_file_decl, text, &file, a, err) != status_ok) return status_failed;
+        data->saved_tracks.left_out = file.left_out;
+        for (size_t i = 0; i < file.tracks.len; i++) {
+            struct spt_liked_track *from = &file.tracks.items[i].value;
+            typeof(data->saved_tracks.tracks.items) to = DECL_PUSH(data->saved_tracks.tracks, a); // in key order too
+            to->key = file.tracks.items[i].key;
+            to->value = from->track;
+            to->value.added_at = from->added_at;
+            to->value.place = from->place;
+            file.tracks.items[i].key = (struct buf){0};
+            from->track = (struct spt_track){0};
+        }
+        decl_drop(&spt_liked_file_decl, &file);
+        return status_ok;
     }
     }
     return status_failed;
@@ -122,10 +132,23 @@ STATUS enum status spt_user_data_store(const struct spt_user_data *data, enum sp
         break;
     case spt_file_cache_saved_tracks:
         decl_json_object_begin(&w);
+        decl_json_key(&w, STR("left_out"));
+        decl_json_u64(&w, data->saved_tracks.left_out);
+        decl_json_key(&w, STR("tracks"));
+        decl_json_object_begin(&w);
         for (size_t i = 0; i < data->saved_tracks.tracks.len; i++) {
+            const struct spt_track *track = &data->saved_tracks.tracks.items[i].value;
             decl_json_key(&w, buf_str(&data->saved_tracks.tracks.items[i].key));
-            decl_json_value(&w, &spt_track_decl, &data->saved_tracks.tracks.items[i].value);
+            decl_json_object_begin(&w);
+            decl_json_key(&w, STR("track"));
+            decl_json_value(&w, &spt_track_decl, track);
+            decl_json_key(&w, STR("added_at"));
+            decl_json_u64(&w, track->added_at);
+            decl_json_key(&w, STR("place"));
+            decl_json_u64(&w, track->place);
+            decl_json_object_end(&w);
         }
+        decl_json_object_end(&w);
         decl_json_object_end(&w);
         break;
     }
@@ -203,6 +226,12 @@ static void copy_value(const struct decl_type *type, const void *from, void *to,
     buf_drop(&json);
 }
 
+void spt_track_copy(const struct spt_track *from, struct spt_track *to, struct allocator *a) {
+    copy_value(&spt_track_decl, from, to, a);
+    to->added_at = from->added_at;
+    to->place = from->place;
+}
+
 void spt_user_data_save_track(struct spt_user_data *data, const struct spt_track *track) {
     struct allocator *a = data->saved_tracks.tracks.a != nullptr ? data->saved_tracks.tracks.a : alloc_heap();
     struct buf uri;
@@ -222,9 +251,7 @@ void spt_user_data_save_track(struct spt_user_data *data, const struct spt_track
         memmove(&data->saved_tracks.tracks.items[at + 1], entry, after * sizeof *entry);
     }
     entry->key = uri;
-    uint64_t added_at = track->added_at;
-    copy_value(&spt_track_decl, track, &entry->value, a);
-    entry->value.added_at = added_at;
+    spt_track_copy(track, &entry->value, a);
 }
 
 void spt_user_data_unsave_track(struct spt_user_data *data, str uri) {
@@ -236,6 +263,83 @@ void spt_user_data_unsave_track(struct spt_user_data *data, str uri) {
     decl_drop(&spt_track_decl, &entry->value);
     memmove(entry, &data->saved_tracks.tracks.items[at + 1], (data->saved_tracks.tracks.len - 1 - at) * sizeof *entry);
     data->saved_tracks.tracks.len--;
+}
+
+// The liked track that is this one, or nullptr.
+static const struct spt_track *liked_as(const struct spt_user_data *data, const struct spt_track *track) {
+    struct buf uri;
+    buf_init(&uri, alloc_heap());
+    spt_id_uri(&uri, spt_id_track, buf_str(&track->id.id));
+    const struct spt_track *liked = spt_user_data_saved_track(data, buf_str(&uri));
+    buf_drop(&uri);
+    return liked;
+}
+
+bool spt_user_data_liked_now(struct spt_user_data *data, const struct spt_track *newest, size_t count, size_t total) {
+    typeof(data->saved_tracks.tracks) *known = &data->saved_tracks.tracks;
+    if (count == 0) return false;
+    const uint64_t oldest = newest[count - 1].added_at;
+    // One known as newer than the oldest of these isn't liked any more, unless it is among them.
+    size_t met = 0, gone = 0;
+    for (size_t i = 0; i < known->len; i++) gone += known->items[i].value.added_at > oldest ? 1 : 0;
+    for (size_t i = 0; i < count; i++) {
+        const struct spt_track *liked = liked_as(data, &newest[i]);
+        if (liked == nullptr) continue;
+        met++;
+        gone -= liked->added_at > oldest && gone > 0 ? 1 : 0;
+    }
+    // None met: more were liked since than these.
+    if (met == 0 || count + known->len + data->saved_tracks.left_out != total + met + gone) return false;
+    for (size_t i = 0; i < known->len; i++) known->items[i].value.place += count;
+    for (size_t i = 0; i < count; i++) {
+        struct spt_track track = newest[i]; // its texts stay the caller's
+        track.place = i;
+        spt_user_data_save_track(data, &track);
+    }
+    size_t kept = 0;
+    for (size_t i = 0; i < known->len; i++) {
+        typeof(known->items) one = &known->items[i];
+        if (one->value.added_at > oldest && one->value.place >= count) {
+            buf_drop(&one->key);
+            decl_drop(&spt_track_decl, &one->value);
+        } else {
+            known->items[kept++] = *one;
+        }
+    }
+    known->len = kept;
+    return true;
+}
+
+void spt_user_data_liked_all(struct spt_user_data *data, const struct spt_track *tracks, size_t count,
+                             size_t left_out) {
+    decl_drop(&spt_saved_tracks_decl, &data->saved_tracks);
+    data->saved_tracks = (struct spt_saved_tracks){.left_out = left_out};
+    for (size_t i = 0; i < count; i++) {
+        struct spt_track track = tracks[i]; // its texts stay the caller's
+        track.place = i;
+        const struct spt_track *same = liked_as(data, &track);
+        if (same == nullptr) spt_user_data_save_track(data, &track);
+        // else liked twice, as two songs; or read twice, as the list moved between two pages
+        else if (same->added_at != track.added_at) data->saved_tracks.left_out++;
+    }
+}
+
+static int liked_compare(const void *x, const void *y, void *ctx) {
+    (void)ctx;
+    const struct spt_track *a = *(const struct spt_track *const *)x, *b = *(const struct spt_track *const *)y;
+    if (a->added_at != b->added_at) return a->added_at > b->added_at ? -1 : 1;
+    return a->place < b->place ? -1 : a->place > b->place ? 1 : 0;
+}
+
+void spt_user_data_liked(const struct spt_user_data *data, struct spt_track_list *out, struct allocator *a) {
+    *out = (struct spt_track_list){0};
+    const size_t len = data->saved_tracks.tracks.len;
+    if (len == 0) return;
+    const struct spt_track **liked = ALLOC(alloc_heap(), const struct spt_track *, len);
+    for (size_t i = 0; i < len; i++) liked[i] = &data->saved_tracks.tracks.items[i].value;
+    spt_stable_sort(liked, len, sizeof *liked, liked_compare, nullptr, alloc_heap());
+    for (size_t i = 0; i < len; i++) spt_track_copy(liked[i], DECL_PUSH(out->items, a), a);
+    ALLOC_DROP(alloc_heap(), liked, len);
 }
 
 bool spt_user_data_follows_playlist(const struct spt_user_data *data, const struct spt_playlist *playlist) {
