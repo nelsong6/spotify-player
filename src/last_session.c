@@ -360,14 +360,15 @@ static struct librespot_playing_track last_song(str uri) {
         .by = uri.len > 0 ? librespot_playing_track_uri : librespot_playing_track_none, .text = uri};
 }
 
-void spt_last_session_plays_on(const struct spt_rec_last_session *s, const struct spt_rec_kept_playback *on,
-                               struct librespot_load_request *load, bool *then_next) {
+enum spt_rec_session_state spt_last_session_plays_on(const struct spt_rec_last_session *s,
+                                                     const struct spt_rec_kept_playback *on,
+                                                     struct librespot_load_request *load, bool *then_next) {
     bool same = s->has_context_uri && str_eq(s->context_uri, on->context_uri);
     for (size_t i = 0; !s->has_context_uri && i < s->uris.len && !same; i++) {
         same = str_eq(s->uris.items[i], on->song_uri);
     }
     if (!same) {
-        return;
+        return s->state;
     }
     load->context_options = librespot_load_options_options;
     load->shuffle = on->shuffle;
@@ -380,18 +381,28 @@ void spt_last_session_plays_on(const struct spt_rec_last_session *s, const struc
 
     const bool ended = s->state == spt_rec_session_ended;
     const bool queued = on->queue_plays && on->queue.len > 0;
-    const bool newer = !ended && s->has_current_uri && !str_eq(s->current_uri, on->song_uri) &&
-                       !(queued && str_eq(s->current_uri, on->queue.items[0]));
-    if (queued && newer) { // it has played
+    const bool newer = !ended && s->has_current_uri && !str_eq(s->current_uri, on->song_uri);
+    size_t at = 0; // which of the queue's songs the newer record's is; the queue's length: none
+    while (newer && at < on->queue.len && !str_eq(s->current_uri, on->queue.items[at])) {
+        at++;
+    }
+    enum spt_rec_session_state state = s->state;
+    if (newer && at < on->queue.len && (at > 0 || !queued)) { // those before it have played
+        load->playing_track = last_song(on->song_uri);
+        load->queue_plays = true;
+        load->queue = &on->queue.items[at];
+        load->queue_count = on->queue.len - at;
+    } else if (newer && queued && at > 0) { // the queue's first has played
         load->queue = &on->queue.items[1];
         load->queue_count = on->queue.len - 1;
     } else if (queued) {
         const bool played = on->queue_state == spt_rec_session_ended;
-        const int64_t at = played || on->queue_ms < 0 ? 0 : on->queue_ms;
+        const int64_t from = played || on->queue_ms < 0 ? 0 : on->queue_ms;
+        state = on->queue_state;
         load->playing_track = last_song(on->song_uri);
         load->queue_plays = true;
-        load->seek_to = at > (int64_t)UINT32_MAX ? UINT32_MAX : (uint32_t)at;
-        load->start_playing = on->queue_state != spt_rec_session_paused;
+        load->seek_to = from > (int64_t)UINT32_MAX ? UINT32_MAX : (uint32_t)from;
+        load->start_playing = state != spt_rec_session_paused;
         *then_next = played;
     } else if (ended && !str_eq(s->current_uri, on->song_uri)) {
         load->playing_track = last_song(on->song_uri);
@@ -400,4 +411,5 @@ void spt_last_session_plays_on(const struct spt_rec_last_session *s, const struc
     if (on->repeat_song) {
         *then_next = false;
     }
+    return state;
 }
