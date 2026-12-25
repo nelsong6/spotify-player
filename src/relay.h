@@ -109,6 +109,13 @@ DECL_RECORD(spt_radio_ids, SPT_RADIO_IDS_FIELDS);
 STATUS enum status spt_relay_radio(struct spt_relay *r, str seed_uri, struct spt_radio_ids *out, struct error *err);
 // An artist's page by their id, its JSON as librespot_artist_web_json gives it, appended to out.
 STATUS enum status spt_relay_artist(struct spt_relay *r, str artist_id, struct buf *out, struct error *err);
+// A list's songs as the session's player gets them (librespot_list_ids_json).
+#define SPT_LIST_SONGS_FIELDS(X)                                                                                       \
+    X(string, name, "name")                                                                                            \
+    X(string, owner, "owner")                                                                                          \
+    X(list(string), ids, "ids")
+DECL_RECORD(spt_list_songs, SPT_LIST_SONGS_FIELDS);
+STATUS enum status spt_relay_list(struct spt_relay *r, str playlist_id, struct spt_list_songs *out, struct error *err);
 // The words that begin a playback: these, then what the Web API is told to play (spt_web_start_body).
 #define SPT_STEER_START "start/"
 // How the session's reason begins for words it doesn't know: it runs an older ix.

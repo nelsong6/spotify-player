@@ -2203,6 +2203,14 @@ STATUS static enum status app_relay_artist(void *ctx, str artist_id, struct buf 
     return st;
 }
 
+STATUS static enum status app_relay_list(void *ctx, str playlist_id, struct buf *out, struct error *err) {
+    struct app_run *r = app_web_run(ctx, err);
+    if (r == nullptr) return status_failed;
+    enum status st = spt_relay_spotify_list(r->http, playlist_id, out, err);
+    app_web_done(ctx);
+    return st;
+}
+
 STATUS static enum status app_relay_image(void *ctx, str query, struct buf *out, struct error *err) {
     struct app_run *r = app_web_run(ctx, err);
     if (r == nullptr) return status_failed;
@@ -2332,6 +2340,7 @@ enum status spt_session_app_new(const struct spt_session_app_config *config, str
                                           .lyrics = app_relay_lyrics,
                                           .radio = app_relay_radio,
                                           .artist = app_relay_artist,
+                                          .list = app_relay_list,
                                           .image = app_relay_image};
     spt_relay_serve(config->link, &app->relay);
     *out = app;

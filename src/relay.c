@@ -21,6 +21,7 @@
 #include <string.h>
 
 DECL_DESCRIBE(spt_radio_ids, SPT_RADIO_IDS_FIELDS);
+DECL_DESCRIBE(spt_list_songs, SPT_LIST_SONGS_FIELDS);
 DECL_DESCRIBE(spt_relay_ask, SPT_RELAY_ASK_FIELDS);
 DECL_DESCRIBE(spt_relay_head, SPT_RELAY_HEAD_FIELDS);
 
@@ -474,6 +475,20 @@ STATUS enum status spt_relay_artist(struct spt_relay *r, str artist_id, struct b
     buf_put(out, buf_str(&answer.body));
     spt_relay_answer_drop(&answer);
     return status_ok;
+}
+
+STATUS enum status spt_relay_list(struct spt_relay *r, str playlist_id, struct spt_list_songs *out, struct error *err) {
+    *out = (struct spt_list_songs){0};
+    struct buf path;
+    buf_init(&path, r->a);
+    buf_format(&path, "/spt/list/%.*s", (int)playlist_id.len, playlist_id.ptr);
+    struct spt_relay_answer answer;
+    enum status result = relay_call(r, STR("GET"), buf_str(&path), nullptr, &answer, err);
+    buf_drop(&path);
+    if (result != status_ok) return result;
+    result = decl_json_read(&spt_list_songs_decl, buf_str(&answer.body), out, r->a, err);
+    spt_relay_answer_drop(&answer);
+    return result;
 }
 
 STATUS enum status spt_relay_radio(struct spt_relay *r, str seed_uri, struct spt_radio_ids *out, struct error *err) {

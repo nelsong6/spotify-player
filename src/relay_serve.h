@@ -31,10 +31,12 @@ struct spt_relay_hooks {
     enum status (*resume)(void *ctx, struct error *err);
     // The session's own player told what to do (spt_steer's what).
     enum status (*steer)(void *ctx, str what, enum spt_steered *how, struct error *err);
-    // A track's lyrics, a radio's tracks, an artist's page and a cover, each appended to out as relay_spotify.h gives it.
+    // A track's lyrics, a radio's tracks, an artist's page, a list's songs and a cover, each appended to out as
+    // relay_spotify.h gives it.
     enum status (*lyrics)(void *ctx, str track_id, struct buf *out, struct error *err);
     enum status (*radio)(void *ctx, str seed_uri, struct buf *out, struct error *err);
     enum status (*artist)(void *ctx, str artist_id, struct buf *out, struct error *err);
+    enum status (*list)(void *ctx, str playlist_id, struct buf *out, struct error *err);
     enum status (*image)(void *ctx, str query, struct buf *out, struct error *err);
 };
 

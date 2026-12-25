@@ -160,6 +160,18 @@ STATUS enum status spt_relay_spotify_artist(struct librespot_session *s, struct 
     return result;
 }
 
+// --- A list's songs
+
+STATUS enum status spt_relay_spotify_list(struct librespot_http *h, str playlist_id, struct buf *out,
+                                          struct error *err) {
+    struct buf uri;
+    buf_init(&uri, out->a);
+    spt_id_uri(&uri, spt_id_playlist, playlist_id);
+    const enum status result = librespot_list_ids_json(h, buf_str(&uri), out, err);
+    buf_drop(&uri);
+    return result;
+}
+
 // --- Covers
 
 // A form-encoded value decoded: + a space, %XX its byte.
