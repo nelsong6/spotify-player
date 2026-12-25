@@ -93,11 +93,12 @@ is enough for every PC (`src/approval.h`).
 Every request to the Spotify Web API is attributed to a Spotify _application_, by its **client ID**, whose
 [quota](https://developer.spotify.com/documentation/web-api/concepts/rate-limits) it uses up. The house has an application of
 its own (`SPT_WEB_CLIENT_ID`, `src/approval.h`), and there is no fallback to another. It is in Spotify's development mode, which
-gives less than the documentation of the API has: no categories, no artists' top tracks and related artists, one song at a time.
+gives less than the documentation of the API has: no categories, no artists' top tracks and related artists, no songs of a list
+that isn't its owner's, one song at a time.
 
 The session holds itself to 10 requests in 30 s and 200 an hour (`src/budget.h`), and while Spotify has asked it to wait
 (`Retry-After`) it sends nothing. What the player can ask for doesn't count: a steering key goes to the session itself, and
-the details of songs, a radio's songs and an artist's page come from the player's own metadata. Every refusal is logged with
+the details of songs, a radio's songs, an artist's page and other people's lists come from the player's own metadata. Every refusal is logged with
 the body Spotify sent, whose `reason` tells a quota running out (`QUOTA_EXCEEDED`) from the 30-second rate limit.
 
 ## Features
