@@ -14,6 +14,7 @@
     X(spt_problem_no_player, "no_player")                                                                              \
     X(spt_problem_audio, "audio")                                                                                      \
     X(spt_problem_output, "output")                                                                                    \
+    X(spt_problem_approval, "approval")                                                                                \
     X(spt_problem_radio_stopped, "radio_stopped")                                                                      \
     X(spt_problem_command, "command")                                                                                  \
     X(spt_problem_sign_in, "sign_in")                                                                                  \

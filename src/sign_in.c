@@ -26,9 +26,16 @@ struct spt_sign_in {
     bool closed;           // none begins
     uint64_t given_ms;     // when the job was said to be free to go, and none begins for SIGN_IN_GIVEN_MS; 0: it wasn't
     struct buf stale;      // the token refused that the one under way replaces
+    struct spt_approval approval; // whose code the one under way trades, its thread's alone; with no code it renews
+    struct buf over;       // the refresh token whose approval Spotify said is over, at over_ms
+    uint64_t over_ms;
     bool failed;           // the last known, and why
+    bool ended;            // as its approval is over
     struct error why;
 };
+
+// How long Spotify isn't asked again about an approval it said is over: every request of every PC would else ask it anew.
+#define SIGN_IN_OVER_MS ((uint64_t)3600 * 1000)
 
 STATUS static enum status sign_in_same(void *ctx, struct error *err) {
     (void)ctx;
@@ -48,6 +55,10 @@ struct spt_sign_in *spt_sign_in_new(const struct spt_sign_in_config *config) {
     s->ready = retry_ready_new_on(config->a);
     platform_mutex_init(&s->lock);
     buf_init(&s->stale, platform_secret_heap());
+    buf_init(&s->over, platform_secret_heap());
+    buf_init(&s->approval.code, platform_secret_heap());
+    buf_init(&s->approval.redirect_uri, platform_secret_heap());
+    buf_init(&s->approval.verifier, platform_secret_heap());
     s->closed = true; // until the session starts
     return s;
 }
@@ -65,14 +76,21 @@ STATUS enum status spt_sign_in_token(struct spt_web_token *t, struct allocator *
     return result;
 }
 
-// Spotify asked, and its answer kept here: from the first to the last of it, what a stop must not cut.
-STATUS static enum status sign_in_ask(struct spt_sign_in *s, struct spt_web_token *t, struct allocator *a,
+// Spotify asked, and its answer kept here: from the first to the last of it, what a stop must not cut. *over: it said that
+// the token's approval is.
+STATUS static enum status sign_in_ask(struct spt_sign_in *s, struct spt_web_token *t, struct allocator *a, bool *over,
                                       struct error *err) {
     struct buf answer, json;
     buf_init(&answer, a);
     buf_init(&json, a);
+    const struct librespot_web_api_code code = {.code = buf_str(&s->approval.code),
+                                                .redirect_uri = buf_str(&s->approval.redirect_uri),
+                                                .verifier = buf_str(&s->approval.verifier)};
     enum status result =
-        librespot_web_api_refresh(s->http, buf_str(&s->client_id), buf_str(&t->refresh_token.value), &answer, err);
+        code.code.len > 0
+            ? librespot_web_api_trade(s->http, buf_str(&s->client_id), &code, &answer, err)
+            : librespot_web_api_refresh(s->http, buf_str(&s->client_id), buf_str(&t->refresh_token.value), &answer, over,
+                                        err);
     if (result == status_ok) {
         result = spt_web_token_refreshed(t, buf_str(&answer), platform_unix_ms(), a, err);
     }
@@ -95,24 +113,35 @@ static bool sign_in_closed(const struct spt_sign_in *s) {
 }
 
 // Whether the renewal goes on to ask Spotify: with the newest token, unless none is needed any more or none may begin.
+// *over: it doesn't, as that token's approval is over.
 STATUS static enum status sign_in_first(struct spt_sign_in *s, struct spt_web_token *t, struct allocator *a, bool *asks,
-                                        struct error *err) {
-    if (s->config.same(s->config.ctx, err) != status_ok || spt_sign_in_token(t, a, err) != status_ok) {
+                                        bool *over, struct error *err) {
+    const bool approved = s->approval.code.len > 0;
+    if (s->config.same(s->config.ctx, err) != status_ok) {
         return status_failed;
     }
+    if (spt_sign_in_token(t, a, err) != status_ok &&
+        (!approved || decl_json_read(&spt_web_token_decl, STR("{\"access_token\":\"\",\"expires_in\":0}"), t, a, err) !=
+                          status_ok)) { // a new approval needs none that was kept
+        return status_failed;
+    }
+    const str refresh = t->refresh_token.some ? buf_str(&t->refresh_token.value) : STR("");
     platform_mutex_lock(&s->lock);
     const bool closed = sign_in_closed(s);
     const bool stale = s->stale.len > 0 && str_eq(buf_str(&t->access_token), buf_str(&s->stale));
+    *over = !approved && (refresh.len == 0 || (str_eq(refresh, buf_str(&s->over)) &&
+                                               platform_timer_ms() - s->over_ms < SIGN_IN_OVER_MS));
     platform_mutex_unlock(&s->lock);
-    if (!stale && !spt_web_token_expired(t, platform_unix_ms())) {
+    if (!approved && !stale && !spt_web_token_expired(t, platform_unix_ms())) {
+        *over = false;
         return status_ok; // another PC's, or another caller's, which is newer
     }
     if (closed) {
         error_set(err, SPT_STOPPED_HERE);
         return status_failed;
     }
-    if (!t->refresh_token.some) {
-        error_set(err, "the Web API's token has no refresh token: it needs a sign-in in a browser (D2), not here yet");
+    if (*over) {
+        error_set(err, "Spotify's approval is over: its page has to be agreed on anew");
         return status_failed;
     }
     *asks = true;
@@ -136,22 +165,29 @@ static void sign_in_run(void *arg) {
     struct allocator *a = platform_secret_heap(); // for the sign-in and what Spotify answers: in no crash dump
     struct spt_web_token t = {};
     struct error why = {};
-    bool asks = false;
-    enum status result = sign_in_first(s, &t, a, &asks, &why);
+    bool asks = false, over = false;
+    enum status result = sign_in_first(s, &t, a, &asks, &over, &why);
     if (result == status_ok && asks) {
         sign_in_world(s, true);
-        result = sign_in_ask(s, &t, a, &why);
+        result = sign_in_ask(s, &t, a, &over, &why);
     }
-    decl_drop(&spt_web_token_decl, &t);
-    if (result != status_ok) {
+    if (result != status_ok && (asks || !over)) { // said once, not at each request there is no token for
         spt_log(spt_log_warn, "The Web API's token wasn't refreshed: %s", error_text(&why).ptr);
     }
     const bool gives = result == status_ok && asks;
     platform_mutex_lock(&s->lock);
+    if (asks && over) {
+        buf_clear(&s->over);
+        buf_put(&s->over, buf_str(&t.refresh_token.value));
+        s->over_ms = platform_timer_ms();
+    }
+    buf_clear(&s->approval.code);
     s->known = s->begun;
     s->failed = result != status_ok;
+    s->ended = s->failed && over;
     s->why = why;
     platform_mutex_unlock(&s->lock);
+    decl_drop(&spt_web_token_decl, &t);
     retry_ready_tell(s->ready); // its callers go on: they use what is kept here
     struct retry_pace pace = {.first_ms = 500, .max_ms = 10'000};
     bool said = false;
@@ -187,7 +223,9 @@ static bool sign_in_seen(void *ctx) {
     return is;
 }
 
-STATUS enum status spt_sign_in_renew(struct spt_sign_in *s, str stale, struct retry_stop *stop, struct error *err) {
+// One renewal, begun or shared; with an approval one of its own, which trades its code.
+STATUS static enum status sign_in_one(struct spt_sign_in *s, str stale, const struct spt_approval *approval,
+                                      struct retry_stop *stop, struct error *err) {
     struct sign_in_look l = {.s = s};
     while (l.renewal == 0) {
         platform_mutex_lock(&s->lock);
@@ -196,7 +234,7 @@ STATUS enum status spt_sign_in_renew(struct spt_sign_in *s, str stale, struct re
             error_set(err, SPT_STOPPED_HERE);
             return status_failed;
         }
-        const bool waits = s->runs && s->known == s->begun; // the one before has still to reach home
+        const bool waits = s->runs && (s->known == s->begun || approval != nullptr); // the one before has still to end
         if (!s->runs && s->thread != nullptr) {
             struct platform_thread *over = s->thread; // it has ended, or is about to
             s->thread = nullptr;
@@ -207,7 +245,15 @@ STATUS enum status spt_sign_in_renew(struct spt_sign_in *s, str stale, struct re
         if (!s->runs) {
             buf_clear(&s->stale);
             buf_put(&s->stale, stale);
+            if (approval != nullptr) {
+                buf_clear(&s->approval.redirect_uri);
+                buf_put(&s->approval.redirect_uri, buf_str(&approval->redirect_uri));
+                buf_clear(&s->approval.verifier);
+                buf_put(&s->approval.verifier, buf_str(&approval->verifier));
+                buf_put(&s->approval.code, buf_str(&approval->code));
+            }
             if (platform_thread_start(sign_in_run, s, 0, "spt sign-in", &s->thread, err) != status_ok) {
+                buf_clear(&s->approval.code);
                 platform_mutex_unlock(&s->lock);
                 return status_failed;
             }
@@ -232,6 +278,26 @@ STATUS enum status spt_sign_in_renew(struct spt_sign_in *s, str stale, struct re
     }
     platform_mutex_unlock(&s->lock);
     return failed ? status_failed : status_ok;
+}
+
+STATUS enum status spt_sign_in_renew(struct spt_sign_in *s, str stale, struct retry_stop *stop, struct error *err) {
+    return sign_in_one(s, stale, nullptr, stop, err);
+}
+
+STATUS enum status spt_sign_in_approve(struct spt_sign_in *s, const struct spt_approval *approval, struct retry_stop *stop,
+                                       struct error *err) {
+    if (approval->code.len == 0) {
+        error_set(err, "the approval has no code");
+        return status_failed;
+    }
+    return sign_in_one(s, STR(""), approval, stop, err);
+}
+
+bool spt_sign_in_over(struct spt_sign_in *s) {
+    platform_mutex_lock(&s->lock);
+    const bool over = s->ended;
+    platform_mutex_unlock(&s->lock);
+    return over;
 }
 
 bool spt_sign_in_may_end(struct spt_sign_in *s) {

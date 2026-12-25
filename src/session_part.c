@@ -6,6 +6,7 @@
 // the backend's to say (session_app.c): one of the PCs that keep its databases.
 #include "session_part.h"
 
+#include "approval.h"
 #include "buildinfo.h"
 #include "cli.h"
 #include "platform/core.h"
@@ -18,9 +19,6 @@
 #include <secrets/declare.h>
 #include <stdatomic.h>
 
-// The account's own app at Spotify, whose Web API token spotify-player/web-api-token is (spt-session's app.toml's
-// client_id): it names the app, and is no secret.
-#define PART_WEB_CLIENT_ID "ef314e67c1d6463cad275eb0ace58c2b"
 // The device the session plays as, and its first volume (app.toml's device: "Home", 70 %).
 #define PART_DEVICE "Home"
 #define PART_VOLUME ((uint16_t)(70U * 65535U / 100U))
@@ -124,7 +122,7 @@ STATUS enum status spt_session_part_start(struct lang_world *world, struct error
                                                   .device_name = STR(PART_DEVICE),
                                                   .initial_volume = PART_VOLUME,
                                                   .release = buildinfo_version(),
-                                                  .client_id = STR(PART_WEB_CLIENT_ID),
+                                                  .client_id = STR(SPT_WEB_CLIENT_ID),
                                                   .kept = spt_kept_playlists,
                                                   .kept_count = sizeof spt_kept_playlists / sizeof *spt_kept_playlists,
                                                   .world = world,

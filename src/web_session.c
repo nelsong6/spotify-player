@@ -100,6 +100,14 @@ STATUS static enum status web_token_now(const struct spt_web_session *w, str sta
     // refetch_token's word for it, for every PC's window; a session that stops says nothing of the sign-in
     if (result == status_ok) {
         spt_session_problem_clear(spt_problem_sign_in);
+        spt_session_problem_clear(spt_problem_approval);
+    } else if (spt_sign_in_over(w->sign_in)) {
+        spt_session_problem_clear(spt_problem_sign_in);
+        spt_session_problem_set(spt_problem_approval,
+                                STR("Spotify asks for your approval again, as every six months: S opens its page. Until then "
+                                    "ix plays, but has no library, pages or search"));
+        // as Spotify's own refusals are said, for the page that asked (relay_serve.c, client.c)
+        error_set(err, "Response status code: 401 Unauthorized: S opens Spotify's page, to approve ix again");
     } else if (w->stop == nullptr || !retry_stopped(w->stop)) {
         struct buf text;
         buf_init(&text, a);

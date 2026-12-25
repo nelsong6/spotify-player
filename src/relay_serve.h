@@ -4,6 +4,7 @@
 #ifndef SPT_RELAY_SERVE_H
 #define SPT_RELAY_SERVE_H
 
+#include "approval.h"
 #include "base.h"
 #include "librespot.h"
 #include "spotify_player.h"
@@ -22,6 +23,8 @@ struct spt_relay_hooks {
                        struct librespot_web_refusal *refusal, struct error *err);
     // The library loaded from Spotify again, from the next request for it on.
     void (*refresh)(void *ctx);
+    // A new approval's code traded, and the token it gives kept (spt_sign_in_approve).
+    enum status (*approve)(void *ctx, const struct spt_approval *approval, struct error *err);
     // Mutes or unmutes a PC playing the session; false when it isn't playing it.
     bool (*mute)(void *ctx, str pc, bool muted);
     // Resumes the radio where it left off, playing it.

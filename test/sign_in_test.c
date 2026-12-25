@@ -2,7 +2,8 @@
 // answers when it is let, and a stand-in for home. Every token is made up. What would lose the sign-in for good:
 // - a stop while Spotify's answer is on its way: the caller goes at once, the new token is kept all the same, and the job
 //   isn't let go before home has it;
-// - a renewal begun once the job may go, or from a token another PC has renewed already.
+// - a renewal begun once the job may go, or from a token another PC has renewed already;
+// - an approval Spotify has ended, taken for a fault that passes, or a new one's token not kept in its place.
 // And the requests sent with it (web_session.c), refused: a 401 renews it and asks again; Spotify's reason comes with a
 // refusal that has one; and after a 429 nothing more is sent until its Retry-After has passed.
 #include "check.h"
@@ -27,6 +28,7 @@ static struct {
     uint16_t port;
     atomic_uint asked;
     atomic_bool answers; // else an ask waits
+    atomic_bool over;    // the approval is: a renewal is refused, a code still trades
     struct retry_ready *ready;
 } spotify;
 
@@ -86,13 +88,21 @@ static void spotify_run(void *arg) {
         }
         const unsigned n = atomic_fetch_add(&spotify.asked, 1) + 1;
         CHECK(has(buf_str(&in), STR("POST /api/token ")));
+        const bool trades = has(buf_str(&in), STR("grant_type=authorization_code&code=made-up-code&redirect_uri=http%3A%2F%2F"
+                                                  "127.0.0.1%3A8989%2Flogin&code_verifier=made-up-verifier&"));
         retry_ready_tell(spotify.ready);
         CHECK(retry_ready_wait(spotify.ready, STR("the test"), 10000, nullptr, spotify_answers, nullptr, &err) == status_ok);
         struct buf body, out;
         buf_init(&body, alloc_heap());
         buf_init(&out, alloc_heap());
-        buf_format(&body, "{\"access_token\":\"made-up-%u\",\"expires_in\":3600,\"refresh_token\":\"made-up-next-%u\"}", n, n);
-        buf_format(&out, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", body.len);
+        const bool refuses = atomic_load(&spotify.over) && !trades;
+        if (refuses) {
+            buf_put(&body, STR("{\"error\":\"invalid_grant\",\"error_description\":\"Made-up words\"}"));
+        } else {
+            buf_format(&body, "{\"access_token\":\"made-up-%u\",\"expires_in\":3600,\"refresh_token\":\"made-up-next-%u\"}", n, n);
+        }
+        buf_format(&out, "HTTP/1.1 %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+                   refuses ? "400 Bad Request" : "200 OK", body.len);
         buf_put(&out, buf_str(&body));
         (void)platform_stream_write_all(s, buf_str(&out), &err);
         buf_drop(&out);
@@ -209,6 +219,37 @@ static void refused(struct spt_sign_in *s, const struct librespot_http_stand_in 
     librespot_http_free(w.http);
 }
 
+static void put(struct buf *b, const char *text) {
+    buf_init(b, alloc_heap());
+    buf_put(b, str_from(text));
+}
+
+// Spotify ends the approval: it is asked once, and says so; a new approval's token takes the old one's place.
+static void approval_over(struct spt_sign_in *s, struct retry_stop *stop) {
+    struct error err;
+    const unsigned asked = atomic_load(&spotify.asked);
+    atomic_store(&spotify.over, true);
+    keep("made-up-old", "made-up-ended", "2020-01-01T00:00:00Z");
+    CHECK(!spt_sign_in_over(s));
+    CHECK(spt_sign_in_renew(s, STR(""), stop, &err) == status_failed && spt_sign_in_over(s));
+    CHECK(spt_sign_in_renew(s, STR(""), stop, &err) == status_failed && spt_sign_in_over(s));
+    CHECK(atomic_load(&spotify.asked) == asked + 1 && kept_is("made-up-old"));
+    struct spt_approval approval;
+    put(&approval.code, "another-code");
+    put(&approval.redirect_uri, "http://127.0.0.1:8989/login");
+    put(&approval.verifier, "made-up-verifier");
+    CHECK(spt_sign_in_approve(s, &approval, stop, &err) == status_failed); // refused as no code it gave
+    CHECK(atomic_load(&spotify.asked) == asked + 2 && kept_is("made-up-old"));
+    buf_clear(&approval.code);
+    buf_put(&approval.code, STR("made-up-code"));
+    CHECK(spt_sign_in_approve(s, &approval, stop, &err) == status_ok && !spt_sign_in_over(s));
+    CHECK(atomic_load(&spotify.asked) == asked + 3 && !kept_is("made-up-old"));
+    CHECK(spt_sign_in_renew(s, STR(""), stop, &err) == status_ok); // the new one is good
+    CHECK(atomic_load(&spotify.asked) == asked + 3);
+    decl_drop(&spt_approval_decl, &approval);
+    atomic_store(&spotify.over, false);
+}
+
 int main(void) {
     alloc_heap_set_default(alloc_process()); // the sign-in lasts as long as its ix
     platform_saves_dir_for_test();
@@ -274,6 +315,7 @@ int main(void) {
     CHECK(spt_sign_in_renew(s, STR("made-up-1"), stop, &err) == status_ok);
     CHECK(atomic_load(&spotify.asked) == 2 && kept_is("made-up-2"));
     refused(s, &stand_in, stop);
+    approval_over(s, stop);
     CHECK(spt_sign_in_end(s, 5000));
     CHECK(spt_sign_in_renew(s, STR("made-up-2"), stop, &err) == status_failed); // ix ends
 

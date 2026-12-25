@@ -11,6 +11,7 @@
 #ifndef SPT_SIGN_IN_H
 #define SPT_SIGN_IN_H
 
+#include "approval.h"
 #include "base.h"
 #include "language.h"
 #include "librespot.h"
@@ -40,6 +41,12 @@ STATUS enum status spt_sign_in_token(struct spt_web_token *t, struct allocator *
 // one Spotify refused (empty: none was). Several callers share one renewal. Fails with why; and when stop is stopped,
 // at once, while the renewal goes on.
 STATUS enum status spt_sign_in_renew(struct spt_sign_in *s, str stale, struct retry_stop *stop, struct error *err);
+// A new approval's code traded for a token, which is kept in place of the one there was: done as a renewal is, once the one
+// under way is over. Fails with why, as a renewal does.
+STATUS enum status spt_sign_in_approve(struct spt_sign_in *s, const struct spt_approval *approval, struct retry_stop *stop,
+                                       struct error *err);
+// Whether the last renewal failed because Spotify has ended the approval the token is of: only a new one helps.
+bool spt_sign_in_over(struct spt_sign_in *s);
 // Whether the job may go to another PC: no renewal is under way or still to reach home. Once it says so, none begins
 // until the session starts again, or the job is still here 15 s later.
 bool spt_sign_in_may_end(struct spt_sign_in *s);
