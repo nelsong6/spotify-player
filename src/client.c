@@ -210,9 +210,11 @@ static void client_refusal(struct buf *out, str status) {
 // Why a request failed, as the screen says it, appended to out: the log has the error itself.
 static void client_reason(const struct error *err, struct buf *out) {
     str cause = client_cause(err);
-    const str status = STR("status code ");
-    if (str_starts_with(cause, status)) {
-        client_refusal(out, str_slice(cause, status.len, cause.len - status.len));
+    // the Web API's answer, and one to the session's player (a list's songs)
+    const str status = STR("status code "), player = STR("Response status code: ");
+    const size_t code = str_starts_with(cause, status) ? status.len : str_starts_with(cause, player) ? player.len : 0;
+    if (code > 0) {
+        client_refusal(out, str_slice(cause, code, cause.len - code));
     } else if (str_starts_with(cause, STR("gave up on the session"))) {
         buf_put(out, STR("the music session can't be reached"));
     } else if (str_starts_with(cause, STR(SPT_RELAY_UNANSWERED))) {

@@ -1,14 +1,10 @@
 # Configuration Documentation
 
-In the C port no file below is read: the settings PCs use are `Settings` in
-[`gen/save/save.proto`](../gen/save/save.proto), with Nelson's values as their defaults; the keymaps
-and themes are `src/config.c`'s, and the palette's menu is `src/menu.yaml`. What follows says
-what each option means, and is the Rust release's and the session's configuration.
-
-Home releases are installed automatically by home-sync on the PCs. romaine-life/spt-session pins its
-session release on the home cluster, whose stager checks the release's commit and checksums
-before staging it. The waiting slot restarts and takes over between songs; the shared
-configuration below stays in `\\NelsonNAS\spt-config` across version changes.
+ix reads none of the files below. Its settings are `Settings` in [`gen/save/save.proto`](../gen/save/save.proto), with
+Nelson's values as their defaults; the keymaps and themes are `src/config.c`'s, and the palette's menu is `src/menu.yaml`.
+What follows says what each option means, as the Rust release had it. `client_id` and what goes with it, `session_file`,
+`cast_server`, `ap_port`, `proxy` and `device` mean nothing to ix's own session: its application at Spotify is in
+`src/approval.h`, and what it keeps lies in ix's databases and ix/secrets.
 
 ## Table of Contents
 

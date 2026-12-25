@@ -20,6 +20,7 @@ DECL_DESCRIBE(spt_web_device_list, SPT_WEB_DEVICE_LIST_FIELDS);
 // request, and it sends 10 in 30 s.
 #define WEB_ALBUM_PAGE_LIMIT ((size_t)10)
 #define WEB_ALBUMS_MOST ((size_t)50)
+#define WEB_SONGS_AT_ONCE ((size_t)100) // by their ids, of the session's player
 // The longest a page's request, or a key's, waits out a rate limit of ix's own session.
 #define WEB_HELD_MS ((uint64_t)2 * 60 * 1000)
 
@@ -538,6 +539,53 @@ static void web_endpoint(struct buf *out, const char *before, str id, const char
     buf_format(out, "%s%.*s%s", before, (int)id.len, id.ptr, after);
 }
 
+// Songs by their ids in one request, each pushed onto list.
+STATUS static enum status web_tracks(struct spt_web *w, const struct buf *ids, size_t count, void *list,
+                                     struct error *err) {
+    struct buf endpoint;
+    buf_init(&endpoint, w->a);
+    buf_put(&endpoint, STR(SPT_TRACKS_AT_ONCE));
+    for (size_t i = 0; i < count; i++) {
+        if (i > 0) buf_put_byte(&endpoint, ',');
+        buf_put(&endpoint, buf_str(&ids[i]));
+    }
+    yyjson_doc *doc = nullptr;
+    const enum status result = web_get_json(w, buf_str(&endpoint), &doc, err);
+    buf_drop(&endpoint);
+    if (result != status_ok) return result;
+    web_each_of(yyjson_obj_get(yyjson_doc_get_root(doc), "tracks"), web_each_track, &(struct web_fill){list, w->a});
+    yyjson_doc_free(doc);
+    return status_ok;
+}
+
+static void web_text_set(struct buf *b, str value, struct allocator *a) {
+    buf_init(b, a);
+    buf_put(b, value);
+}
+
+// The songs of a list that isn't the account's own: Spotify's Web API gives an app of one's own only its name (since 2026),
+// and of Spotify's own lists nothing (!named: the name is the player's too). The session's player gets them as it does to
+// play the list.
+STATUS static enum status web_list_of_player(struct spt_web *w, str playlist_id, bool named, struct spt_context *out,
+                                             struct error *err) {
+    struct spt_list_songs songs;
+    if (spt_relay_list(w->relay, playlist_id, &songs, err) != status_ok) return status_failed;
+    if (!named) {
+        struct spt_playlist *list = &out->playlist;
+        web_text_set(&list->id.id, playlist_id, w->a);
+        web_text_set(&list->name, songs.name.len > 0 ? buf_str(&songs.name) : playlist_id, w->a);
+        web_text_set(&list->owner.name, buf_str(&songs.owner), w->a);
+        web_text_set(&list->owner.id.id, buf_str(&songs.owner), w->a);
+    }
+    enum status result = status_ok;
+    for (size_t i = 0; i < songs.ids.len && result == status_ok; i += WEB_SONGS_AT_ONCE) {
+        const size_t left = songs.ids.len - i, count = left < WEB_SONGS_AT_ONCE ? left : WEB_SONGS_AT_ONCE;
+        result = web_tracks(w, &songs.ids.items[i], count, &out->tracks, err);
+    }
+    decl_drop(&spt_list_songs_decl, &songs);
+    return result;
+}
+
 STATUS enum status spt_web_playlist_context(struct spt_web *w, str playlist_id, struct spt_context *out,
                                             struct error *err) {
     web_context_init(out, spt_context_playlist);
@@ -546,14 +594,21 @@ STATUS enum status spt_web_playlist_context(struct spt_web *w, str playlist_id, 
     web_endpoint(&endpoint, "playlists/", playlist_id, "?market=from_token");
     yyjson_doc *doc = nullptr;
     enum status result = web_get_json(w, buf_str(&endpoint), &doc, err);
-    if (result == status_ok) {
+    if (result != status_ok && str_starts_with(error_text(err), STR("http error: status code 404"))) {
+        struct error why;
+        result = web_list_of_player(w, playlist_id, false, out, &why);
+        if (result != status_ok) spt_log(spt_log_warn, "The player doesn't get a list either: %s", why.text);
+    } else if (result == status_ok) {
         if (!spt_playlist_from_api(yyjson_doc_get_root(doc), true, &out->playlist, w->a)) {
             error_set(err, "json parse error: not a playlist");
             result = status_failed;
         }
         size_t total = web_total(doc, "items");
+        const bool own = yyjson_is_obj(yyjson_obj_get(yyjson_doc_get_root(doc), "items"));
         yyjson_doc_free(doc);
-        if (result == status_ok) {
+        if (result == status_ok && !own) {
+            result = web_list_of_player(w, playlist_id, true, out, err);
+        } else if (result == status_ok) {
             buf_clear(&endpoint);
             web_endpoint(&endpoint, "playlists/", playlist_id, "/items");
             result = spt_web_all_pages(w, buf_str(&endpoint), total, web_each_placed,
@@ -628,8 +683,8 @@ static void web_each_artist_song(void *ctx, yyjson_val *item) {
     }
 }
 
-// The artist's songs, in the order Spotify finds them. It took the artists' top tracks from an app of one's own (its Web API
-// changes of February 2026), so they are what the search has under the artist's name.
+// The artist's songs, in the order Spotify finds them, where the player's own metadata has none: it took the artists' top
+// tracks from an app of one's own (its Web API changes of February 2026), so they are what the search has under the name.
 STATUS static enum status web_artist_songs(struct spt_web *w, struct spt_context *out, struct error *err) {
     struct buf query, endpoint;
     buf_init(&query, w->a);
@@ -650,8 +705,58 @@ STATUS static enum status web_artist_songs(struct spt_web *w, struct spt_context
     return result;
 }
 
+// The list's items moved into the context's.
+static void web_context_albums(struct spt_context *out, const struct spt_album_list *albums) {
+    out->albums.a = albums->items.a;
+    out->albums.items = albums->items.items;
+    out->albums.len = albums->items.len;
+    out->albums.cap = albums->items.cap;
+}
+
+// The page from the player's own metadata, which the session asks for: whole, at once, and none of the requests Spotify
+// counts. Fails when that has nothing of the artist's.
+STATUS static enum status web_artist_of_player(struct spt_web *w, str artist_id, bool by_type, struct spt_context *out,
+                                               struct error *err) {
+    struct buf json;
+    buf_init(&json, w->a);
+    enum status result = spt_relay_artist(w->relay, artist_id, &json, err);
+    yyjson_doc *doc = result == status_ok ? yyjson_read(json.ptr, json.len, 0) : nullptr;
+    yyjson_val *root = yyjson_doc_get_root(doc), *artist = yyjson_obj_get(root, "artist");
+    if (result == status_ok && !spt_artist_from_full(artist, &out->artist, w->a)) {
+        error_set(err, "the answer isn't an artist's");
+        result = status_failed;
+    }
+    if (result == status_ok) {
+        web_each_of(yyjson_obj_get(yyjson_obj_get(root, "top"), "tracks"), web_each_track,
+                    &(struct web_fill){&out->tracks, w->a});
+        web_each_of(yyjson_obj_get(artist, "related_artists"), web_each_full_artist,
+                    &(struct web_fill){&out->related_artists, w->a});
+        struct spt_album_list albums = {0};
+        web_each_of(yyjson_obj_get(artist, "albums"), web_each_album, &(struct web_fill){&albums.items, w->a});
+        spt_artist_albums_order(&albums, by_type);
+        web_context_albums(out, &albums);
+        if (out->albums.len == 0 && out->tracks.len == 0) {
+            error_set(err, "it has neither songs nor albums");
+            result = status_failed;
+        }
+    }
+    yyjson_doc_free(doc);
+    buf_drop(&json);
+    return result;
+}
+
 STATUS enum status spt_web_artist_context(struct spt_web *w, str artist_id, bool by_type, struct spt_context *out,
                                           struct error *err) {
+    web_context_init(out, spt_context_artist);
+    struct error why;
+    if (web_artist_of_player(w, artist_id, by_type, out, &why) == status_ok) {
+        if (out->tracks.len == 0 && web_artist_songs(w, out, &why) != status_ok) {
+            spt_log(spt_log_warn, "An artist's songs didn't come: %s", why.text);
+        }
+        return status_ok;
+    }
+    spt_log(spt_log_warn, "The Web API is asked for an artist's page: %s", why.text);
+    decl_drop(&spt_context_decl, out);
     web_context_init(out, spt_context_artist);
     struct buf endpoint;
     buf_init(&endpoint, w->a);
@@ -678,13 +783,7 @@ STATUS enum status spt_web_artist_context(struct spt_web *w, str artist_id, bool
         }
         struct spt_album_list albums;
         result = spt_web_artist_albums(w, artist_id, by_type, &albums, err);
-        if (result == status_ok) {
-            // the list's items move into the context's
-            out->albums.a = albums.items.a;
-            out->albums.items = albums.items.items;
-            out->albums.len = albums.items.len;
-            out->albums.cap = albums.items.cap;
-        }
+        if (result == status_ok) web_context_albums(out, &albums);
     }
     buf_drop(&endpoint);
     if (result != status_ok) decl_drop(&spt_context_decl, out);
@@ -833,25 +932,6 @@ void spt_tracks_read(yyjson_val *root, struct spt_track_list *out, struct alloca
     web_each_of(yyjson_obj_get(root, "tracks"), web_each_track, &(struct web_fill){&out->items, a});
 }
 
-// The radio's tracks in one request.
-STATUS static enum status web_tracks(struct spt_web *w, const struct spt_radio_ids *ids, struct spt_track_list *out,
-                                     struct error *err) {
-    struct buf endpoint;
-    buf_init(&endpoint, w->a);
-    buf_put(&endpoint, STR(SPT_TRACKS_AT_ONCE));
-    for (size_t i = 0; i < ids->ids.len; i++) {
-        if (i > 0) buf_put_byte(&endpoint, ',');
-        buf_put(&endpoint, buf_str(&ids->ids.items[i]));
-    }
-    yyjson_doc *doc = nullptr;
-    const enum status result = web_get_json(w, buf_str(&endpoint), &doc, err);
-    buf_drop(&endpoint);
-    if (result != status_ok) return result;
-    spt_tracks_read(yyjson_doc_get_root(doc), out, w->a);
-    yyjson_doc_free(doc);
-    return status_ok;
-}
-
 STATUS enum status spt_web_radio_tracks(struct spt_web *w, str seed_uri, struct spt_track_list *out,
                                         struct error *err) {
     *out = (struct spt_track_list){0};
@@ -865,7 +945,8 @@ STATUS enum status spt_web_radio_tracks(struct spt_web *w, str seed_uri, struct 
         }
     }
     struct error refused;
-    const bool at_once = ids.ids.len > 0 && web_tracks(w, &ids, out, &refused) == status_ok;
+    const size_t count = ids.ids.len;
+    const bool at_once = count > 0 && web_tracks(w, ids.ids.items, count, &out->items, &refused) == status_ok;
     // else one request a track, in the radio's order: those that fail are left out
     for (size_t i = 0; !at_once && i < ids.ids.len; i++) {
         str id = buf_str(&ids.ids.items[i]);

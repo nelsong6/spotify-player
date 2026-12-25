@@ -1,5 +1,5 @@
-// What a PC asks the session for that the Web API hasn't: a track's lyrics, a radio's tracks and a cover, on the
-// session's own sign-in and reach (relay/session.rs's lyrics, radio and image, over client/mod.rs's).
+// What a PC asks the session for that the Web API hasn't: a track's lyrics, a radio's tracks, an artist's page, a list's songs
+// and a cover, on the session's own sign-in and reach (relay/session.rs's lyrics, radio and image, over client/mod.rs's).
 #ifndef SPT_RELAY_SPOTIFY_H
 #define SPT_RELAY_SPOTIFY_H
 
@@ -16,6 +16,14 @@ STATUS enum status spt_relay_lyrics_json(const struct librespot_lyrics *lyrics, 
 STATUS enum status spt_relay_spotify_radio(struct librespot_session *s, str seed_uri, struct buf *out,
                                            struct error *err);
 STATUS enum status spt_relay_station_json(str station, struct buf *out, struct allocator *a, struct error *err);
+
+// An artist's page by their base62 id, as librespot_artist_web_json gives it: whole, and none of the requests Spotify counts.
+STATUS enum status spt_relay_spotify_artist(struct librespot_session *s, struct librespot_http *h, str artist_id,
+                                            struct buf *out, struct error *err);
+
+// The songs of a list by its base62 id, as librespot_list_ids_json gives them: of any list the account may play.
+STATUS enum status spt_relay_spotify_list(struct librespot_http *h, str playlist_id, struct buf *out,
+                                          struct error *err);
 
 // The cover a query asks for ("url=<the cover's, form-encoded>"), its bytes appended to out: from Spotify's image
 // servers only.
