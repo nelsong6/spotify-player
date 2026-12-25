@@ -9,6 +9,7 @@
 #include "command.h"
 #include "config.h"
 #include "decl.h"
+#include "library.h"
 #include "model.h"
 #include "platform/text.h"
 #include "tui.h"
@@ -255,6 +256,10 @@ DECL_RECORD(spt_playlist_popup_action, SPT_PLAYLIST_POPUP_ACTION_FIELDS);
 // The folder and search query of any of them.
 size_t spt_playlist_popup_folder(const struct spt_playlist_popup_action *a);
 str spt_playlist_popup_query(const struct spt_playlist_popup_action *a);
+// The playlists it lists: the folder's (only those the user may change, when adding to one) that the query matches, as
+// pointers into data, in an array from a; how many.
+size_t spt_playlist_popup_items(const struct spt_user_data *data, const struct spt_playlist_popup_action *action,
+                                const struct spt_playlist_folder_item ***out, struct allocator *a);
 
 // The tuple variants' bodies, and their custom types that read and write them as arrays.
 #define SPT_PLAYLIST_POPUP_FIELDS(X)                                                                                   \
