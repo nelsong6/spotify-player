@@ -87,7 +87,7 @@ void spt_relay_answer_drop(struct spt_relay_answer *answer);
 // Sends method to path (from the relay's root: "/v1/me/", "/spt/resume") with the key, and a JSON
 // body when json isn't nullptr. A refused key is read again once and the request sent again with a
 // new one. While the session is out of reach (a new release taking it over), the request goes again
-// every second for 30 s (ix/retry); one the session dropped part-way goes again only when it is a
+// and again for 30 s (ix/retry); one the session dropped part-way goes again only when it is a
 // GET, since the session may have passed it on. Fails only when no answer came; any status is an
 // answer.
 STATUS enum status spt_relay_send(struct spt_relay *r, str method, str path, const str *json,

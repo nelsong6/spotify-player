@@ -42,6 +42,8 @@ struct secrets_app spt_relay_secrets(void) {
 #define RELAY_TIMEOUT_MS ((uint64_t)3 * 60 * 1000)
 #define RELAY_RECONNECT_MS ((uint64_t)30 * 1000)
 #define RELAY_RECONNECT_INTERVAL_MS ((uint64_t)1000)
+// ix's own session moves with each update of ix, for a second or so: it is asked again this soon.
+#define RELAY_OWN_INTERVAL_MS ((uint64_t)100)
 #define RELAY_KEY_HEADER "x-spt-key"
 
 void spt_relay_base_url(struct buf *out, str cast_server) {
@@ -78,7 +80,7 @@ void spt_relay_init_own(struct spt_relay *r, struct spt_cast_session session, st
         .own = true,
         .session = session,
         .reconnect_ms = RELAY_RECONNECT_MS,
-        .reconnect_interval_ms = RELAY_RECONNECT_INTERVAL_MS,
+        .reconnect_interval_ms = RELAY_OWN_INTERVAL_MS,
         .answer_ms = RELAY_TIMEOUT_MS,
         .stop = retry_stop_new(),
     };
