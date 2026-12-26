@@ -246,6 +246,7 @@ struct app_run {
     struct platform_thread *keeper_thread;
     // What the next session takes along, as this one last kept it: the carried thread's, then the one's that ends it.
     struct platform_thread *carried_thread;
+    struct retry_ready *carried_ready; // told as something of it changes that a crash would lose
     uint16_t carried_volume;
     uint64_t carried_changes;
     // What the last session's record doesn't say of the playback (librespot_spirc_kept), its strings the arena's, and how
@@ -520,6 +521,7 @@ static void app_events_run(void *arg) {
             if (!ending && spt_last_session_record_place(&place, r->asks, &err) != status_ok) {
                 spt_log(spt_log_warn, "The last session's place wasn't recorded: %s", error_text(&err).ptr);
             }
+            retry_ready_tell(r->carried_ready); // until when it sounds
         }
         // once its place is recorded: a release or a PC that takes over at this begins there
         spt_not_yet_event(&app->not_yet, &e, platform_timer_ms());
@@ -601,11 +603,12 @@ static void app_spirc_run(void *arg) {
 }
 
 static void app_volume_kept(void *ctx, uint16_t volume) {
-    struct spt_session_app *app = ctx;
-    platform_mutex_lock(&app->lock);
-    app->volume = volume; // app_carried_keep has it kept
-    platform_mutex_unlock(&app->lock);
-    spt_cast_server_volume(app->cast, volume);
+    struct app_run *r = ctx;
+    platform_mutex_lock(&r->app->lock);
+    r->app->volume = volume;
+    platform_mutex_unlock(&r->app->lock);
+    spt_cast_server_volume(r->app->cast, volume);
+    retry_ready_tell(r->carried_ready);
     spt_log(spt_log_info, "The session's volume is %u", (unsigned)volume);
 }
 
@@ -669,6 +672,7 @@ static void app_on_kept(void *ctx, const struct librespot_spirc_kept *kept) {
         app_on_put(r, &on);
     }
     platform_mutex_unlock(&r->app->lock);
+    retry_ready_tell(r->carried_ready);
 }
 
 // Where the queue's song that plays is now, which the last session's record doesn't say of a list without a context.
@@ -770,9 +774,27 @@ static void app_carried_keep(struct app_run *r, bool last) {
     r->carried_until = until;
 }
 
+// Whether the volume or what plays, and until when, has changed since it was kept. What was asked of Spotify waits for
+// the next look.
+static bool app_carried_due(void *ctx) {
+    struct app_run *r = ctx;
+    platform_mutex_lock(&r->app->lock);
+    const bool due = r->app->volume != r->carried_volume || r->on_changes != r->carried_on ||
+                     r->sounds_until_ms != r->carried_until;
+    platform_mutex_unlock(&r->app->lock);
+    return due;
+}
+
+// At once when nothing had changed for a while, as this PC may crash the next moment, and no more often than every
+// APP_CARRIED_MS.
 static void app_carried_run(void *arg) {
     struct app_run *r = arg;
-    while (retry_pause(r->stop, APP_CARRIED_MS)) app_carried_keep(r, false);
+    do {
+        struct error none;
+        (void)retry_ready_wait(r->carried_ready, STR("a change of what plays"), APP_CARRIED_MS, r->stop,
+                               app_carried_due, r, &none);
+        if (!retry_stopped(r->stop)) app_carried_keep(r, false); // the stop keeps it itself
+    } while (retry_pause(r->stop, APP_CARRIED_MS));
 }
 
 // Before the run asks anything of Spotify. It is asked for again until this long after the first try began, as what the
@@ -886,6 +908,7 @@ static void app_run_free(struct app_run *r) {
     spt_follow_drop(&r->follow);
     spt_shown_drop(&r->shown);
     retry_ready_free(r->shown_ready);
+    retry_ready_free(r->carried_ready);
     if (r->ended != nullptr) platform_queue_unref(r->ended);
     buf_drop(&r->place_uri);
     alloc_arena_finish(&r->on_arena);
@@ -1599,6 +1622,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
     spt_follow_init(&r->follow, a);
     spt_shown_init(&r->shown, a);
     r->shown_ready = retry_ready_new_on(a);
+    r->carried_ready = retry_ready_new_on(a);
     r->stop = retry_stop_new();
     app_random_hex(&r->device_id);
     app_random_hex(&r->session_id);
@@ -1710,7 +1734,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
                                                .player = librespot_spirc_player_of(r->player),
                                                .player_events = r->spirc_events,
                                                .mixer = &r->mixer,
-                                               .save_volume = {.ctx = app, .save = app_volume_kept},
+                                               .save_volume = {.ctx = r, .save = app_volume_kept},
                                                .keep = {.ctx = r, .kept = app_on_kept},
                                                .device_id = buf_str(&r->device_id),
                                                .session_id = buf_str(&r->session_id),
