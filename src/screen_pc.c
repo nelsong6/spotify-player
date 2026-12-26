@@ -19,6 +19,10 @@ DECL_DESCRIBE(spt_pc_list, SPT_PC_LIST_FIELDS);
 
 // How long the follower waits before trying the session again, and the sender before sending it the screen again.
 #define SCREEN_RECONNECT_MS ((uint64_t)2000)
+// ix's own session moves with each update of ix, for a second or so: while it was there this long ago, it is asked for
+// again this soon.
+#define SCREEN_MOVES_MS ((uint64_t)15000)
+#define SCREEN_MOVES_RECONNECT_MS ((uint64_t)100)
 // Bounds on the connection's waits: a connect and a write. A read ends as the link stops (spt_screen_drop).
 #define SCREEN_DIAL_MS ((uint64_t)5000)
 #define SCREEN_WRITE_MS ((uint64_t)5000)
@@ -616,13 +620,17 @@ STATUS static enum status screen_own_follow(struct spt_screen_link *l, struct er
 
 static void screen_own_follower(void *arg) {
     struct spt_screen_link *l = arg;
-    struct buf said; // the last reason logged: the same one every 2 s is said once
+    struct buf said; // the last reason logged: the same one at each try is said once
     buf_init(&said, l->a);
+    uint64_t there = platform_timer_ms(); // when the session was there last, or this began
     while (!screen_stopping(l)) {
         struct error err = {0};
         if (screen_own_follow(l, &err) != status_ok && !screen_stopping(l)) {
             platform_mutex_lock(&l->lock);
-            if (l->connected) buf_clear(&said);
+            if (l->connected) {
+                there = platform_timer_ms();
+                buf_clear(&said);
+            }
             platform_mutex_unlock(&l->lock);
             if (!str_eq(buf_str(&said), error_text(&err))) {
                 spt_log(spt_log_warn, "The shared screen has no session: %s", err.text);
@@ -643,9 +651,10 @@ static void screen_own_follower(void *arg) {
         screen_away_locked(l);
         platform_mutex_unlock(&l->lock);
         // the next ask's pace, cut short by stopping (the time running out is the pause done)
+        const bool moves = platform_timer_ms() - there < SCREEN_MOVES_MS;
+        const uint64_t pause = moves ? SCREEN_MOVES_RECONNECT_MS : SCREEN_RECONNECT_MS;
         struct error paused;
-        (void)retry_ready_wait(l->stopped, STR("the link's end"), SCREEN_RECONNECT_MS, nullptr, screen_stopped, l,
-                               &paused);
+        (void)retry_ready_wait(l->stopped, STR("the link's end"), pause, nullptr, screen_stopped, l, &paused);
     }
     buf_drop(&said);
 }
