@@ -793,7 +793,7 @@ static bool app_rest_take(struct spt_session_app *app, str uri, uint32_t *at) {
         const int64_t from = end - (before > least ? before : least);
         *at = from > 0 ? (uint32_t)from : 0;
     }
-    if (here) spt_cast_server_begins(app->cast, &rest.cast);
+    if (here) spt_cast_server_begins(app->cast, &rest.cast, uri.len == 0);
     return here;
 }
 
@@ -1860,7 +1860,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
     }
     if (result == status_ok) {
         // queued for Spirc's loop, before the threads that read the place start
-        spt_cast_server_begins(app->cast, nullptr);
+        spt_cast_server_begins(app->cast, nullptr, false);
         if (app_resume(app, r, app_resume_start, 0, err) != status_ok) {
             spt_log(spt_log_warn, "The last session wasn't resumed: %s", err->text);
         }

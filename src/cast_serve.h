@@ -96,7 +96,8 @@ bool spt_cast_server_is_live(struct spt_cast_server *s);
 bool spt_cast_server_ahead(struct spt_cast_server *s, struct spt_cast_rest *rest);
 // A session begins here, whose player hasn't written yet: it goes on where rest is, its player writing the song from
 // any place before that; or (nullptr) it has nothing to do with what the PCs were sent before.
-void spt_cast_server_begins(struct spt_cast_server *s, const struct spt_cast_rest *rest);
+// ended: that song had played out, so the session loads it and says next at once, which cuts nothing off.
+void spt_cast_server_begins(struct spt_cast_server *s, const struct spt_cast_rest *rest, bool ended);
 // The session's volume, 0 to LIBRESPOT_MAX_VOLUME, for the PCs to play it at. Silence until it is told.
 void spt_cast_server_volume(struct spt_cast_server *s, uint16_t volume);
 // The sink both players write to: writes are taken in turn, and one player stopping doesn't end the other's.

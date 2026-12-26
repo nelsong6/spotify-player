@@ -29,6 +29,8 @@
 // How long the session's stop waits for what is sent ahead, and how little of it isn't worth going on from.
 #define SERVE_AHEAD_WAIT_MS ((uint64_t)150)
 #define SERVE_AHEAD_LEAST_MS ((int64_t)2000)
+// From how far back the song goes on at most: all that was sent ahead, and what a seek leads further back than asked.
+#define SERVE_BACK_FRAMES ((uint64_t)((SPT_CAST_AHEAD_MS + 1000) * LIBRESPOT_SAMPLE_RATE / 1000))
 // How long one write waits at most: a press waits for it. Only what follows on what was sent ahead is so early.
 #define SERVE_WRITE_WAIT_MS ((int64_t)100)
 
@@ -82,6 +84,7 @@ struct spt_cast_server {
     // song from it (0: nothing they still play); and how many frames the player writes before the first chunk begins.
     struct spt_cast_rest rest;
     bool rests;
+    bool ended; // that song had played out: the word for the next one, which the session gives itself, cuts nothing off
     int64_t joins_us;
     size_t over;
 
@@ -219,11 +222,12 @@ static void serve_whole(struct spt_cast_server *s, int64_t now) {
 static bool serve_full(const struct spt_cast_server *s) { return s->ends_us != 0 && s->stream_us >= s->ends_us; }
 
 // With the lock held: the song the session before played goes on here, its chunks where that one's lay: what the PCs
-// have of them they pass over. Another song follows it.
+// have of them they pass over. Another song follows it, and so does the same one played anew.
 static void serve_joins(struct spt_cast_server *s) {
     const struct spt_cast_rest *rest = &s->rest;
     const bool same = s->song.kind == rest->song.kind && memcmp(s->song.id, rest->song.id, sizeof s->song.id) == 0;
-    const uint64_t had = same && s->frame < rest->frame ? rest->frame - s->frame : 0;
+    const bool on = same && s->frame < rest->frame && rest->frame - s->frame <= SERVE_BACK_FRAMES;
+    const uint64_t had = on ? rest->frame - s->frame : 0;
     s->over = (size_t)(had % SPT_CAST_CHUNK_FRAMES);
     s->stream_us = rest->until_us - (int64_t)(had / SPT_CAST_CHUNK_FRAMES) * SPT_CAST_CHUNK_MS * 1000;
     s->rests = false;
@@ -237,6 +241,7 @@ static void serve_sink_at(void *ctx, const struct librespot_spotify_uri *song, u
         memcpy(s->song.id, song->id, sizeof s->song.id);
         s->frame = frame;
         if (s->rests) serve_joins(s);
+        s->ended = false;
     }
     platform_mutex_unlock(&s->lock);
 }
@@ -248,7 +253,9 @@ static uint32_t serve_sink_drop(void *ctx) {
     struct spt_cast_server *s = ctx;
     uint32_t unheard = 0;
     platform_mutex_lock(&s->lock);
-    if ((s->live || s->joins_us != 0) && !s->ending) {
+    if (s->ended) {
+        s->ended = false;
+    } else if ((s->live || s->joins_us != 0) && !s->ending) {
         int64_t cut = serve_now() - SERVE_LATE_US;
         if (cut < s->began_us) cut = s->began_us;
         unheard = (uint32_t)(s->filled / LIBRESPOT_NUM_CHANNELS);
@@ -375,13 +382,14 @@ bool spt_cast_server_ahead(struct spt_cast_server *s, struct spt_cast_rest *rest
     return enough;
 }
 
-void spt_cast_server_begins(struct spt_cast_server *s, const struct spt_cast_rest *rest) {
+void spt_cast_server_begins(struct spt_cast_server *s, const struct spt_cast_rest *rest, bool ended) {
     platform_mutex_lock(&s->lock);
     s->first = s->published;
     s->filled = s->over = 0;
     s->stream_us = s->began_us = s->ends_us = s->joins_us = 0;
     s->stream = platform_unix_ms();
     s->rests = rest != nullptr;
+    s->ended = rest != nullptr && ended;
     if (rest != nullptr) {
         s->rest = *rest;
         s->stream = rest->stream;
