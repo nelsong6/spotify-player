@@ -10,6 +10,8 @@
 
 // What the visualization's queue holds at most; more is dropped, as the Rust's bounded channel does.
 #define OUTPUT_PLAYED_MAX ((size_t)64)
+// A chunk that begins this much before the end of the one before it is one that comes again.
+#define FEED_SAME_US ((int64_t)1000)
 
 void spt_cast_event_drop(struct spt_cast_event *e) {
     buf_drop(&e->name);
@@ -70,7 +72,8 @@ void spt_cast_shared_free(struct spt_cast_shared *s, struct allocator *a) {
 // --- The feed -------------------------------------------------------------------------------------------
 
 void spt_cast_feed_init(struct spt_cast_feed *f, struct platform_queue *events, struct allocator *a) {
-    *f = (struct spt_cast_feed){.a = a, .buffer = 1000000, .volume = 1.0F, .events = platform_queue_ref(events)};
+    *f = (struct spt_cast_feed){
+        .a = a, .buffer = 1000000, .volume = 1.0F, .events = platform_queue_ref(events), .end = INT64_MIN};
     platform_mutex_init(&f->lock);
 }
 
@@ -82,6 +85,7 @@ static void feed_pop_recent(struct spt_cast_feed *f) {
 
 static void feed_clear_recent(struct spt_cast_feed *f) {
     while (f->recent_count > 0) feed_pop_recent(f);
+    f->end = INT64_MIN;
 }
 
 void spt_cast_feed_drop(struct spt_cast_feed *f) {
@@ -94,6 +98,10 @@ void spt_cast_feed_drop(struct spt_cast_feed *f) {
 
 void spt_cast_feed_set_input(struct spt_cast_feed *f, struct spt_cast_format format) {
     platform_mutex_lock(&f->lock);
+    if (f->has_input && memcmp(&f->input, &format, sizeof format) == 0) {
+        platform_mutex_unlock(&f->lock); // a call after another: what is here stays
+        return;
+    }
     f->has_input = true;
     f->input = format;
     feed_clear_recent(f);
@@ -141,7 +149,7 @@ void spt_cast_feed_clear(struct spt_cast_feed *f) {
         struct spt_cast_shared *s = f->outputs[i];
         platform_mutex_lock(&s->lock);
         s->volume = f->volume; // with what it was for: never a moment at full volume
-        spt_cast_stream_clear(&s->stream);
+        shared_reset(s, f->a);
         platform_mutex_unlock(&s->lock);
     }
     platform_mutex_unlock(&f->lock);
@@ -167,6 +175,12 @@ void spt_cast_feed_comes(struct spt_cast_feed *f, uint64_t now_ms) {
 void spt_cast_feed_push_chunk(struct spt_cast_feed *f, int64_t start, str pcm, int64_t server_now, uint64_t now_ms) {
     platform_mutex_lock(&f->lock);
     feed_wakes(f, now_ms);
+    if (pcm.len > 0 && start < f->end - FEED_SAME_US) {
+        platform_mutex_unlock(&f->lock); // it was here before, from the session's call before this one
+        return;
+    }
+    const size_t frame = f->input.channels * sizeof(int16_t);
+    f->end = start + (frame > 0 ? (int64_t)(pcm.len / frame) * 1000000 / f->input.rate : 0);
     if (f->recent_count == f->recent_cap) {
         size_t cap = f->recent_cap < 16 ? 16 : f->recent_cap * 2;
         struct spt_cast_recent *recent =
@@ -189,6 +203,13 @@ void spt_cast_feed_push_chunk(struct spt_cast_feed *f, int64_t start, str pcm, i
         platform_mutex_unlock(&s->lock);
     }
     platform_mutex_unlock(&f->lock);
+}
+
+bool spt_cast_feed_plays(struct spt_cast_feed *f, int64_t server_now) {
+    platform_mutex_lock(&f->lock);
+    const bool plays = f->end > server_now - f->buffer;
+    platform_mutex_unlock(&f->lock);
+    return plays;
 }
 
 bool spt_cast_feed_until_idle(struct spt_cast_feed *f, uint64_t now_ms, uint64_t *left_ms) {

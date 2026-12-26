@@ -339,6 +339,8 @@ void spt_cast_say_settings(struct buf *out, const struct spt_cast_settings *s, i
     decl_json_bool(&w, s->muted);
     decl_json_key(&w, STR("volume"));
     decl_json_i64(&w, s->volume);
+    decl_json_key(&w, STR("stream"));
+    decl_json_i64(&w, s->stream);
     decl_json_object_end(&w);
     wire_json_frame(out, SPT_CAST_SERVER_SETTINGS, now, buf_str(&json));
     buf_drop(&json);

@@ -40,6 +40,7 @@ struct spt_cast {
     struct spt_cast_session session;
     struct authclient_link_call *call; // the stream's, while it is made, and the PC it went to: writer_lock's
     struct buf holder;
+    int64_t stream; // the number of what the session sent (cast_serve.h's spt_cast_rest); the connection thread's
     struct retry_stop *asks; // where it asks for the session's PC
     struct buf server;
     struct buf state_folder;

@@ -39,8 +39,12 @@
 // snapserver's chunk_ms: the PCM sent in chunks of this long.
 #define SPT_CAST_CHUNK_MS ((int64_t)20)
 #define SPT_CAST_CHUNK_FRAMES ((size_t)(LIBRESPOT_SAMPLE_RATE * SPT_CAST_CHUNK_MS / 1000))
-// The chunks kept for the PCs to take: a PC that falls further behind skips to the oldest still kept.
-#define SPT_CAST_RING ((size_t)64)
+// How much of a song is sent ahead as the session stops while it plays: a release takes less than two seconds from
+// there until the next session has the song.
+#define SPT_CAST_AHEAD_MS ((int64_t)5000)
+// The chunks kept for the PCs to take, all that is sent ahead among them: a PC that falls further behind skips to the
+// oldest still kept.
+#define SPT_CAST_RING ((size_t)320)
 // The PCs it serves at once.
 #define SPT_CAST_PCS_MAX ((size_t)16)
 
@@ -65,6 +69,19 @@ struct spt_cast_server_config {
 
 struct spt_cast_server;
 
+// Where a session that stopped while a song played has left the PCs: they play on to there, and the next session goes
+// on with the song right after it, so nobody hears a release.
+//
+// What the PCs are sent has a number for that, told with their settings: one more at each cut. A PC that calls again
+// keeps what it hasn't played yet while the number is the one it has counted itself. Else what it has is another
+// session's, or was cut off since.
+struct spt_cast_rest {
+    struct librespot_spotify_uri song;
+    uint64_t frame;   // the first of the song's that they weren't sent
+    int64_t until_us; // its stamp, on the clock of the PC that sent them (spt_cast_now_us)
+    int64_t stream;   // the number
+};
+
 // Answers the three kinds on the link from now on; no PC is served until spt_cast_server_live.
 STATUS enum status spt_cast_server_start(const struct spt_cast_server_config *config, struct spt_cast_server **out,
                                          struct error *err);
@@ -73,6 +90,13 @@ STATUS enum status spt_cast_server_start(const struct spt_cast_server_config *co
 void spt_cast_server_live(struct spt_cast_server *s, bool live);
 // Whether the session runs here, as last told.
 bool spt_cast_server_is_live(struct spt_cast_server *s);
+// The session stops, and a song plays: the PCs are sent the next SPT_CAST_AHEAD_MS of it, which takes a sixth of a
+// second at most, and nothing more until a session begins. False: none plays, or too little of it could be sent. One
+// that is still to go on where the session before left them leaves that as it is.
+bool spt_cast_server_ahead(struct spt_cast_server *s, struct spt_cast_rest *rest);
+// A session begins here, whose player hasn't written yet: it goes on where rest is, its player writing the song from
+// any place before that; or (nullptr) it has nothing to do with what the PCs were sent before.
+void spt_cast_server_begins(struct spt_cast_server *s, const struct spt_cast_rest *rest);
 // The session's volume, 0 to LIBRESPOT_MAX_VOLUME, for the PCs to play it at. Silence until it is told.
 void spt_cast_server_volume(struct spt_cast_server *s, uint16_t volume);
 // The sink both players write to: writes are taken in turn, and one player stopping doesn't end the other's.

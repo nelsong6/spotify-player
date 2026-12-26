@@ -32,12 +32,16 @@
 // session starts and every ten minutes.
 //
 // The volume, and what was asked of Spotify's Web API, are kept in spotify-player's database for the next one (Carried).
+//
+// Stopped while a song plays, the session has first sent the PCs the next seconds of it (cast_serve.h's spt_cast_rest):
+// they play on, and the next one goes on where they are, so a release or a new vote of the backend's isn't heard.
 
 #include "session_app.h"
 
 #include "asks.h"
 #include "base/codec.h"
 #include "brought.h"
+#include "cast_os.h"
 #include "cast_serve.h"
 #include "follow.h"
 #include "history.h"
@@ -195,6 +199,16 @@ struct app_msg {
     struct app_ask *ask; // app_msg_resume's and app_msg_steer's, the asker's, who waits
 };
 
+// Where a session that stopped while a song played has left the PCs, for the next one.
+struct app_rest {
+    struct spt_cast_rest cast;
+    int64_t until_ms; // cast's until_us in Unix time; 0: there is none
+    bool own;         // it stopped in this process, and its record may not have been kept
+};
+// So long after the PCs have played it out their speakers are open still; so far before its end the next session
+// begins, as a seek may lead a little further than asked; and so close are two clocks that are the same.
+enum : int64_t { APP_REST_OVER_MS = 4000, APP_REST_BACK_MS = 100, APP_REST_CLOCK_MS = 50 };
+
 // One session, from its start to its stop.
 struct app_run {
     struct spt_session_app *app;
@@ -270,7 +284,8 @@ struct spt_session_app {
     struct spt_sign_in *sign_in; // the Web API's, whose renewals outlast a run
     struct platform_queue *control;
     struct platform_thread *control_thread;
-    struct app_run *run; // the control thread's
+    struct app_run *run;  // the control thread's
+    struct app_rest rest; // the control thread's, but while it waits for app_left_run
     struct platform_mutex lock; // guards what follows
     // The job's turns, each a start and a stop: the one that is to run (0: none), the last there was, the last whose start
     // came to an end, and whether it runs, and the last whose stop did; and the last that may have played (app_sure).
@@ -728,6 +743,59 @@ static void app_library_taken(const struct spt_session_app *app) {
     }
 }
 
+// A song by its uri, without the texts of one, which would be the uri's. False: it names none.
+static bool app_song_of(str uri, struct librespot_spotify_uri *song) {
+    struct librespot_spotify_uri read;
+    struct error why;
+    if (librespot_spotify_uri_read(uri, &read, &why) != status_ok) return false;
+    *song = (struct librespot_spotify_uri){.kind = read.kind};
+    memcpy(song->id, read.id, sizeof song->id);
+    return song->kind == librespot_uri_track || song->kind == librespot_uri_episode;
+}
+
+// Whether rest is of the song that uri names.
+static bool app_rest_of(const struct app_rest *rest, str uri) {
+    struct librespot_spotify_uri song;
+    return rest->until_ms != 0 && app_song_of(uri, &song) && song.kind == rest->cast.song.kind &&
+           memcmp(song.id, rest->cast.song.id, sizeof song.id) == 0;
+}
+
+// The place in the song it leaves the PCs at.
+static int64_t app_rest_at(const struct app_rest *rest) {
+    return (int64_t)(rest->cast.frame * 1000 / LIBRESPOT_SAMPLE_RATE);
+}
+
+// As the session stops: a song that plays is sent ahead, for the PCs to play while no session is there.
+static void app_rest_make(struct spt_session_app *app) {
+    app->rest = (struct app_rest){.own = true};
+    if (!spt_cast_server_ahead(app->cast, &app->rest.cast)) return;
+    const int64_t left_ms = (app->rest.cast.until_us - spt_cast_now_us()) / 1000;
+    app->rest.until_ms = platform_unix_ms() + left_ms;
+    spt_log(spt_log_info, "The PCs have the song's next %lld ms", (long long)left_ms);
+}
+
+// As the session starts, and is to play: whether the PCs keep what they have from the one before, as this PC's clock
+// stamped it and their speakers are open still. What is played here follows on it. The song that one played on to *at
+// (its uri; none: it had ended) begins where the PCs should be sent it now, had there been no stop.
+static bool app_rest_take(struct spt_session_app *app, str uri, uint32_t *at) {
+    const struct app_rest rest = app->rest;
+    app->rest = (struct app_rest){};
+    const int64_t end = app_rest_at(&rest);
+    const bool same = app_rest_of(&rest, uri);
+    if (rest.until_ms == 0 || (same && !rest.own && (int64_t)*at != end)) return false; // it has played on since
+    const int64_t left_ms = rest.until_ms - platform_unix_ms();
+    const int64_t apart_ms = left_ms - (rest.cast.until_us - spt_cast_now_us()) / 1000;
+    const bool here = apart_ms < APP_REST_CLOCK_MS && apart_ms > -APP_REST_CLOCK_MS && left_ms > -APP_REST_OVER_MS;
+    if (same) {
+        const int64_t before = here ? left_ms : left_ms + SPT_CAST_BUFFER_MS;
+        const int64_t least = here ? APP_REST_BACK_MS : 0;
+        const int64_t from = end - (before > least ? before : least);
+        *at = from > 0 ? (uint32_t)from : 0;
+    }
+    if (here) spt_cast_server_begins(app->cast, &rest.cast);
+    return here;
+}
+
 // What the next session takes along, on whichever PC and after a release: its volume, and what was asked of Spotify's Web
 // API, so that ten releases in an hour ask no more than one does. Kept when it changed, and as the session ends; false
 // when nothing had changed.
@@ -745,16 +813,29 @@ static bool app_carried_keep(struct app_run *r, bool last) {
     struct spt_rec_kept_playback on = app_on_copy(&r->on, &arena.allocator);
     platform_mutex_unlock(&app->lock);
     const int64_t library = last ? app_library_leave(app) : 0;
+    const bool rests = last && app->rest.until_ms != 0;
     if (volume == r->carried_volume && sent.changes == r->carried_changes && changes == r->carried_on &&
-        until == r->carried_until && library == 0) {
+        until == r->carried_until && library == 0 && !rests) {
         alloc_arena_finish(&arena);
         return false;
+    }
+    struct spt_rec_cast_rest rest = {};
+    if (rests) {
+        struct buf uri;
+        buf_init(&uri, &arena.allocator);
+        librespot_spotify_uri_write(&app->rest.cast.song, &uri);
+        rest = (struct spt_rec_cast_rest){.song_uri = buf_str(&uri),
+                                          .frame = app->rest.cast.frame,
+                                          .until_us = app->rest.cast.until_us,
+                                          .until_ms = app->rest.until_ms,
+                                          .stream = app->rest.cast.stream};
     }
     const struct spt_rec_carried carried = {.has_volume = true,
                                             .library_ms = library,
                                             .playback = &on,
                                             .has_sounds_until_ms = true,
                                             .sounds_until_ms = until,
+                                            .rest = rests ? &rest : nullptr,
                                             .volume = volume,
                                             .asked_at_ms = {.items = sent.at_ms, .len = sent.count},
                                             .refused_until_ms = sent.refused_until_ms};
@@ -847,6 +928,13 @@ static void app_carried_take(struct app_run *r) {
         spt_log(spt_log_info, "The session goes on at volume %u, after %zu requests to Spotify in the last hour",
                 (unsigned)r->carried_volume, sent.count);
         app_library_take(app, carried.library_ms);
+        const struct spt_rec_cast_rest *rest = carried.rest;
+        if (rest != nullptr && rest->until_ms > app->rest.until_ms) {
+            struct app_rest left = {
+                .cast = {.frame = rest->frame, .until_us = rest->until_us, .stream = rest->stream},
+                .until_ms = rest->until_ms};
+            if (app_song_of(rest->song_uri, &left.cast.song)) app->rest = left;
+        }
     }
     lang_clear(app->a, &spt_rec_carried_desc, &carried);
 }
@@ -1313,8 +1401,10 @@ STATUS static enum status app_resume(struct spt_session_app *app, struct app_run
         }
         if (play) load.start_playing = true;
         const str first = load.queue_plays ? load.queue[0] : load.playing_track.text;
+        const bool rests = !asked && load.start_playing &&
+                           app_rest_take(app, then_next ? STR("") : first, &load.seek_to);
         const str at = first.len > 0 ? first : STR("its start");
-        const char *how = load.start_playing ? "playing" : "paused";
+        const char *how = rests ? "playing on" : load.start_playing ? "playing" : "paused";
         if (then_next) how = waits ? "played out: loaded once somebody presses play" : "on to the next song";
         spt_log(spt_log_info, "Resuming the last session at %.*s, %u ms, %s%s%s%s, a queue of %zu", (int)at.len, at.ptr,
                 (unsigned)load.seek_to, how, load.shuffle ? ", shuffled" : "", load.repeat ? ", repeating" : "",
@@ -1324,7 +1414,7 @@ STATUS static enum status app_resume(struct spt_session_app *app, struct app_run
         r->loads = !waits;
         r->asked = asked;
         platform_mutex_unlock(&app->lock);
-        if (load.start_playing && !waits) spt_cast_server_soon(app->cast);
+        if (load.start_playing && !waits && !rests) spt_cast_server_soon(app->cast);
         // A song from its start is fetched while Spirc connects still: its load takes it over, however far it is.
         struct librespot_spotify_uri song;
         if (load.start_playing && load.seek_to == 0 && !then_next && first.len > 0 &&
@@ -1769,6 +1859,7 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
     }
     if (result == status_ok) {
         // queued for Spirc's loop, before the threads that read the place start
+        spt_cast_server_begins(app->cast, nullptr);
         if (app_resume(app, r, app_resume_start, 0, err) != status_ok) {
             spt_log(spt_log_warn, "The last session wasn't resumed: %s", err->text);
         }
@@ -1859,19 +1950,27 @@ static void app_run_stop(struct app_run *r, uint64_t turn) {
     struct buf uri;
     buf_init(&uri, app->a);
     platform_mutex_lock(&app->lock);
-    if (r->on.queue_plays) {
-        app_on_place(r);
-        if (r->on.queue_ms < (int64_t)SPT_NOT_YET_BETWEEN_MS) r->on.queue_ms = 0; // as below
-        r->on_changes++;                                                         // app_carried_keep has it kept
-    }
-    r->ending = true;
     // One that paused or played out was recorded as it did.
     const bool place = r->placed && r->place.state == spt_rec_session_playing;
     struct spt_last_place at = app_place_now(r);
-    if (place && at.state == spt_rec_session_playing) app_sounds(r, 0); // not for a start that never played
-    buf_put(&uri, at.current_uri);
+    const bool plays = place && at.state == spt_rec_session_playing, rests = plays && app->rest.until_ms != 0;
+    if (rests) { // where it leaves the PCs, which may be in the next song
+        librespot_spotify_uri_write(&app->rest.cast.song, &uri);
+        at.progress_ms = app_rest_at(&app->rest);
+    } else {
+        buf_put(&uri, at.current_uri);
+        if (at.progress_ms < (int64_t)SPT_NOT_YET_BETWEEN_MS) at.progress_ms = 0; // it has just begun: it begins anew
+    }
     at.current_uri = buf_str(&uri);
-    if (at.progress_ms < (int64_t)SPT_NOT_YET_BETWEEN_MS) at.progress_ms = 0; // it has just begun: it begins anew
+    if (r->on.queue_plays) {
+        app_on_place(r);
+        const bool queued = rests && str_eq(at.current_uri, r->on.queue.items[0]);
+        if (queued) r->on.queue_ms = at.progress_ms;
+        else if (r->on.queue_ms < (int64_t)SPT_NOT_YET_BETWEEN_MS) r->on.queue_ms = 0; // as above
+        r->on_changes++;                                                              // app_carried_keep has it kept
+    }
+    r->ending = true;
+    if (plays) app_sounds(r, 0); // not for a start that never played
     platform_mutex_unlock(&app->lock);
     retry_stop_now(r->stop);
     if (place) {
@@ -1958,6 +2057,7 @@ static void app_stop(struct spt_session_app *app, uint64_t turn) {
         app_turn_over(app, turn);
         return;
     }
+    app_rest_make(app);
     app_serve(app, nullptr);
     app_run_stop(app->run, turn);
     app->run = nullptr;

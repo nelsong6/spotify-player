@@ -126,6 +126,7 @@ struct spt_cast_feed {
     struct spt_cast_recent *recent; // oldest first
     size_t recent_count;
     size_t recent_cap;
+    int64_t end; // the server time what it was given ends at: what comes again of it is passed over
     bool has_last_chunk;
     uint64_t last_chunk_ms; // platform_timer_ms's clock, or a test's
     // Set when the outputs close for want of audio; the next chunk wakes the outputs thread.
@@ -144,6 +145,8 @@ void spt_cast_feed_clear(struct spt_cast_feed *f);
 void spt_cast_feed_push_chunk(struct spt_cast_feed *f, int64_t start, str pcm, int64_t server_now, uint64_t now_ms);
 // A chunk came that can't be played yet, as the session's clock isn't known: the outputs open for the next.
 void spt_cast_feed_comes(struct spt_cast_feed *f, uint64_t now_ms);
+// Whether some of what it was given is still to be played.
+bool spt_cast_feed_plays(struct spt_cast_feed *f, int64_t server_now);
 // How long until the outputs should close for want of audio; false when they should now, which
 // also arms the wake-up on the next chunk.
 bool spt_cast_feed_until_idle(struct spt_cast_feed *f, uint64_t now_ms, uint64_t *left_ms);

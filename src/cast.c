@@ -417,6 +417,15 @@ static void cast_answered(struct platform_queue *answers) {
     if (platform_queue_len(answers) == 0) (void)platform_queue_send(answers, &answer);
 }
 
+// What a session sends that this PC has just called: more of what it has already, which has played on meanwhile. Or
+// else that is over, and so is the clock it was timed by, which may be another PC's.
+static void cast_stream_is(struct spt_cast *c, int64_t stream) {
+    if (stream != 0 && stream == c->stream) return;
+    c->stream = stream;
+    spt_cast_clock_reset(&c->clock);
+    spt_cast_feed_clear(&c->feed);
+}
+
 // Handles one message; false ends the connection with f saying why.
 static bool cast_handle(struct spt_cast *c, const struct spt_cast_header *header, const struct spt_cast_message *m,
                         bool *hello_answered, struct platform_queue *answers, struct cast_failure *f) {
@@ -433,7 +442,10 @@ static bool cast_handle(struct spt_cast *c, const struct spt_cast_header *header
             spt_drawn_changed();
             cast_save_muted(c, s->muted);
         }
-        if (c->own && !*hello_answered) spt_problem_clear(spt_problem_audio);
+        if (c->own && !*hello_answered) {
+            spt_problem_clear(spt_problem_audio);
+            cast_stream_is(c, s->stream);
+        }
         *hello_answered = true;
         spt_cast_feed_set_buffer(&c->feed, (s->buffer_ms - s->latency) * 1000);
         cast_answered(answers);
@@ -459,6 +471,7 @@ static bool cast_handle(struct spt_cast *c, const struct spt_cast_header *header
             error_set(&f->root, "nobody is signed in to this PC");
             return false;
         }
+        if (m->payload.len == 0 && c->stream != 0) c->stream++; // a cut
         if (spt_cast_clock_is_synced(&c->clock)) {
             int64_t now = spt_cast_clock_server_now(&c->clock, spt_cast_now_us());
             spt_cast_feed_push_chunk(&c->feed, m->timestamp, m->payload, now, platform_timer_ms());
@@ -809,8 +822,6 @@ static void cast_own_connect(struct spt_cast *c, struct cast_failure *f) {
         error_set(&f->root, "stopping");
     } else {
         if (!same) spt_log(spt_log_info, "Calling the session on %.*s for its audio", (int)where.len, where.ptr);
-        spt_cast_clock_reset(&c->clock);
-        spt_cast_feed_clear(&c->feed);
         platform_mutex_lock(&c->stop_lock);
         c->connection_ended = false;
         platform_mutex_unlock(&c->stop_lock);
@@ -848,6 +859,12 @@ static void cast_own_connect(struct spt_cast *c, struct cast_failure *f) {
     buf_drop(&hello);
 }
 
+// Whether this PC still plays what a session sent that has stopped since.
+static bool cast_plays_on(struct spt_cast *c) {
+    return spt_cast_clock_is_synced(&c->clock) &&
+           spt_cast_feed_plays(&c->feed, spt_cast_clock_server_now(&c->clock, spt_cast_now_us()));
+}
+
 static void cast_connection_run(void *arg) {
     struct spt_cast *c = arg;
     struct cast_failure f;
@@ -881,7 +898,7 @@ static void cast_connection_run(void *arg) {
             if (!spt_problem_get(spt_problem_audio, nullptr)) spt_tries_worked(&tries);
         }
         const bool moves = c->own && now - there < CAST_MOVES_MS;
-        if (!cast_stopping(c) && !(moves && said)) {
+        if (!cast_stopping(c) && !(moves && (said || cast_plays_on(c)))) {
             said = true;
             buf_clear(&text);
             if (f.context.len > 0) buf_format(&text, "%.*s: ", (int)f.context.len, f.context.ptr);

@@ -108,6 +108,17 @@ message Carried {
   // Until when (Unix ms) the last session's music may have been sounding, as it last knew; one that starts later begins
   // none by itself. none: an ix that didn't keep it yet.
   optional int64 sounds_until_ms = 6;
+  CastRest rest = 7; // none: no song played as the session stopped, or it hasn't
+}
+
+// Where a session that stopped while a song played has left the PCs, which it had sent some seconds more of the song:
+// the next one goes on with it right after them (src/cast_serve.h's spt_cast_rest).
+message CastRest {
+  string song_uri = 1;
+  uint64 frame = 2; // the first of the song's that they weren't sent
+  int64 until_us = 3; // its stamp, on the clock of the PC that had the session
+  int64 until_ms = 4; // and in Unix time
+  int64 stream = 5; // the number of what they were sent
 }
 
 // What the last session's record doesn't say of its playback, as the session's player has it (librespot's

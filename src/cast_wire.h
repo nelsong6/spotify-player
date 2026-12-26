@@ -42,11 +42,13 @@ struct spt_cast_format {
     uint16_t bits;
 };
 
+// stream isn't Snapcast's: the number of what the session sends (cast_serve.h); 0: an older ix's, which has none.
 #define SPT_CAST_SETTINGS_FIELDS(X)                                                                                    \
     X(i64, buffer_ms, "bufferMs")                                                                                      \
     X(i64, latency, "latency")                                                                                         \
     X(bool, muted, "muted")                                                                                            \
-    X(u8, volume, "volume")
+    X(u8, volume, "volume")                                                                                            \
+    X(i64, stream, "stream", .flags = DECL_DEFAULT)
 DECL_RECORD(spt_cast_settings, SPT_CAST_SETTINGS_FIELDS);
 
 enum spt_cast_message_kind : uint8_t {
