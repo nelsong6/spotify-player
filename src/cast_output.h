@@ -24,7 +24,7 @@
 #define SPT_CAST_CHANNELS ((size_t)2)
 // How long the outputs stay open with no audio arriving (the session paused): longer than the gap
 // between songs, so they close only when the music stops.
-#define SPT_CAST_IDLE_MS ((uint64_t)10000)
+#define SPT_CAST_IDLE_MS ((uint64_t)2000) // TRIAL ONLY: 10000
 // How long to wait between attempts to open an output that failed to open.
 #define SPT_CAST_REOPEN_MS ((uint64_t)2000)
 

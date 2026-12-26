@@ -14,7 +14,7 @@ static int check_failures;
         }                                                                                                              \
     } while (0)
 
-static int check_end(const char *name) {
+[[maybe_unused]] static int check_end(const char *name) {
     if (check_failures > 0) {
         (void)fprintf(stderr, "%s: %d check%s failed\n", name, check_failures, check_failures == 1 ? "" : "s");
         return 1;
