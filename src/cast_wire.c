@@ -235,6 +235,17 @@ enum status spt_cast_parse_body(uint16_t kind, str body, struct spt_cast_message
         buf_put(&m->error, detail);
         return status_ok;
     }
+    case SPT_CAST_VOLUME: {
+        uint32_t volume = 0;
+        if (wire_take_u32(&c, &volume, err) != status_ok) return status_failed;
+        if (volume > UINT16_MAX) {
+            error_set(err, "a volume of %u, more than all", (unsigned)volume);
+            return status_failed;
+        }
+        m->kind = spt_cast_volume;
+        m->volume = (uint16_t)volume;
+        return status_ok;
+    }
     default:
         m->kind = spt_cast_other;
         m->other = kind;
@@ -284,6 +295,8 @@ void spt_cast_hello(struct buf *out, str id, str host, str version, int64_t now)
     decl_json_i64(&w, 2);
     decl_json_key(&w, STR("Version"));
     decl_json_string(&w, version);
+    decl_json_key(&w, STR("Volume"));
+    decl_json_bool(&w, true);
     decl_json_object_end(&w);
     wire_json_frame(out, SPT_CAST_HELLO, now, buf_str(&json));
     buf_drop(&json);
@@ -367,6 +380,12 @@ void spt_cast_say_chunk(struct buf *out, int64_t timestamp, str pcm, int64_t now
     buf_put(out, pcm);
 }
 
+void spt_cast_say_volume(struct buf *out, uint16_t volume, int64_t now) {
+    struct spt_cast_header h = {.kind = SPT_CAST_VOLUME, .sent = now, .size = 4};
+    spt_cast_header_write(&h, out);
+    wire_put_u32(out, volume);
+}
+
 void spt_cast_time_answer(struct buf *out, const struct spt_cast_header *request, int64_t received, int64_t now) {
     int32_t sec = 0, usec = 0;
     wire_split(received - request->sent, &sec, &usec);
@@ -377,8 +396,11 @@ void spt_cast_time_answer(struct buf *out, const struct spt_cast_header *request
     wire_put_u32(out, (uint32_t)usec);
 }
 
-// The two fields the server reads of what a client says: its hello's ID, and its client info's muting.
-#define SPT_CAST_HELLO_SAID_FIELDS(X) X(string, id, "ID")
+// The fields the server reads of what a client says: its hello's ID and Volume (an older PC says none), and its client
+// info's muting.
+#define SPT_CAST_HELLO_SAID_FIELDS(X)                                                                                  \
+    X(string, id, "ID")                                                                                                \
+    X(bool, volume, "Volume", .flags = DECL_DEFAULT)
 DECL_RECORD(spt_cast_hello_said, SPT_CAST_HELLO_SAID_FIELDS);
 DECL_DESCRIBE(spt_cast_hello_said, SPT_CAST_HELLO_SAID_FIELDS);
 #define SPT_CAST_INFO_SAID_FIELDS(X) X(bool, muted, "muted")
@@ -388,6 +410,7 @@ DECL_DESCRIBE(spt_cast_info_said, SPT_CAST_INFO_SAID_FIELDS);
 enum status spt_cast_client_said(str bytes, struct spt_cast_said *out, struct error *err) {
     out->header = (struct spt_cast_header){};
     out->muted = false;
+    out->volume = false;
     buf_clear(&out->id);
     struct spt_cast_header h;
     str body;
@@ -406,6 +429,7 @@ enum status spt_cast_client_said(str bytes, struct spt_cast_said *out, struct er
         if (decl_json_read(&spt_cast_hello_said_decl, json, &hello, out->id.a, err) != status_ok) return status_failed;
         buf_clear(&out->id);
         buf_put(&out->id, buf_str(&hello.id));
+        out->volume = hello.volume;
         decl_drop(&spt_cast_hello_said_decl, &hello);
         if (out->id.len == 0) {
             error_set(err, "the hello names no ID");

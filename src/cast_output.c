@@ -70,7 +70,7 @@ void spt_cast_shared_free(struct spt_cast_shared *s, struct allocator *a) {
 // --- The feed -------------------------------------------------------------------------------------------
 
 void spt_cast_feed_init(struct spt_cast_feed *f, struct platform_queue *events, struct allocator *a) {
-    *f = (struct spt_cast_feed){.a = a, .buffer = 1000000, .events = platform_queue_ref(events)};
+    *f = (struct spt_cast_feed){.a = a, .buffer = 1000000, .volume = 1.0F, .events = platform_queue_ref(events)};
     platform_mutex_init(&f->lock);
 }
 
@@ -121,12 +121,26 @@ void spt_cast_feed_set_buffer(struct spt_cast_feed *f, int64_t buffer) {
     platform_mutex_unlock(&f->lock);
 }
 
-void spt_cast_feed_clear(struct spt_cast_feed *f) {
+void spt_cast_feed_set_volume(struct spt_cast_feed *f, float volume) {
     platform_mutex_lock(&f->lock);
-    feed_clear_recent(f);
+    f->volume = volume;
     for (size_t i = 0; i < f->output_count; i++) {
         struct spt_cast_shared *s = f->outputs[i];
         platform_mutex_lock(&s->lock);
+        s->volume = volume;
+        platform_mutex_unlock(&s->lock);
+    }
+    platform_mutex_unlock(&f->lock);
+}
+
+void spt_cast_feed_clear(struct spt_cast_feed *f) {
+    platform_mutex_lock(&f->lock);
+    feed_clear_recent(f);
+    f->volume = 1.0F;
+    for (size_t i = 0; i < f->output_count; i++) {
+        struct spt_cast_shared *s = f->outputs[i];
+        platform_mutex_lock(&s->lock);
+        s->volume = f->volume; // with what it was for: never a moment at full volume
         spt_cast_stream_clear(&s->stream);
         platform_mutex_unlock(&s->lock);
     }
@@ -210,6 +224,7 @@ void spt_cast_feed_attach(struct spt_cast_feed *f, struct spt_cast_shared *s, bo
                           int64_t server_now) {
     platform_mutex_lock(&f->lock);
     platform_mutex_lock(&s->lock);
+    s->volume = f->volume;
     // the format or buffer may have changed while the output's stream was opening
     bool same_input = s->has_input == f->has_input &&
                       (!f->has_input || memcmp(&s->input, &f->input, sizeof(struct spt_cast_format)) == 0);
@@ -277,6 +292,7 @@ static void output_fill(void *ctx, float *out, size_t frames, size_t channels, i
         platform_mutex_lock(&cb->shared->lock);
         int64_t server_now = spt_cast_clock_server_now(cb->clock, cb->now_us());
         is_audio = spt_cast_stream_fill(&cb->shared->stream, cb->buf.items, cb->buf.len, server_now, dac);
+        for (size_t i = 0; is_audio && i < cb->buf.len; i++) cb->buf.items[i] *= cb->shared->volume;
         platform_mutex_unlock(&cb->shared->lock);
     }
     if (!is_audio) {
