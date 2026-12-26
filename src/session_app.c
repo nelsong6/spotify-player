@@ -64,6 +64,7 @@
 
 #include <house_backend_pc.h>
 #include <secrets/declare.h>
+#include <string.h>
 
 DECL_DESCRIBE(spt_stored_credentials, SPT_STORED_CREDENTIALS_FIELDS);
 
