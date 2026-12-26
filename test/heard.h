@@ -25,8 +25,10 @@ struct heard {
     int64_t at; // when its first frame is heard
     int song;   // 0: silence
     int from, to;
+    float low, high; // the right side's: the song's level, all through it
 };
 static struct heard heard[HEARD_MAX];
+static uint16_t first_volume = LIBRESPOT_MAX_VOLUME;
 static atomic_size_t heard_count;
 static atomic_int opens_ms; // how long the speaker takes to open
 static atomic_int opened;
@@ -50,7 +52,11 @@ static void speaker_run(void *arg) {
         const size_t n = atomic_load(&heard_count);
         if (n < HEARD_MAX) {
             struct heard *h = &heard[n];
-            *h = (struct heard){.at = next + 20000};
+            *h = (struct heard){.at = next + 20000, .low = 9.0F};
+            for (size_t i = 0; i < 480; i++) {
+                if (out[(2 * i) + 1] < h->low) h->low = out[(2 * i) + 1];
+                if (out[(2 * i) + 1] > h->high) h->high = out[(2 * i) + 1];
+            }
             // the first and the last frame that sound, and the song by the right side
             size_t a = 0, b = 480;
             while (a < 480 && out[2 * a] < 0.01F) a++;
@@ -204,6 +210,27 @@ static void play_it(void) { plays = true; }
 }
 
 
+// Every change of the level from at on, as a part of the whole.
+[[maybe_unused]] static void levels(const char *what, int64_t at, int ms) {
+    (void)fprintf(stderr, "%-34s", what);
+    const size_t n = atomic_load(&heard_count);
+    float low = -1.0F, high = -1.0F;
+    const float whole = (float)song * 1000.0F / 32768.0F;
+    for (size_t i = 0; i < n; i++) {
+        const struct heard *h = &heard[i];
+        if (h->at < at) {
+            low = h->low, high = h->high;
+            continue;
+        }
+        if (h->at > at + (int64_t)ms * 1000) break;
+        if (h->low < low * 0.99F || h->low > low * 1.01F + 0.000002F || h->high < high * 0.99F || h->high > high * 1.01F + 0.000002F) {
+            (void)fprintf(stderr, " %d: %.4f to %.4f;", (int)((h->at - at) / 1000), (double)(h->low / whole), (double)(h->high / whole));
+        }
+        low = h->low, high = h->high;
+    }
+    (void)fprintf(stderr, "\n");
+}
+
 static struct authclient_link *link;
 static struct spt_cast cast;
 static struct buf folder;
@@ -216,6 +243,7 @@ static void begin(const char *name) {
     struct error err;
     link = authclient_link_new(&(struct authclient_link_config){.self = STR("made-up")});
     CHECK(spt_cast_server_start(&(struct spt_cast_server_config){.a = heap, .link = link}, &server, &err) == status_ok);
+    spt_cast_server_volume(server, first_volume);
     spt_cast_server_live(server, true);
     sink = spt_cast_server_sink(server);
     buf_init(&folder, heap);
