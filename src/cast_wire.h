@@ -16,6 +16,9 @@
 #define SPT_CAST_HELLO ((uint16_t)5)
 #define SPT_CAST_CLIENT_INFO ((uint16_t)7)
 #define SPT_CAST_ERROR ((uint16_t)8)
+// None of Snapcast's: the session's volume, to a PC whose hello says that it applies it itself. Its chunks come at full
+// volume then, so a change is heard at once, not once what it has of them has been played.
+#define SPT_CAST_VOLUME ((uint16_t)100)
 
 // Times are microseconds, sent as whole seconds and the microseconds past them.
 struct spt_cast_header {
@@ -53,6 +56,7 @@ enum spt_cast_message_kind : uint8_t {
     // The server's answer to a time request: client-to-server latency as the server measured it.
     spt_cast_time,
     spt_cast_error,
+    spt_cast_volume,
     spt_cast_other,
 };
 
@@ -64,6 +68,7 @@ struct spt_cast_message {
     struct spt_cast_settings settings; // server settings
     int64_t latency;                  // time
     struct buf error;                 // error: "{error}: {detail}"
+    uint16_t volume;                  // volume: the session's, 0 to 65535
     uint16_t other;                   // other: its type
 };
 
@@ -92,14 +97,17 @@ void spt_cast_say_settings(struct buf *out, const struct spt_cast_settings *s, i
 void spt_cast_say_codec_header(struct buf *out, struct spt_cast_format f, int64_t now);
 // A wire chunk of PCM recorded at server time timestamp.
 void spt_cast_say_chunk(struct buf *out, int64_t timestamp, str pcm, int64_t now);
+// The session's volume: before the first chunk, and as it changes.
+void spt_cast_say_volume(struct buf *out, uint16_t volume, int64_t now);
 // The answer to a time request that arrived at received: the latency the server measured (received less the
 // request's sent), and its own clock now in the header, as snapserver answers it.
 void spt_cast_time_answer(struct buf *out, const struct spt_cast_header *request, int64_t received, int64_t now);
 
-// What a client said in one message: a hello's ID (the PC), a client info's muting, or a time request.
+// What a client said in one message: a hello's ID (the PC) and volume, a client info's muting, or a time request.
 struct spt_cast_said {
     struct spt_cast_header header;
     struct buf id; // a hello's
+    bool volume;   // a hello's: the PC applies the session's volume itself
     bool muted;    // a client info's
 };
 // One whole message a client sent, into out (whose id is init'd by the caller). Fails on anything else.

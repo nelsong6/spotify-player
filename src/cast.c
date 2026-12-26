@@ -470,6 +470,9 @@ static bool cast_handle(struct spt_cast *c, const struct spt_cast_header *header
         spt_cast_clock_add(&c->clock, m->latency, header->received - header->sent, spt_cast_now_us());
         cast_answered(answers);
         break;
+    case spt_cast_volume:
+        spt_cast_feed_set_volume(&c->feed, (float)librespot_volume_to_mapped(m->volume));
+        break;
     case spt_cast_error:
         cast_fail(f, "");
         error_set(&f->root, "the cast server refused: %.*s", (int)m->error.len, m->error.ptr);
