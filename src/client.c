@@ -434,7 +434,7 @@ static void client_press_unheard(void *ctx, bool certain) {
     spt_drawn_changed(); // the save says so with the next turn
 }
 
-// Tells ix's own session how the music is to be, over the PCs' link, again every second for 30 s while no PC has it (an
+// Tells ix's own session how the music is to be, over the PCs' link, again and again for 30 s while no PC has it (an
 // update of ix, a PC that went off). Should this window end meanwhile, the next one says it, but what isn't to be said twice
 // only where it is certain that no session has heard it.
 STATUS static enum status client_steer(struct spt_client *c, str name, str words, struct error *err) {
