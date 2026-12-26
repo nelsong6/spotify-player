@@ -4,7 +4,8 @@
 // its players: the radio's and the one playing along with a followed device, never both at once); it is cut into
 // chunks stamped with this PC's clock as they are played, paced to play in real time, and sent to every PC playing
 // the session, which plays each at its stamp plus the buffer (cast_sync.c). The messages keep Snapcast's shapes
-// (the census's D8), so a PC's side (cast.c) reads them as it read snapserver's.
+// (the census's D8), so a PC's side (cast.c) reads them as it read snapserver's. The players write at full volume; each
+// PC is told the session's (SPT_CAST_VOLUME) and applies it, and for one whose ix is older that is done here.
 //
 // Three kinds of call, each from a PC, proven by the link (its name is who the call is from, not what it says):
 // - SPT_CAST_KIND: the PC's hello and its client info, answered with the server settings, the codec header and then
@@ -72,6 +73,8 @@ STATUS enum status spt_cast_server_start(const struct spt_cast_server_config *co
 void spt_cast_server_live(struct spt_cast_server *s, bool live);
 // Whether the session runs here, as last told.
 bool spt_cast_server_is_live(struct spt_cast_server *s);
+// The session's volume, 0 to LIBRESPOT_MAX_VOLUME, for the PCs to play it at. Silence until it is told.
+void spt_cast_server_volume(struct spt_cast_server *s, uint16_t volume);
 // The sink both players write to: writes are taken in turn, and one player stopping doesn't end the other's.
 struct librespot_sink spt_cast_server_sink(struct spt_cast_server *s);
 // Music comes as soon as it is loaded: PCs that have closed their speakers open them meanwhile.

@@ -10,6 +10,7 @@
 #include "platform/thread.h"
 #include "utils.h"
 
+#include <math.h>
 #include <retry.h>
 #include <string.h>
 
@@ -48,6 +49,7 @@ struct spt_cast_server {
     struct retry_stop *stop;   // the pacing's pause, ended as the server ends
     bool live;
     bool ending;
+    uint16_t volume; // the session's
     uint64_t calls; // the calls taken so far, numbering them
     uint64_t alone_ms; // since when the session runs here with no PC having called yet; 0: one has
 
@@ -244,6 +246,13 @@ void spt_cast_server_soon(struct spt_cast_server *s) {
     platform_mutex_unlock(&s->lock);
 }
 
+void spt_cast_server_volume(struct spt_cast_server *s, uint16_t volume) {
+    platform_mutex_lock(&s->lock);
+    s->volume = volume;
+    platform_mutex_unlock(&s->lock);
+    retry_ready_tell(s->ready);
+}
+
 struct librespot_sink spt_cast_server_sink(struct spt_cast_server *s) {
     return (struct librespot_sink){.ctx = s,
                                    .start = serve_sink_start,
@@ -260,13 +269,21 @@ struct serve_wait {
     const struct authclient_link_asked *q;
     struct serve_pc *pc;
     uint64_t call;
-    uint64_t next; // the next chunk it sends
+    uint64_t next;   // the next chunk it sends
+    bool turns_down; // the PC applies the volume itself
+    bool told;       // the volume, once
+    uint16_t volume; // as told last
 };
+
+static bool serve_volume_due(const struct serve_wait *w) {
+    return w->turns_down && (!w->told || w->volume != w->s->volume);
+}
 
 // With the lock held: whether the stream has something to do.
 static bool serve_due_locked(const struct serve_wait *w) {
     const struct spt_cast_server *s = w->s;
-    return s->ending || !s->live || w->pc->call != w->call || w->pc->settings_due || w->next < s->published;
+    return s->ending || !s->live || w->pc->call != w->call || w->pc->settings_due || serve_volume_due(w) ||
+           w->next < s->published;
 }
 
 static bool serve_due(void *ctx) {
@@ -283,8 +300,15 @@ static void serve_settings(struct buf *out, bool muted) {
     spt_cast_say_settings(out, &settings, serve_now());
 }
 
-// A PC's stream: its hello and client info read, the settings and codec header sent, then each chunk as it is
-// stamped, until the PC goes, calls again, or the session stops running here.
+// A chunk's sound for a PC that leaves the volume to the session: its ix is an older one.
+static str serve_turned_down(const struct serve_chunk *c, uint16_t volume, int16_t *out) {
+    const double factor = librespot_volume_to_mapped(volume);
+    for (size_t i = 0; i < c->samples; i++) out[i] = (int16_t)lrint((double)c->pcm[i] * factor);
+    return (str){(const char *)out, c->samples * sizeof out[0]};
+}
+
+// A PC's stream: its hello and client info read, the settings, the codec header and the volume sent, then each chunk as
+// it is stamped, until the PC goes, calls again, or the session stops running here.
 STATUS static enum status serve_cast(void *ctx, const struct authclient_link_asked *q, struct error *err) {
     struct spt_cast_server *s = ctx;
     if (q->from.len == 0 || q->from.len > SERVE_PC_MAX) {
@@ -296,7 +320,7 @@ STATUS static enum status serve_cast(void *ctx, const struct authclient_link_ask
     struct spt_cast_said said;
     buf_init(&said.id, s->config.a);
     str body = q->body;
-    bool hello = false;
+    bool hello = false, turns_down = false;
     enum status read = status_ok;
     while (read == status_ok && body.len > 0) {
         struct spt_cast_header h;
@@ -308,7 +332,10 @@ STATUS static enum status serve_cast(void *ctx, const struct authclient_link_ask
             break;
         }
         read = spt_cast_client_said(str_slice(body, 0, used), &said, err);
-        if (read == status_ok && h.kind == SPT_CAST_HELLO) hello = true;
+        if (read == status_ok && h.kind == SPT_CAST_HELLO) {
+            hello = true;
+            turns_down = said.volume;
+        }
         if (read == status_ok && h.kind == SPT_CAST_CLIENT_INFO) muted = said.muted;
         body = str_slice(body, used, body.len - used);
     }
@@ -350,7 +377,7 @@ STATUS static enum status serve_cast(void *ctx, const struct authclient_link_ask
            s->ring[(next - 1) % SPT_CAST_RING].timestamp > played) {
         next--;
     }
-    struct serve_wait w = {.s = s, .q = q, .pc = pc, .call = pc->call, .next = next};
+    struct serve_wait w = {.s = s, .q = q, .pc = pc, .call = pc->call, .next = next, .turns_down = turns_down};
     serve_heard_copy(s, &heard);
     platform_mutex_unlock(&s->lock);
     serve_heard_tell(s, &heard);
@@ -379,10 +406,16 @@ STATUS static enum status serve_cast(void *ctx, const struct authclient_link_ask
         if (pc->settings_due) {
             pc->settings_due = false;
             serve_settings(&frame, pc->muted);
+        } else if (serve_volume_due(&w)) {
+            w.told = true;
+            w.volume = s->volume;
+            spt_cast_say_volume(&frame, w.volume, serve_now());
         } else if (w.next < s->published) {
             if (s->published - w.next > SPT_CAST_RING) w.next = s->published - SPT_CAST_RING;
             const struct serve_chunk *c = &s->ring[w.next % SPT_CAST_RING];
-            const str pcm = {(const char *)c->pcm, c->samples * sizeof c->pcm[0]};
+            int16_t down[SPT_CAST_CHUNK_FRAMES * LIBRESPOT_NUM_CHANNELS];
+            const str pcm = w.turns_down ? (str){(const char *)c->pcm, c->samples * sizeof c->pcm[0]}
+                                         : serve_turned_down(c, s->volume, down);
             spt_cast_say_chunk(&frame, c->timestamp, pcm, serve_now());
             w.next++;
         }

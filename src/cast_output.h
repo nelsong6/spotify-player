@@ -79,6 +79,7 @@ struct spt_cast_shared {
     bool has_resampler;
     struct spt_cast_resampler resampler;
     int64_t buffer;
+    float volume; // what the stream is played at (the feed's)
     // Reused between chunks.
     struct spt_cast_samples decoded;
 };
@@ -118,6 +119,7 @@ struct spt_cast_feed {
     bool has_input;
     struct spt_cast_format input;
     int64_t buffer;
+    float volume; // what the stream is played at; 1 while its session has said none, and turns it down itself
     struct spt_cast_shared **outputs;
     size_t output_count;
     size_t output_cap;
@@ -135,6 +137,8 @@ void spt_cast_feed_init(struct spt_cast_feed *f, struct platform_queue *events, 
 void spt_cast_feed_drop(struct spt_cast_feed *f);
 void spt_cast_feed_set_input(struct spt_cast_feed *f, struct spt_cast_format format);
 void spt_cast_feed_set_buffer(struct spt_cast_feed *f, int64_t buffer);
+// The session's volume, as a factor, for all that is played from now on, until the feed is cleared for another call.
+void spt_cast_feed_set_volume(struct spt_cast_feed *f, float volume);
 void spt_cast_feed_clear(struct spt_cast_feed *f);
 // Queues a chunk of 16-bit PCM recorded at server time start; now_ms is platform_timer_ms's clock.
 void spt_cast_feed_push_chunk(struct spt_cast_feed *f, int64_t start, str pcm, int64_t server_now, uint64_t now_ms);
