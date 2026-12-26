@@ -203,7 +203,8 @@ struct app_run {
     struct librespot_http *http;
     struct librespot_session *session;
     struct librespot_dealer *dealer;
-    struct librespot_softmixer mixer;
+    struct librespot_softmixer mixer; // the session's volume, Spirc's to change; the PCs apply it (cast_serve.h)
+    struct librespot_softmixer whole; // the player's: it writes at full volume
     struct librespot_player *player;
     struct platform_queue *spirc_events, *events;
     struct librespot_spirc *spirc;
@@ -604,6 +605,7 @@ static void app_volume_kept(void *ctx, uint16_t volume) {
     platform_mutex_lock(&app->lock);
     app->volume = volume; // app_carried_keep has it kept
     platform_mutex_unlock(&app->lock);
+    spt_cast_server_volume(app->cast, volume);
     spt_log(spt_log_info, "The session's volume is %u", (unsigned)volume);
 }
 
@@ -1687,10 +1689,13 @@ STATUS static enum status app_run_start(struct spt_session_app *app, uint64_t tu
         const uint16_t volume = app->volume;
         platform_mutex_unlock(&app->lock);
         librespot_softmixer_set_volume(&r->mixer, volume);
+        spt_cast_server_volume(app->cast, volume);
+        librespot_softmixer_init(&r->whole);
+        librespot_softmixer_set_volume(&r->whole, LIBRESPOT_MAX_VOLUME);
         const struct librespot_player_config player = {.session = r->session,
                                                        .http = r->http,
                                                        .bitrate = librespot_bitrate_320,
-                                                       .mixer = &r->mixer,
+                                                       .mixer = &r->whole,
                                                        .sink = spt_cast_server_sink(app->cast),
                                                        .a = a};
         r->player = librespot_player_new(&player);
