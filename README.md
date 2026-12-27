@@ -57,13 +57,13 @@ C, built by [ix/builder](https://forgejo.romaine.life/ix/builder) with its pinne
 spotify-player uses the world's components listed in `uses` (ix/base, ix/decl, ix/platform,
 ix/tui, ix/tcell-types, ix/uniseg, ix/language, ix/fzt, ix/buildinfo, ix/logline, ix/netclient,
 ix/save, ix/one-copy and ix/stb-image-world, with what those use in turn) and outside libraries
-(tomlc17, yyjson, libyaml and kissfft) pinned on the world's list (ix/ix `release/outside.pin`). In
-an ix/ix checkout (its ix.md, §8.1), naming this one's folder:
+(tomlc17, yyjson, libyaml and kissfft) pinned on the world's list (ix/ix `release/outside.pin`).
+From a pushed branch (a session in ix has its `build` tool):
 
-    bootstrap test ix/spotify-player=<this checkout>
+    genesis part ix/spotify-player:<branch>
 
 That builds the program (`out/debug/bin/ix.spotify-player`) and the tests under ASan and UBSan,
-and runs them. Keep local builds to four cores (`-j 4`). The tests run against a recorded Web API
+and runs them. The tests run against a recorded Web API
 and made-up sessions on a link of the test's own; nothing calls Spotify.
 
 ## How it ships
