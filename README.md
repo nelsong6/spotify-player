@@ -56,26 +56,18 @@ spotify-player uses the world's components listed in `uses` (ix/base, ix/decl, i
 ix/tui, ix/tcell-types, ix/uniseg, ix/language, ix/fzt, ix/buildinfo, ix/logline, ix/netclient,
 ix/save, ix/one-copy and ix/stb-image-world, with what those use in turn) and outside libraries
 (tomlc17, yyjson, libyaml and kissfft) pinned on the world's list (ix/ix `release/outside.pin`). In
-an ix/ix checkout (its ix.md, §8.1), naming this one's folder:
-
-    bootstrap test ix/spotify-player=<this checkout>
-
-That builds the program (`out/debug/bin/ix.spotify-player`) and the tests under ASan and UBSan,
-and runs them. Keep local builds to four cores (`-j 4`). The tests run against fake sessions
+a session in ix, ix's `build` tool checks this part, builds it and runs its tests from the session's files; outside ix
+`genesis part ix/spotify-player:<branch>` does, from a pushed branch. The tests run against fake sessions
 on loopback; nothing calls Spotify.
 
 ## How it ships
 
-As a component of the world: every pull request runs the C suite (pipeline-templates
-`suites/c`, topic `ci-c`): the build and tests under ASan and UBSan on Windows and Linux,
-LeakSanitizer and ThreadSanitizer on Linux, clang-tidy and the house checker. It ships inside
-ix.exe, an app on a thread of its own started from entry's app table (ORD-698,
+As a component of the world: `pull-request land` hands a branch in, and nobody merges. It ships inside
+ix, an app on a thread of its own started from entry's app table (ORD-698,
 `include/spotify_player.h`'s `spt_world_app`), not as a release of its own. There it draws in a
 native pane, and only what changed: it sleeps until a key, news (`src/drawn.h`) or what it shows
 changes by itself, as a playing song's time does each second. Its log is the world's, and a stop or a move leaves it open in its save, so it comes
-back where it was. The signed `spotify_player-windows-amd64.exe` home-sync installed from this
-repository's releases is not built any more, and the installed copy stays the last Rust release
-until the world's birth. `release/assets/` keeps the Rust release's shared `app.toml` and `menu.yaml`; the C port reads no config file (Configurations, below).
+back where it was. `release/assets/` keeps the Rust release's shared `app.toml` and `menu.yaml`; the C port reads no config file (Configurations, below).
 
 ## Authentication
 

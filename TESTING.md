@@ -33,14 +33,11 @@ them only while the session sends audio and closes them 10 seconds after it stop
 
 ## Automated checks
 
-CI runs the C suite on every PR (README, How it ships): the build and tests under the
-sanitizers on Windows and Linux, clang-tidy and the house checker. The tests use a recorded
+ix's `build` tool, or `genesis part` outside ix, builds it and runs its tests under the sanitizers. The tests use a recorded
 Web API and fake sessions on loopback, so none touches his music. nelsonpc is the gaming PC,
 whose builds keep to the budget in ix/house.
 
-The installed copy (`C:\Program Files\at-home\spt\current\spotify_player.exe`) is the last
-Rust release, and stays so until the world's birth, when spt runs inside ix.exe; what follows
-about the installed copy and his window is about that release.
+spt runs in ix alone. What follows is of the Rust release on Windows, which no PC runs any more: a record, no steps to take.
 
 ## Isolated check
 

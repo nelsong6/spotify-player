@@ -66,7 +66,7 @@ Threads share the state behind its lock; nothing polls between them.
 isolated instance on a throwaway world), how to preview it for him, and how his
 open window gets a new release. Read it before running spt or touching its window.
 
-The build and tests are ix/builder's (README, Build and verify); CI is the C suite (topic `ci-c`).
+The build and tests are ix/builder's (README, Build and verify).
 Tests run against fake sessions on loopback; nothing in a test calls Spotify, and fixtures are synthetic, never Nelson's data.
 
 ## Conventions
@@ -168,9 +168,7 @@ Working on the fork:
 - The repository lives on Forgejo (https://forgejo.romaine.life/ix/spotify-player,
   FORGEJO-3); GitHub is its push mirror, with Actions off. The repository has no workflows of
   its own.
-- CI is pipeline-templates' C suite (topic `ci-c`) on every PR: the build and tests on Windows and
-  Linux under the sanitizers, clang-tidy and the house checker. spt ships inside ix.exe; the
-  installed `spotify_player.exe` stays the last Rust release until the world's birth.
+- ix's `build` tool, or `genesis part` outside ix, builds and tests it under the sanitizers. spt ships in ix alone.
 - On Windows the cast's output follows the system's default output through Windows'
   default-device notice (`IMMNotificationClient`, ix/platform's audio watch, used in `src/cast_os.c`). cpal 0.16, the Rust's, only
   opens a fixed device, never a stream that follows the default. Polling the default was
